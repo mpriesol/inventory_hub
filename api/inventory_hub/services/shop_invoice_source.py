@@ -13,11 +13,12 @@ import hashlib
 import json
 from time import monotonic
 from urllib.parse import quote
-from zoneinfo import ZoneInfo
 
 import requests
 
-from inventory_hub.services.upgates import UpgatesClient, UpgatesError, connection_fingerprint, _retry_after_seconds
+from inventory_hub.services.upgates import (
+    SLOVAK_SHOP_TIMEZONE, UpgatesClient, UpgatesError, connection_fingerprint, _retry_after_seconds,
+)
 from inventory_hub.services.upgates_budget import AdmissionDenied
 
 MAX_JSON_BYTES = 8_000_000
@@ -26,7 +27,6 @@ MAX_READ_SECONDS = 30
 MAX_ERROR_BYTES = 64 * 1024
 MAX_ERROR_READ_SECONDS = 5
 LIST_QUERY_PARAMETERS = ('creation_time_from', 'creation_time_to', 'page')
-CREATION_TIME_ZONE = ZoneInfo('Europe/Bratislava')
 
 
 class SourceError(Exception):
@@ -182,8 +182,8 @@ def _page(shop_code, date_from, date_to, page):
     client, fingerprint = _client(shop_code)
     try:
         payload = _get(client, 'invoices', params={
-            'creation_time_from': datetime.combine(date_from, time.min, CREATION_TIME_ZONE).isoformat(),
-            'creation_time_to': datetime.combine(date_to, time.max, CREATION_TIME_ZONE).isoformat(timespec='seconds'),
+            'creation_time_from': datetime.combine(date_from, time.min, SLOVAK_SHOP_TIMEZONE).isoformat(),
+            'creation_time_to': datetime.combine(date_to, time.max, SLOVAK_SHOP_TIMEZONE).isoformat(timespec='seconds'),
             'page': page})
         rows = payload.get('invoices')
         _need(isinstance(rows, list) and len(rows) <= 100 and all(isinstance(row, dict) for row in rows),

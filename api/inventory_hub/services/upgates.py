@@ -23,11 +23,15 @@ import math
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import requests
 
 from inventory_hub.config_io import load_shop as load_shop_config
 from inventory_hub.settings import settings
+
+
+SLOVAK_SHOP_TIMEZONE = ZoneInfo("Europe/Bratislava")
 
 
 class UpgatesError(Exception):

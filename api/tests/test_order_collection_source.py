@@ -30,10 +30,10 @@ def payload(*rows, page=1, pages=1, total=None):
 
 
 class CollectionPageTests(IsolatedAsyncioTestCase):
-    async def load(self, body, **changes):
+    async def load(self, body, *, shop_code="xtrek", **changes):
         arguments = {"created_from": START, "changed_from": START, "created_to": END, "page": 1, **changes}
         with patch.object(source, "_fetch_page", return_value=body) as fetch:
-            result = await source.load_changed_page("biketrek", **arguments)
+            result = await source.load_changed_page(shop_code, **arguments)
         return result, fetch
 
     async def test_active_page_has_exact_private_projection_and_only_documented_filters(self):
@@ -45,7 +45,7 @@ class CollectionPageTests(IsolatedAsyncioTestCase):
         self.assertEqual(set(result["entries"][0]), {"order_number", "uuid", "created_at", "updated_at", "deleted", "status_id", "origin"})
         self.assertFalse(result["entries"][0]["deleted"])
         self.assertFalse(result["has_more"])
-        fetch.assert_called_once_with("biketrek", {"creation_time_from": START.isoformat(),
+        fetch.assert_called_once_with("xtrek", {"creation_time_from": START.isoformat(),
             "creation_time_to": END.isoformat(), "last_update_time_from": START.isoformat(),
             "page": 1, "order_by": "last_update_time", "order_dir": "asc"})
 
@@ -127,6 +127,88 @@ class CollectionPageTests(IsolatedAsyncioTestCase):
         self.assertEqual(fetch.call_args.args[1]['last_update_time_from'], '2026-12-31T23:59:59+00:00')
         self.assertEqual(fetch.call_args.args[1]['creation_time_to'], '2027-01-01T00:00:00+00:00')
         self.assertEqual(result['entries'][0]['created_at'], '2026-12-31T23:59:59.400000+00:00')
+
+    async def test_biketrek_reconcile_excludes_early_local_time_and_still_rejects_it_if_returned(self):
+        lower = datetime.fromisoformat('2026-11-09T08:41:06.146665+00:00')
+        upper = datetime.fromisoformat('2026-11-10T11:12:38.262404+00:00')
+        arguments = dict(created_from=lower, changed_from=lower, created_to=upper, page=1)
+        early_time = '2026-11-09T09:24:43+01:00'
+        included_time = '2026-11-09T09:41:07+01:00'
+        early = order(creation_time=early_time, last_update_time=included_time)
+        included = order(order_number='IN-WINDOW', creation_time=included_time, last_update_time=included_time)
+
+        def local_clock_source(shop, params):
+            # Reproduce a provider interpreting the creation filter in shop wall time.
+            self.assertEqual(shop, 'biketrek')
+            self.assertEqual(params['creation_time_from'], '2026-11-09T09:41:06+01:00')
+            self.assertEqual(params['last_update_time_from'], '2026-11-09T09:41:06+01:00')
+            self.assertEqual(params['creation_time_to'], '2026-11-10T12:12:39+01:00')
+            cutoff = datetime.fromisoformat(params['creation_time_from']).replace(tzinfo=None)
+            return payload(*(row for row in (early, included)
+                             if datetime.fromisoformat(row['creation_time']).replace(tzinfo=None) >= cutoff))
+
+        with patch.object(source, '_fetch_page', side_effect=local_clock_source):
+            result = await source.load_changed_page('biketrek', **arguments)
+        self.assertEqual([row['order_number'] for row in result['entries']], ['IN-WINDOW'])
+        with self.assertRaises(source.WindowError) as error:
+            await self.load(payload(early), shop_code='biketrek', **arguments)
+        self.assertEqual(error.exception.window_evidence['source_utc'], '2026-11-09T08:24:43+00:00')
+        self.assertEqual(error.exception.window_evidence['query']['creation_time_from'], '2026-11-09T09:41:06+01:00')
+
+    async def test_biketrek_delta_last_update_filter_keeps_exact_instant_for_active_and_deleted(self):
+        lower = datetime.fromisoformat('2026-11-26T16:24:57.176138+00:00')
+        arguments = dict(shop_code='biketrek', created_from=source.OLDEST_ORDER_CREATION, changed_from=lower,
+                         created_to=datetime.fromisoformat('2026-11-29T15:54:15.256745+00:00'))
+        row = order(last_update_time='2026-11-26T17:24:57+01:00')
+        for deleted in (False, True):
+            result, fetch = await self.load(payload(row), deleted=deleted, **arguments)
+            params = fetch.call_args.args[1]
+            self.assertEqual(datetime.fromisoformat(params['creation_time_from']), source.OLDEST_ORDER_CREATION)
+            self.assertEqual(params['last_update_time_from'], '2026-11-26T17:24:57+01:00')
+            self.assertEqual(params['creation_time_to'], '2026-11-29T16:54:16+01:00')
+            self.assertEqual(result['entries'][0]['updated_at'], '2026-11-26T16:24:57+00:00')
+            self.assertEqual(result['entries'][0]['deleted'], deleted)
+        with self.assertRaises(source.WindowError) as error:
+            await self.load(payload(order(last_update_time='2026-11-26T17:24:56+01:00')), **arguments)
+        self.assertEqual(error.exception.window_evidence['field'], 'last_update_time')
+
+    async def test_spring_transition_and_other_shops_use_their_own_wire_offsets(self):
+        lower = datetime.fromisoformat('2026-03-29T00:59:59+00:00')
+        upper = datetime.fromisoformat('2026-03-29T01:00:00+00:00')
+        arguments = dict(created_from=lower, changed_from=lower, created_to=upper)
+        row = order(creation_time=lower.isoformat(), last_update_time=upper.isoformat())
+        for shop, expected_lower, expected_upper in (
+            ('biketrek', '2026-03-29T01:59:59+01:00', '2026-03-29T03:00:00+02:00'),
+            ('xtrek', lower.isoformat(), upper.isoformat()),
+            ('other-shop', lower.isoformat(), upper.isoformat()),
+        ):
+            with self.subTest(shop=shop):
+                result, fetch = await self.load(payload(row), shop_code=shop, **arguments)
+                params = fetch.call_args.args[1]
+                self.assertEqual(params['creation_time_from'], expected_lower)
+                self.assertEqual(params['last_update_time_from'], expected_lower)
+                self.assertEqual(params['creation_time_to'], expected_upper)
+                self.assertEqual(result['entries'][0]['updated_at'], upper.isoformat())
+
+    async def test_biketrek_autumn_filter_covers_both_folds_even_when_minutes_run_backwards(self):
+        # 02:50 summer time precedes 02:10 winter time by twenty minutes.
+        arguments = dict(shop_code='biketrek', created_from=datetime.fromisoformat('2026-10-25T00:50:00+00:00'),
+                         changed_from=datetime.fromisoformat('2026-10-25T01:05:00+00:00'),
+                         created_to=datetime.fromisoformat('2026-10-25T01:10:00+00:00'))
+        first = '2026-10-25T02:59:59.500000+02:00'
+        second = '2026-10-25T02:07:00+01:00'
+        result, fetch = await self.load(payload(order(creation_time=first, last_update_time=first),
+            order(order_number='SECOND-FOLD', creation_time=second, last_update_time=second)), **arguments)
+        params = fetch.call_args.args[1]
+        self.assertEqual(params['creation_time_from'], '2026-10-25T02:00:00+02:00')
+        self.assertEqual(params['last_update_time_from'], '2026-10-25T02:00:00+02:00')
+        self.assertEqual(params['creation_time_to'], '2026-10-25T03:00:00+01:00')
+        self.assertEqual([r['created_at'] for r in result['entries']],
+                         ['2026-10-25T00:59:59.500000+00:00', '2026-10-25T01:07:00+00:00'])
+        for outside in ('2026-10-25T01:59:59+02:00', '2026-10-25T03:00:00.000001+01:00'):
+            with self.subTest(outside=outside), self.assertRaises(source.WindowError) as error:
+                await self.load(payload(order(creation_time=outside, last_update_time=outside)), **arguments)
+            self.assertEqual(error.exception.window_evidence['field'], 'creation_time')
 
     async def test_empty_results_accept_zero_or_one_reported_page_only(self):
         for pages in (0, 1):

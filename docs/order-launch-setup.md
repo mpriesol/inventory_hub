@@ -127,14 +127,22 @@ odkazuje na ISO 8601, ale výslovne neurčuje podporu zlomkov sekundy ani osobit
 pravidlo pre interpretáciu časového pásma filtrov. Z príkladov odpovede sa
 neodvodzuje zmena časového pásma požiadavky.
 
-Zber preto posiela konzervatívny zápis v UTC s celými sekundami. Dolné hranice
-zaokrúhli nadol; hornú hranicu so zlomkom sekundy zaokrúhli nahor na nasledujúcu
-celú sekundu. Presné sekundové hranice nemení. Takto sa na hrane okna nestratí
-objednávka a každý okraj sa môže prekryť o menej než sekundu. Overí celú odpoveď
-proti skutočne odoslanému oknu a ponechá aj toto prekrytie, aby počty položiek,
-stránkovanie, kontrola duplicít a poradie zmien zostali overiteľné. Záznam mimo
-odoslaného okna alebo neplatný identifikátor, čas či metadáta stále odmietnu celú
-stranu.
+Zber zaokrúhli dolné hranice GET požiadavky nadol na celé sekundy a hornú
+hranicu nahor. Pre BIKETREK zapíše tieto okamihy v pásme `Europe/Bratislava`
+s platným posunom. Ostatné e-shopy používajú UTC.
+
+Pri kontrolnom čítaní BIKETREK 29. novembra 2026 vrátil Upgates pri dolnej
+hranici `2026-11-09T08:41:06+00:00` vytvorenie `2026-11-09T09:24:43+01:00`.
+V UTC bolo o 16 minút a 23 sekúnd skôr. Odpoveď je zlučiteľná s porovnaním
+miestnych hodín. Rovnakú dolnú hranicu preto Hub odošle ako `09:41:06+01:00`.
+V produkcii treba overiť dokončený kontrolný aj delta priechod cez históriu zberu.
+
+Ak hranica spadá do jesennej opakovanej hodiny, dolný filter BIKETREK použije
+prvé `02:00:00+02:00` a horný prvé nasledujúce `03:00:00+01:00`. Tak pokryje
+aj objednávky z oboch výskytov toho istého miestneho času. Pri jarnom prechode
+každý skutočný okamih použije svoj platný posun. Hub všetky časy v odpovedi
+overí v UTC voči odoslanému rozsahu. Kontrola stránkovania, počtov, identít
+a poradia zmien platí aj v prekrytí. Chybná odpoveď zastaví beh pred posunom kurzora.
 
 Čítací audit objednávok používa ten istý prevod dolnej hranice na celé sekundy
 v UTC. Pri výbere posledných 7, 30 alebo 90 dní preto neodošle zlomok sekundy

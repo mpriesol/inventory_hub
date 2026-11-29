@@ -10,7 +10,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 
 from inventory_hub.services.order_stock_source import SourceError, _positive_id, _text, _timestamp, _uuid
-from inventory_hub.services.upgates import UpgatesClient, UpgatesError, connection_fingerprint
+from inventory_hub.services.upgates import SLOVAK_SHOP_TIMEZONE, UpgatesClient, UpgatesError, connection_fingerprint
 
 
 MAX_PAGE_SIZE = 100
@@ -59,6 +59,24 @@ def _wire_instant(value: datetime, *, upper=False) -> datetime:
         except OverflowError:
             raise CollectionSourceError("order_collection_invalid_request", 422) from None
     return rounded
+
+
+def _collection_bound(shop_code: str, value: datetime, *, upper=False) -> datetime:
+    rounded = _wire_instant(value, upper=upper)
+    if shop_code != "biketrek":
+        return rounded
+    try:
+        local = rounded.astimezone(SLOVAK_SHOP_TIMEZONE)
+    except OverflowError:
+        raise CollectionSourceError("order_collection_invalid_request", 422) from None
+    if local.replace(fold=0).utcoffset() == local.replace(fold=1).utcoffset():
+        return local
+    # On the autumn clock change a wall-clock filter cannot distinguish the
+    # two copies of the same hour. Read both in full, even if only part of
+    # one copy was requested. Durable cursors still use the original instant.
+    if upper:
+        return local.replace(minute=0, second=0, fold=1) + timedelta(hours=1)
+    return local.replace(minute=0, second=0, fold=0)
 
 
 def _metadata(payload, page: int) -> tuple[list[dict], int, int]:
@@ -174,9 +192,9 @@ async def load_changed_page(shop_code: str, *, created_from: datetime, changed_f
     created_from, changed_from, created_to = map(_instant, (created_from, changed_from, created_to))
     if created_from > created_to or type(page) is not int or not 1 <= page <= 1_000_000 or type(deleted) is not bool:
         raise CollectionSourceError("order_collection_invalid_request", 422)
-    wire_created_from = _wire_instant(created_from)
-    wire_changed_from = _wire_instant(changed_from)
-    wire_created_to = _wire_instant(created_to, upper=True)
+    wire_created_from = _collection_bound(shop_code, created_from)
+    wire_changed_from = _collection_bound(shop_code, changed_from)
+    wire_created_to = _collection_bound(shop_code, created_to, upper=True)
     params = {"creation_time_from": wire_created_from.isoformat(timespec='seconds'),
               "creation_time_to": wire_created_to.isoformat(timespec='seconds'),
               "last_update_time_from": wire_changed_from.isoformat(timespec='seconds'), "page": page,
@@ -189,8 +207,9 @@ async def load_changed_page(shop_code: str, *, created_from: datetime, changed_f
     # boundary overlap so page/item counts and cross-page checks remain exact;
     # save_entries still compares original timestamps with the exact cutover.
     try:
-        return _normalize_page(payload, created_from=wire_created_from, changed_from=wire_changed_from,
-                               created_to=wire_created_to, page=page, deleted=deleted)
+        return _normalize_page(payload, created_from=wire_created_from.astimezone(timezone.utc),
+                               changed_from=wire_changed_from.astimezone(timezone.utc),
+                               created_to=wire_created_to.astimezone(timezone.utc), page=page, deleted=deleted)
     except WindowError as error:
         # Keep only the date bounds and bounded page/scope for this fixed endpoint.
         # A future identifying query parameter must never enter the run history.
