@@ -76,7 +76,7 @@ const stats = direction => ({ direction, total_invoices: 4, unpaid_count: 2, ove
 });
 let paymentMode = 'success', hideRecovery = false, downloadFail = false, deferredList = false, releaseList;
 let shopSyncMode = 'success', uploadNumberRequired = false;
-let processingMode = 'success';
+let processingMode = 'success', loseDraftResponse = false, deferDraft = false, releaseDraft;
 let processingPreviewMode = 'valid', processingAckMode = 'valid', paymentAckMode = 'valid';
 let paymentCounter = 100;
 const calls = [], operations = new Map(), attempts = new Map(), downloads = [], uploadedFiles = [];
@@ -239,6 +239,29 @@ global.fetch = async (path, init = {}) => {
     processingOperations.set(body.request_id, result);
     if (processingMode === 'lost-after') throw new TypeError('Synthetic processing response lost after persistence');
     return reply(acknowledgment(result, processingAckMode, 'processing'));
+  }
+  if (url.pathname === '/api/invoices/25/products/prepare') {
+    assert(body.line_ids.length > 0 && body.line_ids.length <= 500);
+    const lines = invoices.get(25).lines;
+    const grouped = new Set(body.line_ids);
+    if (grouped.has(1000)) grouped.add(1500); // Same SKU as the first item, outside the request.
+    for (const line of lines.filter(item => grouped.has(item.id))) {
+      assert(!line.draft_id);
+      line.draft_id = body.line_ids.length === 500 ? 'bulk-1' : 'bulk-2';
+    }
+    return reply({ draft_id: 'created', created: true });
+  }
+  if (url.pathname === '/api/invoices/24/products/prepare') {
+    assert.equal(init.method, 'POST');
+    const draft = body.line_ids.length > 1 ? 'draft-bulk' : 'draft-single';
+    for (const id of body.line_ids) {
+      const item = invoices.get(24).lines.find(line => line.id === id);
+      assert(item?.can_prepare && !item.draft_id);
+      item.draft_id = draft;
+    }
+    if (deferDraft) return new Promise(resolve => { releaseDraft = () => resolve(reply({ draft_id: draft, created: true })); });
+    if (loseDraftResponse) throw new TypeError('Synthetic lost draft response');
+    return reply({ draft_id: draft, created: true });
   }
   const detail = url.pathname.match(/^\/api\/invoices\/(\d+)$/);
   if (detail) {
@@ -610,6 +633,46 @@ global.fetch = async (path, init = {}) => {
   assert.equal(required('invoice-payment-kind').value, 'payment', 'Settling a credit uses the API payment direction');
   assert.equal(required('invoice-payment-amount').value, '12.00');
   assert(!calls.some(call => call.path.includes('/invoices/index')), 'All displayed invoices use the canonical archive');
+  const firstLine = invoices.get(10).lines[0];
+  const line = (id, data) => ({ ...firstLine, id, line_number: id, product_sku: null, matched_product_id: null, ...data });
+  invoices.set(24, makeInvoice(24, { lines: [
+    line(1, { card_status: 'matched', matched_product_id: 18, product_sku: 'EX-01' }),
+    line(2, { card_status: 'feed_only', can_prepare: true }),
+    line(3, { card_status: 'not_found', can_prepare: true }),
+    line(4, { card_status: 'ambiguous' }),
+    line(5, { line_type: 'shipping' }),
+    line(6, { card_status: 'feed_only', can_prepare: true, draft_id: 'existing' }),
+  ] }));
+  await render('/invoices/24');
+  assert(required('invoice-prepare-selected').disabled);
+  assert(!element('invoice-select-product-1') && !element('invoice-select-product-4') && !element('invoice-select-product-5'));
+  assert.equal(required('invoice-resume-product-6').getAttribute('href'), '/product-import?draft=existing');
+  await click('invoice-select-product-2');
+  assert(required('invoice-select-products').indeterminate);
+  await click('invoice-select-products');
+  assert(required('invoice-select-product-3').checked);
+  await click('invoice-prepare-selected');
+  assert.deepEqual(calls.filter(call => call.path.endsWith('/products/prepare')).at(-1).body, { line_ids: [2, 3] });
+  assert.equal(router.state.location.pathname + router.state.location.search, '/product-import?draft=draft-bulk');
+  invoices.get(24).lines.push(line(7, { card_status: 'feed_only', can_prepare: true }));
+  loseDraftResponse = true; await render('/invoices/24'); await click('invoice-prepare-product-7');
+  assert.equal(router.state.location.pathname, '/invoices/24');
+  assert.equal(required('invoice-resume-product-7').getAttribute('href'), '/product-import?draft=draft-single');
+  assert(!element('invoice-select-products'), 'Recovered drafts can be resumed without creating another');
+  assert.equal(calls.filter(call => call.path.endsWith('/products/prepare')).length, 2);
+  invoices.get(24).lines.push(line(8, { card_status: 'feed_only', can_prepare: true }));
+  loseDraftResponse = false; deferDraft = true;
+  await render('/invoices/24'); await click('invoice-prepare-product-8');
+  await act(async () => { await router.navigate('/invoices/10'); await tick(); });
+  await act(async () => { releaseDraft(); await tick(); });
+  assert.equal(router.state.location.pathname, '/invoices/10', 'An earlier invoice cannot navigate the user away from the current invoice');
+  invoices.set(25, makeInvoice(25, { lines: Array.from({ length: 502 }, (_, index) => line(1000 + index, { card_status: 'not_found', can_prepare: true })) }));
+  await render('/invoices/25'); await click('invoice-select-products'); await click('invoice-prepare-selected');
+  const chunks = calls.filter(call => call.path === '/api/invoices/25/products/prepare').map(call => call.body.line_ids);
+  assert.deepEqual(chunks.map(batch => batch.length), [500, 1]);
+  assert.deepEqual(chunks[1], [1501], 'Repeated SKU already assigned by the previous draft is not selected again');
+  assert.equal(router.state.location.pathname, '/invoices/25');
+  assert(!element('invoice-select-products') && element('invoice-resume-product-1501'));
   await act(async () => root.unmount());
   console.log('invoice UI: suppliers, financial overview, original uploads/exports, payment recovery, reasoned processing/archive, exact UUID retries, archived filters and receipt safeguards passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

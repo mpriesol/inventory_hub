@@ -83,6 +83,15 @@ def check_binding(cp, state, warehouse_id, fingerprint):
 def payload(cp, state, observed=None):
     desired = metadata(state['value'], include_archive=True)
     managed_archive = cp.metadata_values.get('archived_yn') is True
+    visibility = state['value'].get('supplier_visibility')
+    current = observed or cp.metadata_values
+    preserve_basket = visibility == 'keep' or (visibility == 'restore' and not cp.metadata_values.get('managed_supplier_basket'))
+    if preserve_basket:
+        if type(current.get('can_add_to_basket_yn')) is bool:
+            desired['can_add_to_basket_yn'] = current['can_add_to_basket_yn']
+        elif observed is not None:
+            from inventory_hub.services.stock_sync import SyncError
+            raise SyncError('supplier_availability_remote_visibility_unknown')
     if state['value'].get('hold_supplier_availability'):
         current = observed or cp.metadata_values
         previous = current.get('availability')
@@ -94,7 +103,7 @@ def payload(cp, state, observed=None):
         # An item the shop had already archived remains operator-owned.
         if not managed_archive and (observed or cp.last_observation or {}).get('archived_yn') is True:
             desired.pop('archived_yn')
-    elif managed_archive:
+    elif managed_archive and visibility != 'keep':
         desired['archived_yn'] = False
     return {'stock_increment': increment(state['value']['stock'], state['native'], cp.local_quantity, cp.native_quantity),
             **desired}
@@ -107,10 +116,14 @@ def needs_read(cp, state, at):
             or bool((cp.last_observation or {}).get('audit_mismatch')))
 
 
-def snapshot(cp, state, value=None):
+def snapshot(cp, state, value=None, observed=None):
     publication = value if value is not None else payload(cp, state)
     fields = metadata(publication)
-    if publication.get('archived_yn') is True or (state['value'].get('hold_supplier_availability')
+    visibility = state['value'].get('supplier_visibility')
+    if visibility in ('close', 'keep') and (cp.metadata_values.get('managed_supplier_basket')
+            or visibility == 'close' and (observed or cp.metadata_values).get('can_add_to_basket_yn') is True):
+        fields['managed_supplier_basket'] = True
+    if publication.get('archived_yn') is True or ((state['value'].get('hold_supplier_availability') or visibility == 'keep')
                                                    and cp.metadata_values.get('archived_yn') is True):
         fields['archived_yn'] = True
     result = {'checkpoint_revision': cp.revision, 'local_quantity': state['value']['stock'],
@@ -253,9 +266,17 @@ async def process_item(db, item_id, prefetched=None):
                                                  Item.sale_key == (getattr(row, 'sale_key', '') or ''),
                                                  Item.status.in_(sync.FENCED)).limit(1)):
             raise sync.SyncError('stock_sync_target_uncertain')
+        await sync.require_supplier_skus(db, policy.supplier_code, [row.sku])
         state = await item_current(db, shop, warehouse, row)
         cp = await item_checkpoint(db, row, True)
         check_binding(cp, state, warehouse.id, fingerprint)
+        if policy.supplier_code:
+            from inventory_hub.services.catalog import CatalogError
+            from inventory_hub.services.merchandising_write_guard import require_scoped_stock_target_available
+            try:
+                await require_scoped_stock_target_available(db, shop, cp.target['parent_code'])
+            except CatalogError as error:
+                raise sync.SyncError(error.code, error.status) from None
         return row, cp, state
 
     try:
@@ -288,7 +309,7 @@ async def process_item(db, item_id, prefetched=None):
         value = payload(cp, state, observed)
         if 'archived_yn' in value and type(observed.get('archived_yn')) is not bool:
             raise sync.SyncError('supplier_availability_remote_visibility_unknown')
-        frozen = snapshot(cp, state, value)
+        frozen = snapshot(cp, state, value, observed)
         item.target, item.desired, item.before, item.delta_snapshot = cp.target, value, observed, frozen
         if value['stock_increment'] == '0' and sync.matches(observed, metadata(value, include_archive=True)):
             # A periodic read only reports drift; it never corrects it with an

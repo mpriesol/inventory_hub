@@ -148,6 +148,7 @@ async function render(entry) {
   const router = createMemoryRouter([
     { path: '/product-import', element: React.createElement(ProductImportPage) },
     { path: '/suppliers/:supplier/catalog', element: React.createElement('p', null, 'Catalog') },
+    { path: '/invoices/:invoiceId', element: React.createElement('p', { 'data-testid': 'return-invoice' }, 'Supplier invoice') },
     { path: '/receiving/:invoiceId', element: React.createElement('p', { 'data-testid': 'return-receiving' }, 'Invoice receipt') },
     { path: '/settings', element: React.createElement(SettingsPage) },
     { path: '/settings/sku-brands', element: React.createElement(SkuBrandsPage) },
@@ -605,6 +606,12 @@ async function render(entry) {
   assert.equal(new URLSearchParams(receiptRouter.state.location.search).get('session'), '42');
   assert.equal(new URLSearchParams(receiptRouter.state.location.search).get('supplier'), 'sk-profi-bike');
   assert.deepEqual(calls.slice(beforeReturn).map(call => [call.method, call.path]), [['PUT', '/api/product-imports/test-draft']], 'Returning saves only the draft and performs no publication or stock operation');
+  server.receiving_origin = { kind: 'invoice', supplier: 'sk-profi-bike', invoice_id: 24, invoice_no: 'INV 26/7' };
+  const archiveRouter = await render('/product-import?draft=test-draft&case=archive-origin');
+  assert.equal(document.querySelector('[data-testid="import-back"]').textContent, 'Späť na faktúru INV 26/7');
+  assert(!document.querySelector('[data-testid="import-receiving-help"]'));
+  await click(document.querySelector('[data-testid="import-back"]'));
+  assert.equal(archiveRouter.state.location.pathname, '/invoices/24');
   server = { ...server, status:'draft', supplier_id:8, receiving_origin:null, publication:null, publication_result:null, rows:[{...clone(initial[0]), values:{...values(1),brand:'Topeak',manufacturer_code:'0001410',supplier_code:'SUP-900',target_shops:[],sale_gross:null,vat_percent:null},sku_preview:{status:'blocked',sku:null,reasons:['sku_identity_required']},errors:['missing_price','missing_vat'],hub_errors:[]}]};
   await render('/product-import?draft=test-draft&case=sku-policy');
   const pendingCode = document.querySelector('[data-row="1"] td.import-code');

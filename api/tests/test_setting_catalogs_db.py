@@ -36,7 +36,7 @@ class SettingCatalogDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 await conn.execute((root / filename).read_text())
             await apply_current_core_schema(conn)
             for filename in ('010_stock_publication.sql', '015_stock_sync.sql', '025_stock_native.sql', '026_stock_delta.sql',
-                             '036_stock_sync_dirty.sql', '054_mixed_receiving.sql', '056_receiving_manual.sql', '057_setting_catalogs.sql'):
+                             '036_stock_sync_dirty.sql', '054_mixed_receiving.sql', '056_receiving_manual.sql', '057_setting_catalogs.sql', "063_stock_sync_supplier_scope.sql"):
                 await conn.execute((root / filename).read_text())
         finally:
             await conn.close()

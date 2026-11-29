@@ -13,7 +13,8 @@ from uuid import uuid4
 from sqlalchemy import select
 from inventory_hub import config_io
 from inventory_hub.db_models import Supplier, SupplierProduct, Product, ProductIdentifier, IdentifierType, SupplierFeed, SupplierFeedRun, FeedRunStatus
-from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct
+from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct, StockBalance
+from inventory_hub.order_stock_models import OrderStockPolicy
 from inventory_hub.product_editor_models import ProductEditorPublication
 from inventory_hub.supplier_availability_models import SupplierAvailabilitySettings, SupplierAvailabilityObservation
 from inventory_hub.supplier_availability_delivery_models import SupplierAvailabilityDelivery
@@ -31,6 +32,7 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
         async with self.engine.begin() as connection:
             raw = await connection.get_raw_connection()
             await raw.driver_connection.execute((self.sql_root / '015_stock_sync.sql').read_text())
+            await raw.driver_connection.execute((self.sql_root / '063_stock_sync_supplier_scope.sql').read_text())
             await raw.driver_connection.execute((self.sql_root / '034_supplier_availability_delivery.sql').read_text())
             await raw.driver_connection.execute((self.sql_root / '034_supplier_availability_delivery.sql').read_text())
         self.folder = tempfile.TemporaryDirectory()
@@ -142,6 +144,107 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
             delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
             self.assertEqual(delivery.desired, delivery.confirmed)
             self.assertEqual(delivery.confirmed_label, 'do 5 dní')
+
+    async def seed_northfinder(self):
+        await self.seed_worker_observation(True)
+        original_config = config_io.supplier_path('editor-supplier')
+        destination = config_io.supplier_path('northfinder')
+        original_config.parent.rename(destination.parent)
+        async with self.transaction() as db:
+            supplier = await db.get(Supplier, self.supplier_id)
+            supplier.code = 'northfinder'
+        async def observe(db, code, sku):
+            proof = await service.availability.exact_source_evidence(db, code, [sku], service.editor.now())
+            return proof[sku][1]
+        self.observation.side_effect = observe
+
+    async def test_northfinder_positive_local_free_pieces_protect_only_the_configured_warehouse(self):
+        await self.seed_northfinder()
+        self.remote['leaf']['availability'] = 'overíme'
+        product_id, shop_id = self.products['BIKE-2'], self.shops['biketrek']
+        async with self.transaction() as db:
+            db.add(OrderStockPolicy(shop_id=shop_id, warehouse_id=self.other_id, starts_at=service.editor.now(),
+                                    status_hash='a' * 64, statuses=[], status_actions={}))
+            # The import left units in the other warehouse without physical evidence.
+            db.add(StockBalance(product_id=product_id, warehouse_id=self.other_id, qty_on_hand=25))
+        with ExitStack() as stack:
+            self.worker_mocks(stack)
+            self.assertTrue(await service.cycle())
+            self.assertEqual(self.remote['leaf']['availability'], 'do 5 dní')
+            async with self.transaction() as db:
+                policy = await db.get(OrderStockPolicy, shop_id)
+                policy.warehouse_id = self.warehouse_id
+            self.assertTrue(await service.cycle())
+            self.assertEqual(self.remote['leaf']['availability'], 'SKLADOM')
+            self.assertEqual(self.remote['leaf']['stock'], '0')
+            self.assertFalse(await service.cycle())
+            async with self.transaction() as db:
+                (await db.get(OrderStockPolicy, shop_id)).warehouse_id = self.other_id
+            self.assertTrue(await service.cycle())
+            self.assertEqual(self.remote['leaf']['availability'], 'SKLADOM')
+            self.assertFalse(await service.cycle())
+            async with self.transaction() as db:
+                (await db.get(OrderStockPolicy, shop_id)).warehouse_id = self.warehouse_id
+                balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == product_id,
+                                                                       StockBalance.warehouse_id == self.warehouse_id))
+                balance.qty_quarantined = balance.qty_on_hand - balance.qty_reserved
+            self.assertTrue(await service.cycle())
+            self.assertEqual(self.remote['leaf']['availability'], 'do 5 dní')
+            self.assertFalse(await service.cycle())
+
+    async def test_northfinder_thresholds_recheck_one_leaf_and_restore_only_its_owned_flag(self):
+        await self.seed_northfinder()
+        self.remote['leaf']['can_add_to_basket_yn'] = True
+        async def write(_shop, _identity, _fingerprint, payload):
+            leaf = payload['products'][0]['variants'][0]
+            self.assertLessEqual(set(leaf), {'code', 'availability', 'can_add_to_basket_yn'})
+            self.remote['leaf'].update(leaf)
+        self.writer.side_effect = write
+        async def quantity(count):
+            async with self.transaction() as db:
+                fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+                fact.quantity, fact.available = count, count > 0
+        with ExitStack() as stack:
+            reader = self.worker_mocks(stack)
+            self.assertTrue(await service.cycle())
+            self.writer.assert_not_awaited()
+            await quantity(1)
+            self.assertTrue(await service.cycle())
+            self.assertEqual(self.remote['leaf']['availability'], 'overíme')
+            await quantity(2)
+            self.assertTrue(await service.cycle())
+            self.assertEqual(self.remote['leaf']['availability'], 'do 5 dní')
+            count_reads = reader.await_count
+            await quantity(4)
+            self.assertFalse(await service.cycle())
+            self.assertEqual(reader.await_count, count_reads)
+            await quantity(0)
+            self.assertTrue(await service.cycle())
+            self.assertFalse(self.remote['leaf']['can_add_to_basket_yn'])
+            self.assertEqual(self.remote['leaf']['availability'], 'vypredané')
+            async with self.transaction() as db:
+                fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+                original_period = fact.observed_at, fact.expires_at
+                fact.observed_at = service.editor.now() - timedelta(days=1)
+                fact.expires_at = service.editor.now() - timedelta(seconds=1)
+            self.assertTrue(await service.cycle())
+            self.assertFalse(self.remote['leaf']['can_add_to_basket_yn'])
+            self.assertEqual(self.remote['leaf']['availability'], 'overíme')
+            async with self.transaction() as db:
+                fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+                fact.observed_at, fact.expires_at = original_period
+            await quantity(1)
+            self.assertTrue(await service.cycle())
+            self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
+        async with self.transaction() as db:
+            product_id = self.products['BIKE-2']
+            link = await db.scalar(select(ProductSupplySource).where(ProductSupplySource.product_id == product_id))
+            link.orderable = False
+            await db.flush()
+            disabled = (await service.availability.project(db, [product_id]))[product_id]
+            self.assertEqual(disabled['status'], 'unavailable_source')
+            self.assertNotIn('suggested_visibility', disabled)
+            self.assertNotIn('stock_rule', disabled)
 
     async def test_missing_variant_disables_only_it_and_successful_return_restores_orderability(self):
         await self.seed_worker_observation(True)
@@ -808,3 +911,74 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual({(await db.get(ProductEditorPublication,id)).state for id in ids},{'completed'})
                 await service.send_batch(db,ids)
             writer.assert_awaited_once();self.writer.assert_not_awaited()
+
+    async def test_reviewed_profile_switch_preserves_config_and_rechecks_exact_members(self):
+        from inventory_hub.services import supplier_publication_profile as profiles
+        from inventory_hub.supplier_availability_types import SupplierPublicationProfileInput
+        from inventory_hub.stock_sync_models import StockSyncSettings
+        from inventory_hub.db_models import Warehouse
+
+        async with self.engine.begin() as connection:
+            raw = await connection.get_raw_connection()
+            for file in ('010_stock_publication.sql', '026_stock_delta.sql'):
+                await raw.driver_connection.execute((self.sql_root / file).read_text())
+        await self.seed_worker_observation(True)
+        code, shop = 'editor-supplier', 'biketrek'
+        path = config_io.supplier_path(code)
+        original = json.loads(path.read_text())
+        original['adapter_settings'].pop('availability_publication')
+        original['unrelated_field'] = {'kept': 1}
+        path.write_text(json.dumps(original))
+
+        async def review():
+            async with self.sessions() as db:
+                return await profiles.preview(db, code, shop, ['topeak'])
+
+        async def change(view, enabled):
+            request = SupplierPublicationProfileInput(shop_code=shop, brands=['TOPEAK'], confirmed=True,
+                enabled=enabled, expected_preview=view['preview_token'])
+            async with self.sessions() as db:
+                return await profiles.configure(db, code, request)
+
+        view = await review()
+        self.assertEqual((view['enabled'], view['card_count'], view['variant_count'], view['simple_count'],
+                          view['blockers']), (False, 1, 1, 0, []))
+        self.assertEqual(json.loads(path.read_text()), original)
+        async with self.sessions() as db:
+            mapping = await db.scalar(select(ShopProduct).where(ShopProduct.product_id == self.products['BIKE-2'],
+                ShopProduct.shop_id == self.shops[shop]))
+            mapping.external_variant_id = '23'
+            await db.commit()
+        with self.assertRaises(profiles.AvailabilityError) as changed_target:
+            await change(view, True)
+        self.assertEqual(changed_target.exception.code, 'supplier_availability_publication_preview_changed')
+        view = await review()
+        self.assertEqual(view['variant_count'], 1)
+        # An unrelated admin patch after preview must survive the scoped write.
+        original['unrelated_field']['kept'] = 2
+        path.write_text(json.dumps(original))
+        saved = await change(view, True)
+        self.assertTrue(saved['enabled'])
+        updated = json.loads(path.read_text())
+        self.assertEqual(updated['adapter_settings'].pop('availability_publication'), {
+            'enabled': True, 'shop_code': 'biketrek', 'brands': ['TOPEAK']})
+        self.assertEqual(updated, original)
+        archived = [json.loads(version.read_text()) for version in (path.parent / 'config_history').glob('*.json')]
+        self.assertEqual(archived, [original])
+        with self.assertRaises(profiles.AvailabilityError) as stale:
+            await change(view, True)
+        self.assertEqual(stale.exception.code, 'supplier_availability_publication_preview_changed')
+        # An active overlapping stock authority blocks enabling but still permits disabling.
+        async with self.sessions() as db:
+            warehouse = await db.scalar(select(Warehouse.id).limit(1))
+            db.add(StockSyncSettings(shop_id=self.shops[shop], warehouse_id=warehouse,
+                                     authorized=True, enabled=False, supplier_code=code))
+            await db.commit()
+        blocked = await review()
+        self.assertIn('supplier_availability_stock_authority', blocked['blockers'])
+        disabled = await change(blocked, False)
+        self.assertFalse(disabled['enabled'])
+        with self.assertRaises(profiles.AvailabilityError) as conflict:
+            await change(disabled, True)
+        self.assertEqual(conflict.exception.code, 'supplier_availability_stock_authority')
+        self.writer.assert_not_awaited()

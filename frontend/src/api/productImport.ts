@@ -41,7 +41,8 @@ export interface ProductImportDraft {
   publications?: Record<string, { preview: ImportPreview; result: ImportResult | null; state: string | null }>;
   publication_state?: string | null; rows: ProductImportRow[]; publication: ProductImportPreview | null; publication_result: ProductImportResult | null;
   publication_preview_retryable?: boolean;
-  receiving_origin?: { kind: 'receiving'; supplier: string; session_id: string | number; invoice_no: string } | null;
+  receiving_origin?: { kind: 'receiving'; supplier: string; session_id: string | number; invoice_no: string }
+    | { kind: 'invoice'; supplier: string; invoice_id: number; invoice_no: string } | null;
   source_lookup?: { state: 'queued' | 'running' | 'failed' | 'completed' | 'skipped'; total: number; completed: number; failed: number; skipped: number; error: string | null; retryable: boolean; skippable: boolean } | null;
   identity_review_required?: boolean; identity_review_count?: number;
 }

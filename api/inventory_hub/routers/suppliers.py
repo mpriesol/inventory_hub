@@ -31,6 +31,7 @@ from inventory_hub.config_normalize import (
 from inventory_hub.config_io import (
     load_supplier as _load_supplier,
     save_supplier as _save_supplier,
+    save_supplier_history as _save_to_history,
     supplier_prefix_status,
     supplier_path,
     DATA_ROOT,
@@ -45,7 +46,6 @@ router = APIRouter(tags=["suppliers"])
 # -----------------------------------------------------------------------------
 # Constants
 # -----------------------------------------------------------------------------
-MAX_HISTORY_VERSIONS = 5
 
 
 # -----------------------------------------------------------------------------
@@ -245,41 +245,6 @@ def _get_supplier_name(cfg: Dict[str, Any], code: str) -> str:
     return '-'.join(word.capitalize() for word in code.split('-'))
 
 
-def _save_to_history(supplier: str, current_cfg: Dict[str, Any]) -> None:
-    """Save current config to history before overwriting"""
-    history_dir = _history_dir(supplier)
-    history_dir.mkdir(parents=True, exist_ok=True)
-
-    ts = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H-%M-%S')
-    history_file = history_dir / f"{ts}.json"
-
-    descriptor = os.open(history_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
-        os.fchmod(stream.fileno(), 0o600)
-        stream.write(json.dumps(current_cfg, ensure_ascii=False, indent=2))
-
-    _cleanup_old_history(supplier)
-
-
-def _cleanup_old_history(supplier: str) -> None:
-    """Remove old history versions, keeping only MAX_HISTORY_VERSIONS"""
-    history_dir = _history_dir(supplier)
-    if not history_dir.exists():
-        return
-
-    files = sorted(
-        [f for f in history_dir.iterdir() if f.suffix == '.json'],
-        key=lambda x: x.name,
-        reverse=True
-    )
-
-    for old_file in files[MAX_HISTORY_VERSIONS:]:
-        try:
-            old_file.unlink()
-        except Exception:
-            pass
-
-
 def _list_history(supplier: str) -> List[SupplierHistoryEntry]:
     """List all history versions for supplier"""
     history_dir = _history_dir(supplier)
@@ -293,7 +258,8 @@ def _list_history(supplier: str) -> List[SupplierHistoryEntry]:
 
         try:
             ts_str = f.stem
-            ts = datetime.strptime(ts_str, '%Y-%m-%dT%H-%M-%S')
+            pattern = '%Y-%m-%dT%H-%M-%S-%f' if len(ts_str) > 19 else '%Y-%m-%dT%H-%M-%S'
+            ts = datetime.strptime(ts_str, pattern)
             iso_ts = ts.isoformat() + 'Z'
         except Exception:
             iso_ts = f.stem

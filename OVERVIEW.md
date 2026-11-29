@@ -38,7 +38,7 @@ Tento prehľad opisuje aktuálnu implementáciu v repozitári. Výsledok konkré
 | AI `/ai-content`, `/settings/ai-content` | Pravidlá, profily, príprava, kontrola a vybrané obsahové aktualizácie | [AI obsah](docs/ai-content.md); uložený koncept, schválenie a skutočné odoslanie sú odlišné stavy. |
 | Účty `/login`, `/settings/users` | Meno/heslo, trvalá relácia, správca účtov a kompatibilný operátorský token | [Účty](docs/user-accounts.md), [tajné konfigurácie](docs/configuration-secrets.md). Všeobecné prevádzkové RBAC zostáva plánované. |
 | Atomer `/migration/atomer`, `/migration/atomer-progress` | Príprava obsahu/katalógu, pôvodné a aktuálne identity, review, pozastavenie a riadené odovzdanie; chránený download pôvodných vstupov podľa uloženého behu | [Obsah](docs/atomer-content-import.md), [prehľad migrácie](docs/atomer-migration-progress.md), [riadenie kampane](docs/atomer-catalog-control.md), [riadenie úlohy](docs/atomer-catalog-job-control.md), [handoff](docs/atomer-catalog-handoff.md). Dokončená konsolidácia kariet sama nedokazuje dokončené publikovanie obsahu. |
-| Atomer dostupnosti `/sync/atomer` | Rozdielové CSV z čerstvého buyers/admin zdroja, upraviteľný náhľad produktov a variantov, rozsah dokončeného príjmu a voliteľný denný export | [Atomer dostupnosti](docs/atomer-availability.md). CSV sa importuje ručne; príprava súboru nemení sklad ani e-shop. Neoverené identity a neúplné pokrytie zdroja sú viditeľné. |
+| Atomer dostupnosti `/sync/atomer` | Rozdielové CSV z čerstvého buyers/admin zdroja, upraviteľný náhľad produktov a variantov, rozsah dokončeného príjmu a voliteľný denný export | [Atomer dostupnosti](docs/atomer-availability.md). Denný súbor dostupnosti Northfinder podporuje aj chránený odber z importného profilu Atomeru. Množstvá majú osobitný ručný súbor z príjmu. Neoverené identity a neúplné pokrytie zdroja sú viditeľné. |
 
 Zdroj navigácie: [App.tsx](frontend/src/App.tsx) a [exporty stránok](frontend/src/pages/index.ts). Názov súboru `PlaceholderPages.tsx` sám neurčuje stav exportovanej stránky.
 
@@ -94,11 +94,15 @@ Northfinder textové PDF sa spracuje pri bežnom nahratí alebo výslovne z ulo�
 
 API `/settings/catalogs` spravuje DB číselník dostupností a existujúce sklady; UI je v `/settings/availability` a `/settings/stock`. Skladová karta uchováva všeobecnú ručnú dostupnosť/viditeľnosť s pôvodom, auditom a filtrom. Dostupnosť sa používa v existujúcom delta prenose; viditeľnosť rešpektuje explicitný publikačný postup. Číselník nemení existujúce automatické dodávateľské pravidlá ani potvrdené množstvá. [Nastavenia](docs/availability-sync.md), [karta](docs/product-editor.md).
 
-Atomer náhľad rozlišuje zahrnutie do CSV od viditeľnosti, podporuje celý filtrovaný výber a jednorazové alebo trvalé ručné hodnoty. Trvalé hodnoty sa ukladajú na karty pri vytvorení CSV iba pre zahrnuté položky. Historické CSV a ich upozornenia zostávajú nemenným záznamom daného načítania.
+Atomer náhľad rozlišuje zahrnutie do CSV od viditeľnosti, podporuje celý filtrovaný výber a jednorazové alebo trvalé ručné hodnoty. Trvalé hodnoty sa ukladajú na karty pri vytvorení CSV iba pre zahrnuté položky. Detail dodávateľskej faktúry dohľadáva súčasnú skladovú kartu každého tovarového riadka a umožňuje hromadnú prípravu chýbajúcich kariet. Dokončený príjem môže vytvoriť aj samostatné CSV s výsledným počtom voľných kusov po zosúladení objednávok a pozastavení predaja vybraných variantov. [Postup pre Atomer](docs/atomer-availability.md).
 
 ## Databázové migrácie
 
-Repozitár obsahuje 62 SQL súborov (`001`–`062`). Aktuálny upgrade runner má 51 modulov (`005`–`038` a `046`–`062`); modul `atomer_review_migrate` vykonáva **SQL `038`–`045` spolu**. API obraz balí všetkých 58 upgrade SQL súborov `005`–`062`.
+Repozitár obsahuje 65 SQL súborov (`001`–`065`). Aktuálny upgrade runner má 54 modulov (`005`–`038` a `046`–`065`); modul `atomer_review_migrate` vykonáva **SQL `038`–`045` spolu**. API obraz balí všetkých 61 upgrade SQL súborov `005`–`065`.
+
+Migrácia 064 pridáva samostatný prístup xTreku k dennému CSV Northfinder s dostupnosťou a viditeľnosťou. Migrácia 065 ukladá časové údaje potrebné na vysvetlenie odmietnutých odpovedí pri zbere objednávok.
+
+Migrácia 063 umožňuje obmedziť pravidelný prenos zásob na aktívne väzby jedného dodávateľa. Pravidelný prenos vyžaduje zosúladené objednávky a kontrolné body.
 
 Migrácia 062 dopĺňa zdrojové údaje dodávateľského dokladu a cenu pred riadkovou zľavou.
 

@@ -96,6 +96,77 @@ class AtomerAvailabilitySourceTests(unittest.TestCase):
             (False, "overíme"),
         )
 
+    def test_only_dedicated_basic_credentials_can_read_one_exact_daily_route(self):
+        from unittest.mock import AsyncMock, patch
+        from types import SimpleNamespace
+        from pydantic import SecretStr
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from inventory_hub.database import get_session
+        from inventory_hub.routers import auth, atomer_availability as routes
+        from inventory_hub.services import atomer_daily_feed as feed
+        from inventory_hub.settings import settings
+        import hashlib
+
+        app = FastAPI()
+        auth.install(app)
+        app.include_router(routes.feed_router)
+        app.include_router(routes.router)
+        async def database():
+            yield SimpleNamespace()
+        app.dependency_overrides[get_session] = database
+        returned = (b"scoped feed", "atomer-northfinder-dostupnost.csv", "f" * 64)
+        with TestClient(app) as client, patch.object(settings, "USE_POSTGRES", False), \
+                patch.object(settings, "AI_CONTENT_ACCESS_TOKEN", SecretStr("synthetic-operator-" + "a" * 40)), \
+                patch.object(feed, "download", AsyncMock(return_value=returned)) as download:
+            for path in (feed.FEED_PATH, feed.FEED_PATH + "/extra", "/atomer-availability/options"):
+                self.assertEqual(client.get(path).status_code, 401)
+            self.assertEqual(client.get(feed.FEED_PATH, headers={"Authorization": "Bearer synthetic"}).status_code, 401)
+            self.assertEqual(client.get(feed.FEED_PATH, auth=("different", "x"*64)).status_code, 401)
+            self.assertEqual(client.get(feed.FEED_PATH, auth=("northfinder", "short")).status_code, 401)
+            download.assert_not_awaited()
+            credential = "x"*64
+            response = client.get(feed.FEED_PATH, auth=("northfinder", credential))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.content, returned[0])
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertEqual(download.await_args.args[1], hashlib.sha256(credential.encode()).hexdigest())
+            for path in ("/atomer-availability/options", "/atomer-availability/runs", "/shops", "/atomer-feeds"):
+                self.assertEqual(client.get(path, auth=("northfinder", credential)).status_code, 401)
+            self.assertEqual(client.post("/atomer-availability/northfinder-feed/access",
+                auth=("northfinder", credential), json={"expected_revision": 0, "enabled": True}).status_code, 401)
+
+    def test_receipt_quantities_reject_duplicate_stock_identity_and_unconfirmed_or_blocked_rows(self):
+        _, catalog = source.parse_buyers(buyers(
+            {"PRODUCT_ID": "A"}, {"PRODUCT_ID": "B"}, {"PRODUCT_ID": "C"}, {"PRODUCT_ID": "D"}))
+        rows = source.assemble(catalog, {"A": projection(), "B": projection(),
+                                        "C": projection(pid=2, quantity=None), "D": projection(pid=3, quantity="0")})
+        # Excluding a code cannot make the same card safe to publish under another code.
+        next(r for r in rows if r["code"] == "A")["include_in_export"] = False
+        result = {r["code"]: r for r in service.receipt_quantity_rows(rows)}
+        self.assertEqual([result[c]["receipt_quantity_reason"] for c in ("A", "B")], ["product_multiple_atomer_codes"] * 2)
+        self.assertEqual(result["C"]["receipt_quantity_reason"], "stock_unconfirmed")
+        self.assertEqual(result["D"]["receipt_quantity_status"], "eligible")
+
+    def test_fresh_northfinder_supplier_visibility_reveals_known_parent_and_respects_manual_override(self):
+        _, catalog = source.parse_buyers(buyers({"PRODUCT_ID": "F", "VISIBILITY": "0"},
+                                                {"PRODUCT_ID": "A", "PARENT_ID": "F", "VISIBILITY": "0"}))
+        offer = {"source": "northfinder", "fresh": True, "available": True, "label": "overíme",
+                 "suggested_visibility": True}
+        values = {"A": {**projection(quantity="0"), "offer": offer}}
+        rows = source.assemble(catalog, values)
+        for output in (rows, service.edited_rows(rows, [])):
+            self.assertTrue(all(r["proposed_visibility"] is True for r in output))
+        self.assertEqual(source.desired_values(catalog["A"], "0", offer, {"visible": False}), (False, "overíme", None))
+        visible = {**catalog["A"], "current_visibility": True}
+        unavailable = {**offer, "available": False, "suggested_visibility": False}
+        self.assertEqual(source.desired_values(visible, "0", unavailable), (False, "overíme", None))
+        self.assertEqual(source.desired_values(visible, "1", unavailable), (True, "SKLADOM", None))
+        self.assertEqual(source.desired_values(visible, "0", {**unavailable, "fresh": False}),
+                         (True, visible["current_availability"], "supplier_evidence_unknown"))
+        self.assertNotEqual(service.projection_hash(values), service.projection_hash({
+            "A": {**projection(quantity="0"), "offer": {**offer, "suggested_visibility": False}}}))
+
     def test_hidden_stocked_variant_reveals_verified_parent(self):
         _, catalog = source.parse_buyers(
             buyers(

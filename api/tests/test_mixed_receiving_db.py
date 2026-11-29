@@ -6,13 +6,14 @@ import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 from uuid import uuid4
 
 import asyncpg
 import httpx
 from fastapi import FastAPI, HTTPException
 from pydantic import ValidationError
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 
 import test_receiving_db as fixture
 from test_zookee import pdf, isdoc
@@ -23,7 +24,7 @@ from inventory_hub.adapters.zookee_invoice import parse_invoice_pdf
 from inventory_hub.access import operator_access
 from inventory_hub.database import get_session
 from inventory_hub import config_io
-from inventory_hub.db_models import IdentifierType, MovementType, Product, ReceivingStatus, Supplier, SupplierProduct
+from inventory_hub.db_models import IdentifierType, MovementType, Product, ReceivingStatus, Supplier, SupplierFeed, SupplierProduct
 from inventory_hub.db_models_ext import ReceivingLine, ReceivingSession, StockBalance, StockMovement
 from inventory_hub.fifo_models import FifoLayer
 from inventory_hub.receiving_operation_types import ReceivingOperationApply, ReceivingOperationPreview
@@ -76,7 +77,7 @@ class MixedReceivingDatabaseTests(unittest.IsolatedAsyncioTestCase):
             root = Path(__file__).resolve().parents[2] / "infra" / "db-init"
             for filename in ("015_stock_sync.sql", "025_stock_native.sql", "026_stock_delta.sql",
                              "046_shared_stock_sales.sql", "036_stock_sync_dirty.sql", "054_mixed_receiving.sql",
-                             "056_receiving_manual.sql"):
+                             "056_receiving_manual.sql", "063_stock_sync_supplier_scope.sql"):
                 await connection.execute((root / filename).read_text())
         finally:
             await connection.close()
@@ -174,6 +175,43 @@ class MixedReceivingDatabaseTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             self.assertEqual(list(await db.scalars(select(FifoLayer.quantity_original).order_by(FifoLayer.id))), [D(1), D(2)])
 
+    async def test_sale_between_receipts_invalidates_preview_and_only_new_pieces_are_added(self):
+        from inventory_hub.order_stock_types import OrderStockApplyRequest, OrderStockConfigureRequest, OrderStockPreviewRequest
+        from inventory_hub.services import order_stock, order_stock_source
+        from test_order_stock import NOW, STATUSES, configure_body, preview_body, raw_order, raw_line, raw_page
+        await self.invoice(ordered='4')
+        first = (await self.batch())['id']
+        await self.scan(first, qty='2')
+        await self.confirm(first)
+        second = (await self.batch())['id']
+        await self.scan(second, qty='2')
+        old = await self.request('POST', f'/receiving/batches/{second}/preview', {})
+        self.assertEqual(D(old['items'][0]['available_after']), D(4))
+        order = raw_order(raw_line(code='RECEIPT-A', ean='4006381333931'), status_id=8)
+        transport = SimpleNamespace(read_order_statuses=lambda: STATUSES,
+            read_order_audit=lambda params: (raw_page(order), STATUSES), session=SimpleNamespace(close=lambda: None))
+        with patch.object(order_stock_source.UpgatesClient, 'from_shop', return_value=transport), patch.object(order_stock, 'now', return_value=NOW):
+            async with self.sessions() as db:
+                from inventory_hub.db_models import Shop, ShopWarehouse
+                await db.execute(delete(ShopWarehouse).where(ShopWarehouse.shop_id ==
+                    select(Shop.id).where(Shop.code == 'biketrek').scalar_subquery()))
+                options = await order_stock.options(db, 'biketrek')
+                await order_stock.configure(db, OrderStockConfigureRequest(**configure_body(
+                    warehouse_code='receipt-test', status_hash=options['status_hash'])))
+                result = await order_stock.preview(db, OrderStockPreviewRequest(**preview_body()))
+                self.assertTrue(result['ready'], result)
+                sale = result['preview']
+                await order_stock.apply(db, sale['id'], OrderStockApplyRequest(
+                    preview_hash=sale['preview_hash'], confirmed=True, physical_confirmed=True))
+        self.assertEqual(await self.balance(), (D(1), D(5)))
+        stale, _ = await self.confirm(second, preview_hash=old['preview_hash'], expected=409)
+        self.assertEqual(stale['detail']['code'], 'mixed_receiving_preview_changed')
+        final, command = await self.confirm(second)
+        await self.request('POST', f'/receiving/batches/{second}/finalize', command)
+        self.assertEqual(D(final['result']['items'][0]['available_after']), D(3))
+        self.assertEqual(await self.balance(), (D(3), D(15)))
+        self.assertEqual(len(await self.movements()), 3)
+
     async def test_completed_partial_legacy_invoice_receives_only_the_remainder(self):
         receipt_id, _ = await self.invoice(received="1")
         await self.legacy_finalize(receipt_id, force=True)
@@ -261,6 +299,55 @@ class MixedReceivingDatabaseTests(unittest.IsolatedAsyncioTestCase):
             async with self.sessions() as db:
                 self.assertEqual(list(await db.scalars(select(ReceivingLine.supplier_sku).order_by(ReceivingLine.line_number))),
                                  [line.sku for line in invoice.receiving_lines])
+
+    async def test_duplicate_discount_rows_on_unopened_invoice_use_a_stable_source_selection(self):
+        config = Path(self.config_folder.name) / 'suppliers/northfinder/config.json'
+        config.parent.mkdir(parents=True)
+        config.write_text('{"product_code_prefix":"NF-"}')
+        parsed = northfinder_invoice.parse_invoice_pages(
+            [page.replace('990002-101-103', '990001-101-102') for page in northfinder_pages()])
+        self.enterContext(patch.object(northfinder_invoice, 'parse_invoice_pdf', return_value=parsed))
+        async with self.sessions() as db:
+            supplier = Supplier(code='northfinder', name='Fixture')
+            db.add(supplier)
+            await db.flush()
+            await ProductIdentifierService(db).add_identifier(self.product_id, '990001-101-102',
+                                                              IdentifierType.supplier_sku, supplier.id)
+            await db.commit()
+            await invoice_upload.upload(db, supplier_code='northfinder', filename='invoice.pdf',
+                                        content=b'%PDF-1.7\nSynthetic double item\n%%EOF')
+        batch = (await self.batch())['id']
+        request_id = uuid4()
+        choice = await self.scan(batch, request_id=request_id, expected=409)
+        self.assertEqual(choice['detail']['code'], 'mixed_receiving_line_choice')
+        rows = choice['detail']['candidates'][0]['lines']
+        self.assertEqual([(r['id'], D(r['unit_price'])) for r in rows], [(None, D(18)), (None, D(24))])
+        self.assertNotEqual(rows[0]['source_line_key'], rows[1]['source_line_key'])
+        select_row = {'supplier': 'northfinder', 'invoice_no': parsed.number, 'source_line_key': rows[1]['source_line_key']}
+        selected = await self.scan(batch, request_id=request_id, **select_row)
+        self.assertEqual(selected['summary']['scans'][0]['line_number'], 2)
+        self.assertTrue((await self.scan(batch, request_id=request_id, **select_row))['replayed'])
+        await self.confirm(batch)
+        self.assertEqual(await self.balance(), (D(1), D(24)))
+
+    async def test_missing_manual_card_offers_only_exact_active_catalogue_rows_and_keeps_stock_untouched(self):
+        ean = '5901234123457'
+        async with self.sessions() as db:
+            feed = SupplierFeed(supplier_id=self.supplier_id, code='products', name='Products', feed_type='products')
+            db.add(feed)
+            await db.flush()
+            for sku, values in [('exact', [ean]), ('name-lookalike', []), ('archived', [ean])]:
+                db.add(SupplierProduct(supplier_id=self.supplier_id, supplier_sku=sku,
+                    name='Product ' + ean, source_feed_id=feed.id, attributes={'catalog': {'eans': values}},
+                    is_active=sku != 'archived'))
+            await db.commit()
+        batch = (await self.batch())['id']
+        missing = await self.request('GET', f'/receiving/batches/{batch}/manual-product?code={ean}', expected=409)
+        self.assertEqual(missing['detail']['scanned_ean'], ean)
+        self.assertEqual([r['supplier_sku'] for r in missing['detail']['catalog']], ['exact'])
+        self.assertIn('catalog?code=exact', missing['detail']['catalog'][0]['catalog_url'])
+        self.assertEqual((await self.request('GET', f'/receiving/batches/{batch}'))['scans'], [])
+        self.assertIsNone(await self.balance())
 
     async def test_scan_uuid_replay_and_simultaneous_replay_reserve_one_unit(self):
         await self.invoice()

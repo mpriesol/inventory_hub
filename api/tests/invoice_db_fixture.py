@@ -43,6 +43,7 @@ class InvoiceDatabaseCase(unittest.IsolatedAsyncioTestCase):
                 await connection.execute((root / name).read_text(encoding="utf-8"))
             await apply_current_core_schema(connection)
             await connection.execute((root / "012_product_editor.sql").read_text(encoding="utf-8"))
+            await connection.execute((root / "022_product_import_drafts.sql").read_text(encoding="utf-8"))
             await connection.execute((root / "033_invoice_archive.sql").read_text(encoding="utf-8"))
             await connection.execute((root / "051_invoice_processing.sql").read_text(encoding="utf-8"))
             await connection.execute((root / "060_invoice_workflows.sql").read_text(encoding="utf-8"))

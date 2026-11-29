@@ -1,5 +1,7 @@
 """Authenticated local Atomer preview and download, with no Atomer writes."""
 
+import hashlib
+import re
 from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import (
@@ -13,12 +15,13 @@ from fastapi import (
     Response,
     Request,
 )
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from inventory_hub.access import admin_access, operator_access
 from inventory_hub.database import get_session
 from inventory_hub.routers.stock_publication import NoStoreRoute
-from inventory_hub.atomer_availability_types import Configure, RunInput, ExportInput, EditInput, RowFilter
-from inventory_hub.services import atomer_availability as service
+from inventory_hub.atomer_availability_types import Configure, RunInput, ExportInput, EditInput, RowFilter, ReceiptQuantityInput, FeedAccessInput
+from inventory_hub.services import atomer_availability as service, atomer_daily_feed as feed
 
 router = APIRouter(
     prefix="/atomer-availability",
@@ -26,6 +29,32 @@ router = APIRouter(
     route_class=NoStoreRoute,
     dependencies=[Depends(operator_access)],
 )
+
+
+feed_router = APIRouter(tags=["atomer-availability"], route_class=NoStoreRoute)
+feed_basic = HTTPBasic(auto_error=False, realm="Atomer Northfinder")
+
+
+def feed_auth_required():
+    return HTTPException(401, detail={"code": "atomer_feed_access_required"},
+                         headers={"WWW-Authenticate": 'Basic realm="Atomer Northfinder"'})
+
+
+def feed_digest(credentials: HTTPBasicCredentials | None = Depends(feed_basic)):
+    if (not credentials or credentials.username != feed.USERNAME
+            or not re.fullmatch(r"[a-zA-Z0-9_-]{64}", credentials.password)):
+        raise feed_auth_required()
+    return hashlib.sha256(credentials.password.encode("ascii")).hexdigest()
+
+
+@feed_router.get(feed.FEED_PATH)
+async def daily_northfinder_csv(credential: str = Depends(feed_digest), db: AsyncSession = Depends(get_session)):
+    try:
+        return csv_response(await feed.download(db, credential))
+    except service.ExportError as error:
+        if error.status == 401:
+            raise feed_auth_required() from None
+        raise HTTPException(error.status, detail={"code": error.code}) from None
 
 
 async def call(operation):
@@ -113,6 +142,11 @@ def actor(request):
     return f"user:{user['id']}" if user and user.get("id") is not None else "operator-token"
 
 
+@router.post("/northfinder-feed/access", dependencies=[Depends(admin_access)])
+async def configure_northfinder_feed(payload: FeedAccessInput, request: Request, db: AsyncSession = Depends(get_session)):
+    return await call(feed.configure_access(db, payload, actor(request)))
+
+
 @router.post("/runs/{run_id}/edit")
 async def edit(run_id: UUID, payload: EditInput, request: Request, db: AsyncSession = Depends(get_session)):
     return await call(service.edit(db, str(run_id), payload, actor=actor(request)))
@@ -132,7 +166,16 @@ async def export(
 
 @router.get("/runs/{run_id}/download")
 async def download(run_id: UUID, db: AsyncSession = Depends(get_session)):
-    content, filename, checksum = await call(service.download(db, str(run_id)))
+    return csv_response(await call(service.download(db, str(run_id))))
+
+
+@router.post("/runs/{run_id}/receipt-quantities")
+async def receipt_quantities(run_id: UUID, payload: ReceiptQuantityInput, db: AsyncSession = Depends(get_session)):
+    return csv_response(await call(service.receipt_quantities(db, str(run_id), payload)))
+
+
+def csv_response(file):
+    content, filename, checksum = file
     return Response(
         content,
         media_type="text/csv; charset=utf-8",

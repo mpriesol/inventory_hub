@@ -24,7 +24,9 @@ const response = (value, status = 200) => ({ ok: status < 400, status, json: asy
 const batch = '33333333-3333-4333-8333-333333333333';
 let options = { revision: 1, enabled: true, warehouse_code: 'main', source_configured: true, source_format: 'buyers', interval_seconds: 86400,
   last_started_at: null, last_completed_at: null, last_error: null, next_run_at: null,
+  northfinder_feed_access: { revision: 0, enabled: false, path: '/api/atomer-feeds/northfinder/availability.csv' },
   admin_source_configured: false, admin_complete: false, admin_upload: null, warehouses: [{ code: 'main', name: 'Main warehouse' }] };
+let loseCredentialResponse = false, copiedField;
 let runs = [], createMode = 'ok', exportMode = 'ok', settingsMode = 'ok', editMode = 'ok', delayedRead, delayedDetail;
 const calls = [], exportBodies = [], editBodies = [], configs = [], editResults = new Map();
 const labels = ['SKLADOM', 'do 2 dní', 'do 3 dní', 'do 4 dní', 'do 5 dní', 'do 7 dní', 'overíme'];
@@ -58,7 +60,7 @@ function detail(run, params) {
 }
 function ready(id, receiving = null) { return { id, status: 'ready', revision: 2, trigger: receiving ? 'receiving' : 'manual', receiving_batch_id: receiving,
   created_at: '2026-11-16T15:00:00Z', source_fetched_at: '2026-11-16T15:00:01Z', source_sha256: 'a'.repeat(64), completed_at: null, error: null,
-  summary: { total: 3, changed: 2, exportable: 2, blocked: 0, unmatched: 1 }, download_available: false, coverage: { kind: 'buyers_only', hidden_rows: 2, missing_parents: 0 }, warnings: [] }; }
+  summary: { total: 3, changed: 2, exportable: 2, blocked: 0, unmatched: 1, ...(receiving ? { quantity_exportable: 1, quantity_blocked: 1 } : {}) }, download_available: false, coverage: { kind: 'buyers_only', hidden_rows: 2, missing_parents: 0 }, warnings: [] }; }
 let downloads = 0;
 global.URL.createObjectURL = () => 'blob:synthetic-download'; global.URL.revokeObjectURL = () => {};
 dom.window.HTMLAnchorElement.prototype.click = function () { if (this.download) downloads++; };
@@ -74,6 +76,15 @@ global.fetch = async (path, init = {}) => {
     if (delayedRead) { const wait = delayedRead; delayedRead = null; return new Promise(resolve => { wait.resolve = () => resolve(response(options)); }); }
     return response(options);
   }
+  if (url.pathname.endsWith('/northfinder-feed/access')) {
+    assert.equal(init.method, 'POST');
+    const current = options.northfinder_feed_access;
+    assert.deepEqual(body, { expected_revision: current.revision, enabled: body.enabled });
+    const revision = current.revision + 1;
+    options.northfinder_feed_access = { revision, path: current.path, enabled: body.enabled };
+    if (loseCredentialResponse) { loseCredentialResponse = false; throw new TypeError('Synthetic lost response'); }
+    return response({ ...options.northfinder_feed_access, ...(body.enabled ? { username: 'only-feed', password: 'synthetic-feed-' + revision } : {}) });
+  }
   if (url.pathname.endsWith('/configure')) {
     configs.push(body);
     if (settingsMode === 'lost') { settingsMode = 'ok'; throw new TypeError('Synthetic lost configuration response'); }
@@ -87,7 +98,7 @@ global.fetch = async (path, init = {}) => {
     return response(value);
   }
   if (url.pathname.endsWith('/runs')) return response({ items: runs });
-  const match = /^\/api\/atomer-availability\/runs\/([^/]+)(?:\/(export|download|edit|edits\/[^/]+))?$/.exec(url.pathname);
+  const match = /^\/api\/atomer-availability\/runs\/([^/]+)(?:\/(export|download|receipt-quantities|edit|edits\/[^/]+))?$/.exec(url.pathname);
   assert(match, path); const run = runs.find(item => item.id === match[1]);
   if (!run) return response({ detail: { code: 'atomer_availability_run_missing' } }, 404);
   if (match[2]?.startsWith('edits/')) {
@@ -115,6 +126,11 @@ global.fetch = async (path, init = {}) => {
     if (editMode === 'lost') { editMode = 'ok'; throw new TypeError('Synthetic lost edit response after commit'); }
     return response(editResults.get(body.request_id));
   }
+  if (match[2] === 'receipt-quantities') {
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(body, { expected_revision: run.revision, orders_reconciled: true, sales_paused: true });
+    return { ok: true, blob: async () => new Blob(['synthetic quantities']) };
+  }
   if (match[2] === 'download') { assert(run.download_available); return { ok: true, blob: async () => new Blob(['synthetic csv']) }; }
   if (match[2] === 'export') {
     exportBodies.push(clone(body));
@@ -139,6 +155,37 @@ async function input(id, value) { await act(async () => { const target = require
   await render('locked'); assert.equal(calls.length, 0, 'Locked page does not read private data');
   await act(async () => { unlockHub('synthetic-atomer-token'); await tick(); });
   assert.equal(required('atomer-feed-url').value, '', 'Saved feed credentials are not fetched into the form');
+  const toggleSettings = async open => {
+    await act(async () => {
+      required('atomer-feed-url').closest('details').open = open;
+      await tick(); await tick();
+    });
+  };
+  await toggleSettings(true);
+  const accessWrites = () => calls.filter(call => call.path.endsWith('/northfinder-feed/access'));
+  assert.equal(accessWrites().length, 0);
+  await click('atomer-access-enable');
+  assert.equal(required('atomer-feed-url-value').value, dom.window.location.origin + '/api/atomer-feeds/northfinder/availability.csv');
+  assert.equal(required('atomer-feed-username-value').value, 'only-feed');
+  const firstSecret = required('atomer-feed-password-value').value;
+  assert.equal(firstSecret, 'synthetic-feed-1');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { copiedField = text; } } });
+  await click('atomer-feed-copy-password'); assert.equal(copiedField, firstSecret);
+  assert(!JSON.stringify(calls).includes(firstSecret));
+  assert(![...document.querySelectorAll('[href]')].some(a => a.href.includes(firstSecret)));
+  assert(!JSON.stringify([dom.window.localStorage, dom.window.sessionStorage]).includes(firstSecret));
+  await toggleSettings(false); await toggleSettings(true);
+  assert(!find('atomer-feed-password-value'), 'Closing settings disposes of issued credentials');
+  await click('atomer-access-rotate'); assert.equal(accessWrites().length, 1, 'Rotation requires an explicit confirmation');
+  loseCredentialResponse = true; await click('atomer-access-confirm');
+  assert(find('atomer-access-check') && !find('atomer-access-rotate'));
+  await click('atomer-access-check'); assert.equal(accessWrites().length, 2, 'Uncertain rotation is resolved by reading options only');
+  assert(!find('atomer-feed-password-value'));
+  await click('atomer-access-rotate'); await click('atomer-access-confirm');
+  assert.equal(required('atomer-feed-password-value').value, 'synthetic-feed-3');
+  await click('atomer-access-dismiss'); assert(!find('atomer-feed-password-value'));
+  await click('atomer-access-disable'); await click('atomer-access-confirm');
+  assert(find('atomer-access-enable') && !find('atomer-feed-url-value'));
   await render('receiving', `/sync/atomer?receiving_batch=${batch}`);
   createMode = 'lost'; await click('atomer-create');
   const original = calls.findLast(call => call.method === 'POST' && call.path.endsWith('/runs'));
@@ -148,6 +195,15 @@ async function input(id, value) { await act(async () => { const target = require
   await click('atomer-recover-run');
   assert.equal(calls.filter(call => call.method === 'POST' && call.path.endsWith('/runs')).length, 1, 'Recovery reads the stored run without resubmitting');
   assert(required('atomer-coverage').textContent.includes('skrytých'));
+  const guide = required('receipt-orders-reconciled').closest('fieldset').querySelector('details');
+  assert.equal(guide.querySelector('a').href, 'https://www.atomer.com/admin/index.php?modul=eshop-objednavky');
+  assert(guide.textContent.includes('exportovať do XML') && guide.textContent.includes('vynechajte variant'));
+  assert(required('atomer-receipt-quantities').disabled);
+  await click('receipt-sales-paused');
+  assert(required('atomer-receipt-quantities').disabled);
+  await click('receipt-orders-reconciled'); await click('atomer-receipt-quantities');
+  assert.equal(downloads, 1);
+  assert(required('atomer-receipt-quantities').disabled, 'A second download requires renewed reconciliation');
   const tableRows = [...document.querySelectorAll('.atomer-table tbody tr')];
   assert(tableRows.findIndex(row => row.dataset.testid === 'atomer-row-PARENT') < tableRows.findIndex(row => row.dataset.testid === 'atomer-row-VARIANT-M'));
   assert.equal(required('atomer-row-VARIANT-M').querySelector('img').src, rows[1].image);
@@ -172,7 +228,7 @@ async function input(id, value) { await act(async () => { const target = require
   assert(required('atomer-export').disabled); assert(required('atomer-visible-VARIANT-M').disabled);
   await click('atomer-recover-export'); assert.equal(exportBodies.length, 1); assert(required('atomer-download')); assert(!find('atomer-export'));
   assert(required('atomer-visible-VARIANT-M').disabled, 'Generated CSV is immutable');
-  assert(document.body.textContent.includes('ručne do Atomeru')); await click('atomer-download'); assert.equal(downloads, 1);
+  assert(document.body.textContent.includes('ručne do Atomeru')); await click('atomer-download'); assert.equal(downloads, 2);
   await click('atomer-tab-history'); assert(required('atomer-preview').hidden, 'CSV history is separate from the preview editor');
   await click('atomer-tab-preview'); assert(!required('atomer-preview').hidden);
 
@@ -273,7 +329,7 @@ async function input(id, value) { await act(async () => { const target = require
   assert.equal(editBodies.at(-1).changes.availability, 'overíme');
   assert.equal(manual.rows[0].qty_available, null, 'Availability editing does not invent a confirmed zero quantity');
   await act(async () => { setHubUser({ id: 20, username: 'operator', display_name: 'Operator', role: 'operator', active: true }); await tick(); });
-  assert(required('atomer-feed-url').disabled);
+  assert(required('atomer-feed-url').disabled); assert(!find('atomer-feed-access'), 'An operator cannot issue or rotate feed credentials');
   const late = {}; delayedRead = late; await render('late-response');
   await act(async () => { setHubUser(null); await tick(); late.resolve(); await tick(); });
   assert(required('atomer-unlock')); assert(!find('atomer-preview')); assert(!find('atomer-feed-url'));

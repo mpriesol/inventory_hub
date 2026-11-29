@@ -1,5 +1,10 @@
 # Dodávateľské dostupnosti
 
+### Ovládanie Northfinder pre BIKETREK
+
+V **Nastavenia → Dostupnosť → Northfinder** zvoľte **Skontrolovať rozsah synchronizácie**. Náhľad ukazuje stav profilu BIKETREK/NORTHFINDER, počet miestnych kariet, samostatných produktov a variantov aj prípadné prekážky. Operátor ho môže načítať. Administrátor môže potvrdiť zapnutie alebo vypnutie. Pri stratenej odpovedi obnovte náhľad a skontrolujte uložený stav. [Otvoriť nastavenie](https://hub.biketrek.sk/settings/availability?supplier=northfinder)
+
+
 ## Pre obsluhu
 
 V obrazovke **Dostupnosti a synchronizácia** má každý dodávateľ samostatný zdroj, interval sťahovania, platnosť údajov a vypínač automatického načítavania. Nové nastavenia sú vypnuté. Najprv vyberte nakonfigurovaný feed a uložte nastavenia; potom môžete spustiť načítanie ručne aj bez zapnutia automatiky. Spustenie zaradí úlohu do frontu. Obrazovka zobrazuje prebiehajúci beh, posledný úspech, chybu a ďalší termín.
@@ -297,3 +302,11 @@ Upozornenie možno ignorovať alebo vypnúť bez vypnutia dodávateľa či logov
 Pri Husky je pokles pokrytia upozornením; platné riadky sa prijmú, chýbajúce
 a chybné riadky si zachovajú pôvodnú platnosť. Explicitný neznámy B2B stav
 sa naďalej aktualizuje ako neznámy, nie ako nula.
+
+## Northfinder – dostupnosť jednotlivých variantov
+
+Samostatný profil pre štítky BIKETREK dá prednosť označeniu **SKLADOM**, ak v sklade určenom pravidlami objednávok zostal aspoň jeden voľný vlastný kus s potvrdenou fyzickou evidenciou. Od zásoby odpočíta rezervácie aj karanténu. Profil si pri zápise uloží, či tento štítok vytvoril. Po vyčerpaní voľných kusov ho môže nahradiť práve platným dodávateľským stavom. Kladné množstvo v e-shope alebo predchádzajúci cudzí štítok **SKLADOM** naďalej chráni. Profil neposiela množstvo.
+
+Pri potvrdenom nulovom vlastnom sklade rozhoduje čerstvé množstvo presného dodávateľského variantu. Pre dva a viac kusov sa použije dodávateľov text pre dostupný tovar (predvolene **do 5 dní**), pre jeden kus text na overenie (predvolene **overíme**). Presná nula navrhne vyradenie samostatného produktu alebo vypnutie objednávania konkrétneho variantu. Zmena štítku medzi jedným a dvoma kusmi má vlastné overenie pred odoslaním. Dva, tri či viac kusov pri rovnakom stave nevyvolajú ďalší prenos. Neskorší potvrdený kladný počet umožní obnoviť príznak, ktorý predtým vypol Hub. Chýbajúce číslo, staré pozorovanie ani samotné slovné „dostupné“ nepreukazujú počet kusov. Pri chýbajúcej položke sa uplatnia uložené nastavenia pre neprítomnosť vo feede.
+
+Aktuálny XML adaptér Northfinder číta číselnú zásobu variantu. Pre zobrazenie **Na predobjednanie** by potreboval jednoznačný stav predobjednávky zo zdroja; nula ani chýbajúci variant taký stav nedokazujú. Dodávateľské kusy nevstupujú do vlastného množstva. Odosielanie do každého kanála ďalej podlieha jeho nastaveniam a potvrdeným väzbám.

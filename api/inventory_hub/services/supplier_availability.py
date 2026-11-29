@@ -406,7 +406,17 @@ async def fail_run(db, supplier_id, run_id, code):
     await db.flush()
 
 
-def project_observation(observation, label, supplier, at, freshness_seconds=None, *, unknown_label="overíme"):
+def northfinder_stock_rule(available, quantity, quantity_kind):
+    """Classify only evidence that changes the normal available/unknown label or visibility."""
+    if quantity_kind in ('exact', 'minimum') and quantity is not None:
+        if available is True and quantity >= 1:
+            return 'single' if quantity < 2 else None
+        if available is False and quantity_kind == 'exact' and quantity == 0:
+            return 'zero'
+    return 'unquantified' if available is not None else None
+
+
+def project_observation(observation, label, supplier, at, freshness_seconds=None, *, unknown_label="overíme", unavailable_label=None):
     expires = observation.expires_at if observation else None
     if observation and freshness_seconds is not None:
         # Shortening TTL takes effect immediately; extending it never revives expired facts.
@@ -417,18 +427,29 @@ def project_observation(observation, label, supplier, at, freshness_seconds=None
     available = observation.available if fresh and wholesale_evidence else None
     if supplier == "husky" and (not observation or observation.quantity is None or observation.quantity < 2):
         label = unknown_label
-    return {"available": available, "fresh": fresh, "label": label if available is True else unknown_label,
+    projected_label = label if available is True else unknown_label
+    extra = {}
+    if supplier == 'northfinder' and fresh:
+        rule = northfinder_stock_rule(available, observation.quantity, observation.quantity_kind)
+        if rule:
+            extra['stock_rule'] = rule
+            projected_label = (unavailable_label or unknown_label) if rule == 'zero' else unknown_label
+        if rule == 'zero':
+            extra['suggested_visibility'] = False
+        elif available is True and rule != 'unquantified':
+            extra['suggested_visibility'] = True
+    return {**extra, "available": available, "fresh": fresh, "label": projected_label,
         "availability_state": "available" if available is True else "unavailable" if available is False else "unknown",
         "source": supplier, "quantity": str(observation.quantity) if fresh and wholesale_evidence and observation.quantity is not None else None,
         "quantity_kind": observation.quantity_kind if fresh and wholesale_evidence else "unknown",
         "observed_at": observation.observed_at.isoformat() if observation else None,
-        "expires_at": expires.isoformat() if expires else None, "orderable": True,
+        "expires_at": expires.isoformat() if expires else None, "orderable": extra.get("suggested_visibility", True),
         "status": "fresh" if fresh else "stale" if observation else "missing_observation",
         "reason": ("supplier_quantity_unknown" if fresh and available is None else None) if fresh
             else "supplier_observation_expired" if observation else "supplier_observation_missing"}
 
 
-def _source_projection(product, supplier, observation, settings, observed_feed_key, label, config_error, at, *, sku=None, unknown_label="overíme"):
+def _source_projection(product, supplier, observation, settings, observed_feed_key, labels, config_error, at, *, sku=None, unknown_label=None):
     """Separate identity, source setup and exact-SKU evidence without guessing stock."""
     result = project_observation(None, "overíme", supplier.code, at)
     refresh = "running" if settings and settings.running_run_id else "queued" if settings and settings.manual_requested_at else "idle"
@@ -461,23 +482,28 @@ def _source_projection(product, supplier, observation, settings, observed_feed_k
         result.update(label=settings.missing_availability, expires_at=None, missing_visibility=visibility,
             orderable=visibility != "archive")
         return unavailable("missing_feed_item", "supplier_item_missing_from_feed", "refresh")
-    result.update(project_observation(observation, label, supplier.code, at, settings.freshness_seconds, unknown_label=unknown_label))
+    if unknown_label is None:
+        unknown_label = labels['unknown'] if supplier.code == 'northfinder' else 'overíme'
+    result.update(project_observation(observation, labels['orderable'], supplier.code, at, settings.freshness_seconds,
+                                      unknown_label=unknown_label, unavailable_label=labels.get('unavailable')))
+    if settings.last_error:
+        result.pop('suggested_visibility', None)
     result["action"] = "wait" if refresh != "idle" else "refresh"
     return result
 
 
-def _source_label(supplier_code, settings):
+def _source_labels(supplier_code, settings):
     try:
         cfg = catalog.supplier_config(supplier_code)
-        label = normalize_supplier_availability((cfg.get("adapter_settings") or {}).get("availability"))["orderable"]
+        labels = normalize_supplier_availability((cfg.get("adapter_settings") or {}).get("availability"))
         if settings and supplier_code != "sloger" and settings.feed_key not in _feed_keys(cfg):
             return None, "supplier_availability_source_missing"
-        return label, None
+        return labels, None
     except (catalog.CatalogError, OSError, TypeError, ValueError):
         return None, "supplier_availability_source_missing"
 
 
-async def exact_source_evidence(db, supplier_code, skus, at, *, unknown_label="overíme"):
+async def exact_source_evidence(db, supplier_code, skus, at, *, unknown_label=None):
     """Read a batch by native SKU, including stock-feed items not yet in the listing."""
     if not skus:
         return {}
@@ -492,12 +518,12 @@ async def exact_source_evidence(db, supplier_code, skus, at, *, unknown_label="o
         .outerjoin(SupplierAvailabilitySettings, SupplierAvailabilitySettings.supplier_id == Supplier.id)
         .outerjoin(SupplierFeed, SupplierFeed.id == SupplierAvailabilityObservation.feed_id)
         .where(Supplier.code == supplier_code))
-    result, source_label = {}, None
+    result, source_settings = {}, None
     for sku, product, supplier, observation, settings, feed_key in rows:
-        if source_label is None:
-            source_label = _source_label(supplier_code, settings)
-        label, config_error = source_label
-        projection = _source_projection(product, supplier, observation, settings, feed_key, label, config_error, at,
+        if source_settings is None:
+            source_settings = _source_labels(supplier_code, settings)
+        labels, config_error = source_settings
+        projection = _source_projection(product, supplier, observation, settings, feed_key, labels, config_error, at,
                                         sku=sku, unknown_label=unknown_label)
         result[sku] = product, projection
     return result
@@ -545,10 +571,11 @@ async def project(db, product_ids, at=None):
             continue
         product, supplier, observation, settings = sources[source_id]
         if supplier.code not in labels:
-            labels[supplier.code] = _source_label(supplier.code, settings)
-        label, error = labels[supplier.code]
-        candidate = _source_projection(product, supplier, observation, settings, feed_keys.get(observation.feed_id) if observation else None,
-                                       label, error, at)
+            labels[supplier.code] = _source_labels(supplier.code, settings)
+        source_labels, error = labels[supplier.code]
+        candidate = _source_projection(product, supplier, observation if enabled else None, settings,
+                                       feed_keys.get(observation.feed_id) if observation else None,
+                                       source_labels, error, at)
         if not enabled:
             candidate.update(project_observation(None, "overíme", supplier.code, at))
             candidate.update(status="unavailable_source", reason="supplier_source_disabled", action="check_source", source=None)

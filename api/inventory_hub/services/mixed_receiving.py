@@ -55,8 +55,12 @@ async def _batch(db, identifier, *, lock=False):
 
 
 async def _request(db, batch_id, request, kind, extra=None):
+    # Preserve the fingerprint of UUIDs created before source-line selection.
+    fields = request.model_dump(mode='json')
+    if fields.get('source_line_key') is None:
+        fields.pop('source_line_key', None)
     payload_hash = digest({'batch_id': str(batch_id), 'kind': kind,
-                           'request': request.model_dump(mode='json'), 'extra': extra})
+                           'request': fields, 'extra': extra})
     key = int(digest(['mixed-receiving-request', str(request.request_id)])[:15], 16)
     await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': key})
     previous = (await db.execute(text('SELECT * FROM mixed_receiving_requests WHERE request_id=:id'),
@@ -102,8 +106,10 @@ async def _manual_product(db, code, expected_product_id=None):
         fail('receiving_identity_conflict', reasons=resolution.reasons,
              candidate_product_ids=resolution.candidate_product_ids)
     product = index.products.get(resolution.product_id)
-    if product is None or not product.is_active:
+    if product is None:
         fail('receiving_product_preparation_required')
+    if not product.is_active:
+        fail('mixed_receiving_card_inactive', product_id=product.id, sku=product.sku)
     if product.item_type != 'stock':
         fail('stock_item_required')
     return product
@@ -111,7 +117,20 @@ async def _manual_product(db, code, expected_product_id=None):
 
 async def manual_product(db, batch_id, code):
     await _batch(db, batch_id)
-    product = await _manual_product(db, code)
+    try:
+        product = await _manual_product(db, code)
+    except HTTPException as error:
+        if error.detail.get('code') != 'receiving_product_preparation_required':
+            raise
+        from inventory_hub.services.identifiers import ProductIdentifierService
+        from inventory_hub.services.product_trace import feed_matches
+        code = code.strip()
+        eans = sorted(ProductIdentifierService.gtin_equivalents(code))
+        feeds = await feed_matches(db, code, None, eans, exact_catalog=True)
+        fail('receiving_product_preparation_required',
+             scanned_ean=code if code in eans else None,
+             catalog=[{key: row[key] for key in ('supplier_name', 'supplier_sku', 'catalog_url')}
+                      for row in feeds['items']])
     return {'product_id': product.id, 'sku': product.sku, 'title': product.name,
             'stock_unit': product.stock_unit}
 
@@ -258,7 +277,9 @@ async def _candidates(db, code, *, exclude_scan=None):
     sessions = await _sessions(db, {int(c['session_id']) for c in candidates if c['session_id']})
     posted = await posted_quantities(db, sessions)
     from inventory_hub.services.invoice_processing import _keys
-    invoices = [dict(row) for row in (await db.execute(text("SELECT * FROM uploaded_invoices WHERE direction='purchase'"))).mappings()]
+    invoices = (await db.execute(text("""SELECT supplier_id, invoice_number, source_key, issuer_key,
+        source_data, receiving_session_id, invoice_date, archived_at, processing_status, document_type
+        FROM uploaded_invoices WHERE direction='purchase'"""))).mappings().all()
     retired = {(row.supplier_id, row.source_key) for row in (await db.execute(text('''
         SELECT DISTINCT ON (supplier_id,source_key) supplier_id,source_key,action
         FROM invoice_source_archive_events ORDER BY supplier_id,source_key,created_at DESC,id DESC'''))).all()
@@ -287,10 +308,7 @@ async def _candidates(db, code, *, exclude_scan=None):
             candidate['blocked'] = True
             candidate['blocked_reason'] = 'mixed_receiving_legacy_pending'
         candidate['warehouse_id'] = session.warehouse_id if session else None
-        by_id = {line.id: line for line in session.lines} if session else {}
         for line in candidate['lines']:
-            persisted = by_id.get(line['id'])
-            line['unit_price'] = number(persisted.unit_price) if persisted and persisted.unit_price is not None else None
             line['remaining_qty'] = number(max(Decimal('0'), Decimal(line['ordered_qty']) - Decimal(line['received_qty']) - reserved.get(line['id'], Decimal('0'))))
     candidates.sort(key=lambda c: (c['invoice_date'] or '', c['supplier'], c['invoice_no']), reverse=True)
     return candidates
@@ -318,6 +336,15 @@ async def _allocate(db, batch, request, *, exclude_scan=None):
     chosen = eligible[0]
     if chosen['warehouse_id'] is not None and chosen['warehouse_id'] != batch['warehouse_id']:
         fail('mixed_receiving_warehouse_mismatch', candidates=eligible)
+    eligible_lines = [line for line in chosen['lines'] if Decimal(line['remaining_qty']) > 0]
+    if request.source_line_key is not None:
+        eligible_lines = [line for line in eligible_lines if line.get('source_line_key') == request.source_line_key]
+        if not eligible_lines or (request.supplier, request.invoice_no) != (chosen['supplier'], chosen['invoice_no']):
+            fail('mixed_receiving_line_choice', candidates=[chosen])
+    if chosen['session_id'] is None and len(eligible_lines) > 1:
+        # A failed scan rolls back its new session. Present the original PDF/CSV
+        # row identity before allocating database IDs that would also roll back.
+        fail('mixed_receiving_line_choice', candidates=[chosen])
     if chosen['session_id'] is None:
         warehouse_code = await db.scalar(text('SELECT code FROM warehouses WHERE id=:id'), {'id': batch['warehouse_id']})
         created = await receiving.create_session(chosen['supplier'], receiving.CreateSessionRequest(
@@ -336,7 +363,7 @@ async def _allocate(db, batch, request, *, exclude_scan=None):
     # Re-read capacity under the same supplier/receipt lock as ordinary scans.
     reserved = await _reserved(db, exclude_scan=exclude_scan)
     prefix = receiving._product_code_prefix(chosen['supplier'])
-    matching_numbers = {line['line_number'] for line in chosen['lines']}
+    matching_numbers = {line['line_number'] for line in eligible_lines}
     lines = [line for line in session.lines if line.line_number in matching_numbers and
              line.ordered_qty - line.received_qty - reserved.get(line.id, Decimal('0')) > 0]
     if request.line_id is not None:
@@ -347,6 +374,11 @@ async def _allocate(db, batch, request, *, exclude_scan=None):
         # Never choose between discounted/bonus rows by their position.
         fail('mixed_receiving_line_choice', candidates=await _candidates(db, request.code.strip(), exclude_scan=exclude_scan))
     line = lines[0]
+    if request.source_line_key and receiving_lookup.source_line_key({
+            field: getattr(line, field) for field in ('line_number', 'supplier_sku', 'ean',
+                                                       'description', 'ordered_qty', 'unit_price')
+    }) != request.source_line_key:
+        fail('receiving_source_changed')
     if request.qty > line.ordered_qty - line.received_qty - reserved.get(line.id, Decimal('0')):
         fail('mixed_receiving_quantity_exceeded', candidates=candidates)
     from inventory_hub.services.receiving_scan_identity import match_scan
@@ -416,7 +448,7 @@ async def _change_scan(db, batch_id, scan_id, request, *, actor, cancel_scan):
     if not cancel_scan:
         session, line, candidates = await _allocate(db, batch, BatchScan(request_id=request.request_id,
             code=existing['code'], qty=existing['quantity'], supplier=request.supplier,
-            invoice_no=request.invoice_no, line_id=request.line_id), exclude_scan=scan_id)
+            invoice_no=request.invoice_no, line_id=request.line_id, source_line_key=request.source_line_key), exclude_scan=scan_id)
         sessions[session.id] = session
         target = {**existing, 'session_id': session.id, 'line_id': line.id,
                   'posting_revision': receiving_operations.posting_revision(session), 'candidates': candidates}
@@ -456,7 +488,8 @@ async def _shop_status(db, product_id, warehouse_id):
     rows = (await db.execute(text('''SELECT s.id,s.code,s.name,
         EXISTS(SELECT 1 FROM shop_products sp WHERE sp.shop_id=s.id AND sp.product_id=:product
             AND sp.retired_at IS NULL AND sp.is_listed) AS linked,
-        COALESCE(p.enabled AND p.authorized AND p.protocol='delta_v1',false) AS sync_enabled,
+        COALESCE(p.enabled AND p.authorized AND p.protocol='delta_v1'
+            AND stock_sync_in_supplier_scope(p.supplier_code,:product),false) AS sync_enabled,
         d.generation,d.acknowledged_generation,d.run_id,d.last_error
         FROM shops s LEFT JOIN stock_sync_settings p ON p.shop_id=s.id AND p.warehouse_id=:warehouse
         LEFT JOIN stock_sync_dirty d ON d.shop_id=s.id AND d.product_id=:product AND d.warehouse_id=:warehouse

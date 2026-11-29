@@ -201,7 +201,7 @@ async def runs(db, shop_code):
     rows = (await db.scalars(select(OrderCollectionRun).where(OrderCollectionRun.shop_id == shop.id)
                            .order_by(OrderCollectionRun.started_at.desc(), OrderCollectionRun.id).limit(20))).all()
     fields = ("id", "mode", "status", "started_at", "completed_at", "from_at", "until_at", "pages", "observed_count", "error",
-              "manual", "configuration_hash", "configuration_snapshot")
+              "manual", "configuration_hash", "configuration_snapshot", "window_evidence")
     return {"runs": [{**{key: getattr(row, key) for key in fields}, "trigger": "manual" if row.manual else "automatic"} for row in rows]}
 
 
@@ -385,7 +385,7 @@ async def complete_run(db, run_id):
             row.next_poll_at = max(at, row.retry_after_at or at)
 
 
-async def fail_run(db, run_id, code, retry_after=None):
+async def fail_run(db, run_id, code, retry_after=None, *, window_evidence=None):
     run = await db.get(OrderCollectionRun, run_id)
     if not run or run.status != "running":
         return
@@ -393,6 +393,8 @@ async def fail_run(db, run_id, code, retry_after=None):
     row = await _settings(db, run.shop_id, lock=True)
     at = now()
     run.status, run.completed_at, run.error = "failed", at, code
+    if window_evidence is not None:
+        run.window_evidence = window_evidence
     if row.revision != run.settings_revision:
         return  # A newer operator decision remains authoritative.
     preserve_rate_limit = (code == "order_collection_retry_later" and

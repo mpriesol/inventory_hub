@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 
 from inventory_hub.services.catalog import CatalogError, public_product
-from inventory_hub.services.supplier_availability import exact_source_evidence
+from inventory_hub.services.supplier_availability import exact_source_evidence, northfinder_stock_rule
 from inventory_hub.supplier_availability_types import DEFAULT_FRESHNESS_SECONDS
 from inventory_hub.config_normalize import normalize_supplier_availability
 
@@ -73,6 +73,18 @@ def _listing_label(product, policy, at):
     positive = any(q is not None and q > 0 for q in (product.supplier_stock, product.supplier_stock_min))
     orderable = positive or product.supplier_available is True or product.supplier_external_available is True
     unavailable = product.supplier_available is False and product.supplier_external_available is not True
+    if product.supplier == 'northfinder':
+        observed_at = product.fetched_at
+        if observed_at is None or observed_at.tzinfo is None or not observed_at <= at < observed_at + timedelta(seconds=DEFAULT_FRESHNESS_SECONDS):
+            return policy['unknown']
+        exact = product.supplier_stock
+        count = exact if exact is not None else product.supplier_stock_min
+        rule = northfinder_stock_rule(True if orderable else False if unavailable or exact == 0 else None,
+                                      count, 'exact' if exact is not None else 'minimum')
+        if rule == 'zero':
+            return policy.get('unavailable', policy['unknown'])
+        if rule:
+            return policy['unknown']
     if product.supplier == 'husky':
         expiry = product.supplier_observation_expires_at
         fresh = bool(expiry and expiry > at and 'husky_public_stock_only' not in product.warnings)

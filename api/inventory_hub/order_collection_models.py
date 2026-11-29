@@ -46,6 +46,7 @@ class OrderCollectionRun(Base):
     manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     configuration_hash: Mapped[str | None] = mapped_column(String(64))
     configuration_snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    window_evidence: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     __table_args__ = (Index("ix_order_collection_runs_shop", "shop_id", "started_at"),)
 
 

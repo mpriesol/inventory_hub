@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import fcntl
 import asyncio
 import json, os
+from datetime import datetime, timezone
 from inventory_hub.config_normalize import normalize_supplier_availability, normalize_availability_publication
 from inventory_hub.supplier_prefix import (
     SupplierPrefixError, get_supplier_prefix, normalize_prefix_config, prefix_values,
@@ -343,6 +344,35 @@ def load_supplier(supplier: str, write_back_on_load: bool = True) -> Dict[str, A
         if write_back_on_load and raw != norm and path.exists():
             _atomic_write(path, norm)
         return norm
+
+def save_supplier_history(supplier: str, current_cfg: Dict[str, Any]) -> None:
+    history_dir = supplier_path(supplier).parent / "config_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H-%M-%S-%f')
+    _atomic_write(history_dir / f"{stamp}.json", current_cfg)
+    for expired in sorted(history_dir.glob("*.json"), reverse=True)[5:]:
+        try:
+            expired.unlink()
+        except OSError:
+            pass
+
+
+def set_availability_publication(supplier: str, expected: dict | None, desired: dict) -> None:
+    """Change only this profile, using the same filesystem lock as the supplier editor."""
+    path = supplier_path(supplier)
+    with _prefix_registry():
+        original = _read_supplier_json(path)
+        if not path.is_file():
+            raise SupplierPrefixError("supplier_availability_source_missing", "Supplier configuration is missing", 404)
+        adapter = original.get("adapter_settings", {})
+        current = adapter.get("availability_publication")
+        if (normalize_availability_publication(current) if current is not None else None) != expected:
+            raise SupplierPrefixError("supplier_availability_publication_preview_changed", "Refresh the publication preview", 409)
+        normalized = normalize_availability_publication(desired)
+        save_supplier_history(supplier, original)
+        original.setdefault("adapter_settings", {})["availability_publication"] = normalized
+        _atomic_write(path, original)
+
 
 def save_supplier(supplier: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     path = supplier_path(supplier)

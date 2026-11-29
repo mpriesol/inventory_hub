@@ -63,7 +63,7 @@ class StockPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await connection.execute((sql_root / "019_stock_tracking.sql").read_text())
             await connection.execute("CREATE TYPE payment_status AS ENUM ('unpaid', 'partial', 'paid')")
             for filename in ("002_invoice_management.sql", "006_opening_stock.sql", "007_order_stock.sql", "008_order_collection.sql",
-                             "009_stock_automation.sql", "010_stock_publication.sql", "011_fifo.sql", "015_stock_sync.sql", "026_stock_delta.sql", "017_stock_adjustments.sql"):
+                             "009_stock_automation.sql", "010_stock_publication.sql", "011_fifo.sql", "015_stock_sync.sql", "063_stock_sync_supplier_scope.sql", "026_stock_delta.sql", "017_stock_adjustments.sql"):
                 await connection.execute((sql_root / filename).read_text())
             await apply_current_core_schema(connection)
             for name in ("003_uploaded_invoices.sql", "033_invoice_archive.sql", "051_invoice_processing.sql", "052_receiving_operations.sql"):

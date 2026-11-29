@@ -420,5 +420,5 @@ class CollectionWorkerCycleTests(unittest.IsolatedAsyncioTestCase):
              patch.object(worker.asyncio, "timeout", wraps=asyncio.timeout) as timeout:
             self.assertTrue(await worker.cycle())
         timeout.assert_called_once_with(45)
-        fail.assert_awaited_once_with(db, plan["id"], "stock_settings_invalid_values", None)
+        fail.assert_awaited_once_with(db, plan["id"], "stock_settings_invalid_values", None, window_evidence=None)
         connection.commit.assert_awaited_once()

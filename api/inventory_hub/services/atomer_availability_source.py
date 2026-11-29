@@ -51,6 +51,11 @@ def image_url(value):
         return None
 
 
+def northfinder_brand(*labels):
+    supplied = {v.strip().casefold() for v in labels if v and v.strip()}
+    return supplied == {"northfinder"} if supplied else None
+
+
 def parse_buyers(raw):
     stream = io.BytesIO(raw)
     digest, _ = _preflight(stream)
@@ -80,6 +85,7 @@ def parse_buyers(raw):
                 code=code,
                 parent_code=parent,
                 name=_text(node, "PRODUCT_NAME"),
+                northfinder_brand=northfinder_brand(_text(node, "MANUFACTURER")),
                 ean=_text(node, "EAN"),
                 image=image_url(_text(node, "MAIN_IMAGE")),
                 current_visibility=flag(_text(node, "VISIBILITY")),
@@ -195,7 +201,10 @@ def apply_admin(buyers, raw, complete):
         )
         if not safe_text(export_parent) or code in index.quarantined_identifiers:
             problems.append("source_identity_invalid")
+        admin_brand = northfinder_brand(*(named(r, "Výrobca") for r in raw_rows))
+        claims = {v for v in (before.get("northfinder_brand"), admin_brand) if v is not None}
         result[code] = dict(
+            northfinder_brand=(claims == {True}) if claims else None,
             code=code,
             parent_code=parent or "",
             export_parent_code=export_parent,
@@ -236,7 +245,10 @@ def desired_values(row, quantity, offer, override=None):
         return row["current_visibility"], row["current_availability"], "stock_invalid"
     if qty > 0:
         return override.get("visible", True), override.get("label", "SKLADOM"), None
-    visibility = override.get("visible", row["current_visibility"])
+    visibility = row["current_visibility"]
+    if offer.get("fresh") and offer.get("suggested_visibility") is not None:
+        visibility = offer["suggested_visibility"]
+    visibility = override.get("visible", visibility)
     if "label" in override:
         return visibility, override["label"], None
     if offer.get("fresh") and offer.get("available") is not None:
@@ -245,6 +257,18 @@ def desired_values(row, quantity, offer, override=None):
     # Missing, expired or contradictory evidence must not rewrite a known shop
     # promise into a fallback. Operators can still choose a registered value.
     return visibility, row["current_availability"], "supplier_evidence_unknown"
+
+
+def needs_visible_parent(row):
+    if (row["status"] in ("blocked", "unmatched") or not row.get("include_in_export", True)
+            or row["proposed_visibility"] is not True):
+        return False
+    qty = row.get("qty_available")
+    return (
+        (qty is not None and (Decimal(qty) > 0 or row.get("supplier_suggested_visibility") is True))
+        or row.get("manual_fields", {}).get("visibility") is True
+        or (row.get("availability_override") or {}).get("visible") is True
+    )
 
 
 def assemble(source, projections, selected_ids=None):
@@ -274,6 +298,8 @@ def assemble(source, projections, selected_ids=None):
             manual_override=any(k in (state.get("availability_override") or {}) for k in ("label", "visible")),
             availability_override=state.get("availability_override"),
             apply_to_every_export=False,
+            supplier_suggested_visibility=(state.get("offer", {}).get("suggested_visibility")
+                                           if state.get("offer", {}).get("fresh") else None),
             supplier_status=state.get("offer", {}).get("status"),
             supplier_reason=state.get("offer", {}).get("reason"),
             supplier_source=state.get("offer", {}).get("source"),
@@ -341,13 +367,7 @@ def assemble(source, projections, selected_ids=None):
             apply_to_every_export=False,
             warnings=[],
         )
-        enable = any(
-            c["status"] not in ("blocked", "unmatched")
-            and c["proposed_visibility"] is True
-            and ((c.get("qty_available") is not None and Decimal(c["qty_available"]) > 0)
-                 or (c.get("availability_override") or {}).get("visible") is True)
-            for c in children
-        )
+        enable = any(needs_visible_parent(child) for child in children)
         if (
             enable
             and original

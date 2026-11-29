@@ -67,3 +67,12 @@ class AtomerAvailabilityAdminSource(Base):
     )
     complete: Mapped[bool] = mapped_column(Boolean, nullable=False)
     content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class AtomerFeedAccess(Base):
+    __tablename__ = "atomer_feed_access"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    secret_hash: Mapped[str | None] = mapped_column(String(64))
+    actor: Mapped[str] = mapped_column(String(100), nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

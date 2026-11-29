@@ -20,6 +20,10 @@ Zoznam dokladov je vo [Faktúrach](invoice-archive.md). Tam je aj stav a odkaz n
 
 ### Výslovný príjem bez faktúry
 
+Pri rýchlom skenovaní sa každý kus bez vhodnej faktúry zobrazí medzi čakajúcimi skenmi. Ďalší úspešný sken ho neodstráni. Čakajúce skeny patria prihlásenému účtu a konkrétnej dávke v tejto karte prehliadača. Priradené skeny sú v databáze a zobrazia sa aj z iného zariadenia. Po nahratí faktúry sa znova vyhľadajú s pôvodnými UUID. Pred dokončením ich obsluha priradí, pridá ručne alebo výslovne vynechá jednotlivo. Zoznam príjmov zobrazí počet čakajúcich skenov a chráni koncept pred archiváciou z tejto karty. Ak bol príjem ukončený či archivovaný z iného zariadenia, odkaz v zozname ostáva dostupný na kontrolu a vyčistenie čakajúcich skenov bez pohybu zásob.
+
+Ak chýba aj skladová karta, po voľbe **Pridať bez faktúry** sa zobrazia presné zhody v aktívnych produktových katalógoch. Odkaz otvorí konkrétnu položku dodávateľa v ďalšej karte prehliadača a rozpracovaný príjem zostane otvorený. Kartu možno vytvoriť aj priamo cez spoločný formulár skladu. Formulár predvyplní overený EAN. Po uložení obsluha zvolí **Pridať bez faktúry**, Hub znova overí identitu a až potom navrhne ručný riadok.
+
 Ak faktúra chýba, obsluha môže výslovne potvrdiť **Pridať bez faktúry**, uviesť dôvod a prípadne doloženú nákupnú cenu v EUR bez DPH. Chýbajúca cena zostáva `NULL` s príznakom `unknown`; predbežná cena je `provisional`. Táto výnimka obchádza chýbajúci doklad, nie konflikt skladovej identity. Produkt musí mať jednoznačnú existujúcu fyzickú skladovú kartu, overenú spoločným resolverom podľa EAN alebo presného SKU. Množstvo je v základnej skladovej jednotke karty.
 
 Ručný riadok sa uloží do tej istej dávky, viditeľne označený bez faktúry. Má vlastné UUID, dôvod, pôvodcu a nákladový stav. Skontroluje sa v spoločnom súhrne a zaúčtuje spolu s faktúrovými riadkami v jednej transakcii. Používa rovnaký `fifo.write_documented_receipt` ako existujúci samostatný FIFO príjem; nevytvára fiktívnu faktúru ani príjemkovú reláciu. Neúspešná položka vráti späť celú dávku. Následné nahratie faktúry automaticky neprepojí tento ručný pohyb ani nezníži fakturovaný zostatok: rovnaké už prijaté fyzické kusy sa nesmú naskenovať druhýkrát. Doplnenie doloženej nákupnej ceny môže použiť existujúcu revíziu nákladu FIFO.
@@ -37,6 +41,10 @@ Výslovne identifikované služby (napríklad doprava) nevytvárajú pohyby a ne
 Už predané alebo neprítomné kusy sa nedopĺňajú. Historické skeny zo starého nedokončeného postupu nie sú účtovaním: pred použitím tejto faktúry treba jej pôvodnú príjemku dokončiť alebo vynulovať rozpracované skeny existujúcim postupom. Systém uvedie konkrétny doklad a dôvod `mixed_receiving_legacy_pending`; staré množstvá nepreúčtuje ani nezmaže automaticky. Zmeny pôvodnej príjemky počas čakajúcej dávky sú blokované.
 
 ## Sklad, e-shopy a obnova
+
+Pri faktúre bez vytvorenej príjemky ukáže výber aj nákupnú cenu každého zhodného riadka. Ak sa rovnaký variant nachádza na viacerých riadkoch s rozdielnou zľavou, vybraný riadok sa overí podľa poradia a odtlačku jeho údajov vrátane ceny. Pri faktúrach bez vytlačeného EAN Hub vyhľadáva aj cez overený EAN dodávateľského variantu a registrované dodávateľské kódy príslušnej karty.
+
+Ďalšia dokončená dávka prijíma ďalšie fyzické kusy toho istého variantu. Ak sa medzi náhľadom a potvrdením zaúčtuje výdaj z objednávky, obsluha obnoví súhrn. Nový súhrn už používa dostupné množstvo po výdaji, rezerváciách a karanténe. Odkaz na Atomer pri dokončenej dávke odovzdáva jej sklad a presne tie produkty, ktoré dávka zaúčtovala.
 
 Obidva postupy používajú rovnaký writer `services/receiving_posting.py`, resolver `receiving_scan_identity.py`, FIFO, register začiatku evidencie a ochrany publikovania. Žiadny nový skladový engine nevzniká. Dodávateľská dostupnosť sa nepripočítava k fyzickým kusom.
 

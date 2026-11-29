@@ -124,6 +124,31 @@ class SupplierFactsTests(unittest.TestCase):
 
 
 class SupplierRoutesTests(unittest.TestCase):
+    def test_publication_profile_requires_admin_and_boolean_confirmation(self):
+        from inventory_hub.services import supplier_publication_profile as profile
+
+        app = FastAPI()
+        app.include_router(router)
+        @app.middleware("http")
+        async def account(request, call_next):
+            request.state.hub_user = {"role": request.headers.get("x-test-role", "operator")}
+            request.state.hub_bearer = True
+            return await call_next(request)
+        app.dependency_overrides[get_session] = lambda: object()
+        url = "/supplier-availability/northfinder/publication"
+        body = {"shop_code": "biketrek", "brands": ["NORTHFINDER"], "enabled": True,
+                "expected_preview": "f" * 64, "confirmed": True}
+        with TestClient(app) as client, patch.object(profile, "preview", AsyncMock(return_value={})) as read, \
+                patch.object(profile, "configure", AsyncMock(return_value={})) as save:
+            response = client.get(url + "/preview", params={"shop_code": "biketrek", "brand": "NORTHFINDER"})
+            self.assertEqual(response.status_code, 200)
+            read.assert_awaited_once()
+            self.assertEqual(client.put(url, json=body).status_code, 403)
+            self.assertEqual(client.put(url, json={**body, "confirmed": 1}, headers={"x-test-role": "admin"}).status_code, 422)
+            save.assert_not_awaited()
+            self.assertEqual(client.put(url, json=body, headers={"x-test-role": "admin"}).status_code, 200)
+            save.assert_awaited_once()
+
     def test_authentication_no_store_and_sanitized_input(self):
         app = FastAPI()
         app.include_router(router)

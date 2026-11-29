@@ -6,8 +6,8 @@ import { Button } from '../components/ui/Button.new';
 import { ActionScope } from '../components/ui/ActionScope';
 import { HelpHint } from '../components/ui/HelpHint';
 import { getUpgatesCapacity, UpgatesCapacity } from '../api/upgatesCapacity';
-import { accessRevision, hubUnlocked, subscribeAccess, unlockHub } from '../api/access';
-import { getSupplierAvailability, getSupplierFeedFailures, SupplierFeedRun, SupplierFeedFailures, reconcileSupplierLinks, runSupplierAvailability, saveSupplierAvailability, SupplierAvailabilitySettings, SupplierLinkIssue, supplierAvailabilityErrorCode, type MissingVisibility } from '../api/supplierAvailability';
+import { accessRevision, hubUser, hubUnlocked, subscribeAccess, unlockHub } from '../api/access';
+import { getSupplierAvailability, getSupplierFeedFailures, SupplierFeedRun, SupplierFeedFailures, reconcileSupplierLinks, runSupplierAvailability, saveSupplierAvailability, SupplierAvailabilitySettings, SupplierLinkIssue, supplierAvailabilityErrorCode, type MissingVisibility, previewSupplierPublication, setSupplierPublication, type SupplierPublicationPreview } from '../api/supplierAvailability';
 import { listAvailabilityOptions } from '../api/catalogs';
 import { getStockSyncOptions, getStockSyncRun, resolveStockSyncItem, runStockSync, saveStockSyncSettings, saveStockSyncWarehouse,
   STOCK_SYNC_FIELDS, StockSyncField, StockSyncOptions, StockSyncRunDetail, StockSyncValues, StockSyncResolution, StockSyncItem } from '../api/stockSync';
@@ -72,6 +72,49 @@ function SupplierRunResult({ supplier, run }: { supplier: string; run: SupplierF
           </>}
         </div>}
       </>}
+    </>}
+  </section>;
+}
+
+function SupplierPublication({ supplier, shop, brands }: { supplier: string; shop: string; brands: string[] }) {
+  const { t } = useTranslation();
+  const operation = useOperation();
+  const [preview, setPreview] = useState<SupplierPublicationPreview | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const operator = hubUser()?.role === 'operator';
+  const text = (key: string) => t(`availabilitySync.supplierPublication.${key}`);
+  const toggleAllowed = preview && (preview.enabled || !preview.blockers.length);
+  function load() {
+    setConfirmed(false); setPreview(null);
+    void operation.run(false, signal => previewSupplierPublication(supplier, shop, brands, signal), value => {
+      setPreview(value); operation.recovered();
+    });
+  }
+  function apply() {
+    if (!preview || !toggleAllowed || !confirmed || operator || operation.uncertain || operation.busy) return;
+    setConfirmed(false);
+    void operation.run(true, () => setSupplierPublication(preview, !preview.enabled), value => {
+      setPreview(value); operation.recovered();
+    });
+  }
+  return <section className="availability-result" data-testid="supplier-publication">
+    <div className="opening-stock-actions"><h4>{t('availabilitySync.supplierPublication.title', {
+      shop: shop === 'biketrek' ? 'BIKETREK' : shop, brands: brands.join(', '),
+    })}</h4>
+      <Button variant="secondary" data-testid="supplier-publication-preview" disabled={operation.busy} onClick={load}>{text(preview ? 'refresh' : 'preview')}</Button>
+    </div>
+    <p>{text('scope')}</p>{operator && <p>{text('adminOnly')}</p>}
+    <Feedback error={operation.error} uncertain={operation.uncertain} />
+    {preview && !operation.uncertain && <>
+      <p role="status" data-testid="supplier-publication-status"><strong>{text(preview.enabled ? 'on' : 'off')}</strong></p>
+      <p>{t('availabilitySync.supplierPublication.counts', { cards: preview.card_count, simple: preview.simple_count, variants: preview.variant_count })}</p>
+      {!!preview.blockers.length && <ul>{preview.blockers.map(code => <li key={code}>{t(`availabilitySync.errors.${code}`, { defaultValue: code })}</li>)}</ul>}
+      {toggleAllowed && !operator && <><p>{text(preview.enabled ? 'disableHelp' : 'enableHelp')}</p>
+        <label className="opening-stock-confirmations"><input type="checkbox" data-testid="supplier-publication-confirm"
+          disabled={operation.busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> {text(preview.enabled ? 'confirmDisable' : 'confirmEnable')}</label>
+        <div className="opening-stock-actions"><Button data-testid="supplier-publication-apply" disabled={!confirmed || operation.busy} onClick={apply}>
+          {text(preview.enabled ? 'disable' : 'enable')}</Button>
+          <ActionScope effects={preview.enabled ? ['hub-write'] : ['hub-write', 'queued-upgates']} shop={shop} /></div></>}
     </>}
   </section>;
 }
@@ -149,6 +192,7 @@ function SupplierCard({ value, replace, onBusy, onLeaveBlocked, refreshVersion, 
     {status === 'unconfigured' && <p data-testid={id('setup-help')}>{t('availabilitySync.setupFirst')}</p>}
     {status === 'not_loaded' && !value.last_error && <p data-testid={id('load-help')}>{t('availabilitySync.loadFirst')}</p>}
     {status === 'configuration_error' && <p role="alert">{t('availabilitySync.configurationHelp')}</p>}
+    {value.supplier === 'northfinder' && <SupplierPublication supplier={value.supplier} shop="biketrek" brands={['NORTHFINDER']} />}
     {value.publication?.enabled && <p data-testid={id('publication')}>{t('availabilitySync.scopedPublication', { shop: value.publication.shop_code, brands: value.publication.brands.join(', '), completed: value.publication.counts?.completed || 0, uncertain: value.publication.counts?.uncertain || 0, rejected: value.publication.counts?.rejected || 0 })}</p>}
     {!manualOnly && <><p data-testid={id('automation')}>{t(value.enabled ? 'availabilitySync.autoEnabled' : 'availabilitySync.automaticOff', { hours: value.interval_seconds / 3600 })}<HelpHint label={t('availabilitySync.scheduleHelpLabel')}>{t(value.supplier === 'husky' ? 'husky.syncHelp' : 'availabilitySync.dailyChangesOnly')}</HelpHint></p></>}
     {value.latest_run && <><SupplierRunResult key={value.latest_run.id} supplier={value.supplier} run={value.latest_run} /><Link data-testid={id('logs')} to={`/settings/logs?supplier=${encodeURIComponent(value.supplier)}&run_id=${value.latest_run.id}`}>{t('operationLogs.viewRun')}</Link></>}
@@ -247,6 +291,7 @@ function StockPanel({ shop, onBusy }: { shop: string; onBusy: (busy: boolean) =>
   useEffect(() => { onBusy(operation.busy); return () => onBusy(false); }, [operation.busy]);
   const [options, setOptions] = useState<StockSyncOptions | null>(null), [warehouse, setWarehouse] = useState<Values>({ interval_seconds: '', batch_size: '', max_order_age_seconds: '' });
   const [overrides, setOverrides] = useState<Partial<Values>>({}), [enabled, setEnabled] = useState(false), [authorized, setAuthorized] = useState(false);
+  const [supplierScope, setSupplierScope] = useState('');
   const [nativeOrders, setNativeOrders] = useState(false), [authority, setAuthority] = useState(false), [writersDisabled, setWritersDisabled] = useState(false), [ordersReconciled, setOrdersReconciled] = useState(false);
   const [saved, setSaved] = useState(''), [reloadRequired, setReloadRequired] = useState(false), [run, setRun] = useState<StockSyncRunDetail | null>(null), [finished, setFinished] = useState<Record<number, boolean>>({});
   const [resolutions, setResolutions] = useState<Record<number, { outcome: '' | StockSyncResolution['outcome']; evidence: string }>>({});
@@ -256,13 +301,15 @@ function StockPanel({ shop, onBusy }: { shop: string; onBusy: (busy: boolean) =>
   function clear() { setSaved(''); setNativeOrders(false); setAuthority(false); setWritersDisabled(false); setOrdersReconciled(false); }
   function accept(value: StockSyncOptions) { setOptions(value); if (value.warehouse_settings) setWarehouse(valueInputs(value.warehouse_settings));
     setOverrides(Object.fromEntries(STOCK_SYNC_FIELDS.filter(field => value.settings[field.key] !== null).map(field => [field.key, String(value.settings[field.key])])));
+    setSupplierScope(value.settings.supplier_code ?? '');
     setEnabled(value.settings.enabled); setAuthorized(value.settings.authorized); setReloadRequired(false); clear(); operation.recovered();
   }
   const effective = options?.warehouse_settings ? { ...valueInputs(options.warehouse_settings), ...overrides } : warehouse;
-  const needsAuthority = authorized && (!options?.settings.authorized || options.settings.protocol !== 'delta_v1' || options.blockers.some(code => ['stock_sync_authority_changed', 'stock_sync_target_changed', 'stock_sync_protocol_confirmation_required'].includes(code)));
+  const scopeChanged = supplierScope !== (options?.settings.supplier_code ?? '');
+  const needsAuthority = authorized && (scopeChanged || !options?.settings.authorized || options.settings.protocol !== 'delta_v1' || options.blockers.some(code => ['stock_sync_authority_changed', 'stock_sync_target_changed', 'stock_sync_protocol_confirmation_required'].includes(code)));
   const canAuthorize = !needsAuthority || (authority && nativeOrders && writersDisabled && ordersReconciled);
   const warehouseDirty = !!options?.warehouse_settings && STOCK_SYNC_FIELDS.some(({ key }) => warehouse[key] !== String(options.warehouse_settings![key]));
-  const stockDirty = !!options && (enabled !== options.settings.enabled || authorized !== options.settings.authorized || STOCK_SYNC_FIELDS.some(({ key }) => (overrides[key] ?? null) !== (options.settings[key] === null ? null : String(options.settings[key]))));
+  const stockDirty = !!options && (scopeChanged || enabled !== options.settings.enabled || authorized !== options.settings.authorized || STOCK_SYNC_FIELDS.some(({ key }) => (overrides[key] ?? null) !== (options.settings[key] === null ? null : String(options.settings[key]))));
   function fields(target: 'warehouse' | 'shop') { return <div className="availability-fields">{STOCK_SYNC_FIELDS.map(field => {
     const inherited = overrides[field.key] === undefined;
     return <div key={field.key}><label>{t(`availabilitySync.fields.${field.key}`)}<input data-testid={`sync-${target}-${field.key}`} type="number" min={field.min} max={field.max} step="1" disabled={blocked || (target === 'shop' && inherited)} value={target === 'warehouse' ? warehouse[field.key] : effective[field.key]} onChange={event => { clear(); const value = event.target.value; target === 'warehouse' ? setWarehouse(previous => ({ ...previous, [field.key]: value })) : setOverrides(previous => ({ ...previous, [field.key]: value })); }} /><small>{t('availabilitySync.range', { min: field.min, max: field.max })}</small></label>
@@ -294,7 +341,7 @@ function StockPanel({ shop, onBusy }: { shop: string; onBusy: (busy: boolean) =>
     <Feedback error={operation.error} uncertain={operation.uncertain} />
     {saved && <p role="status" className="opening-stock-success">{t(`availabilitySync.${saved}`)}</p>}
     {options && <>
-      <p data-testid="sync-baseline-count">{t('availabilitySync.baselineCount', { count: options.baseline_count ?? 0 })} · <Link to={`/stock/publication?shop=${shop}`}>{t('availabilitySync.prepareBaseline')}</Link></p>
+      <p data-testid="sync-baseline-count">{options.settings.supplier_code ? t('availabilitySync.supplierBaselineCount', { count: options.scoped_baseline_count, supplier: options.settings.supplier_code }) : t('availabilitySync.baselineCount', { count: options.baseline_count ?? 0 })} · <Link to={`/stock/publication?shop=${shop}`}>{t('availabilitySync.prepareBaseline')}</Link></p>
       {options.settings.authorized && options.settings.protocol !== 'delta_v1' && <p role="status" className="opening-stock-notice">{t('availabilitySync.legacyAuthorization')}</p>}
       {!!options.blockers.length && <div role="status" className="opening-stock-notice"><strong>{t('availabilitySync.notReady')}</strong><ul>{options.blockers.map(code => <li key={code}>{t(`availabilitySync.errors.${code}`, { defaultValue: code })}</li>)}</ul></div>}
       {!options.server_write_enabled && <p className="opening-stock-notice">{t('availabilitySync.serverDisabled')}</p>}
@@ -302,11 +349,16 @@ function StockPanel({ shop, onBusy }: { shop: string; onBusy: (busy: boolean) =>
         <details className="availability-warehouse"><summary>{t('availabilitySync.warehouseTitle', { name: options.warehouse.name })}</summary><p>{t('availabilitySync.warehouseHelp')}</p>{fields('warehouse')}{warehouseDirty && <p role="status" className="availability-change">{t('availabilitySync.unsaved')}</p>}
           <span className="action-control"><Button data-testid="save-sync-warehouse" disabled={blocked || reloadRequired || !warehouseDirty || !validValues(warehouse)} onClick={() => operation.run(true, () => saveStockSyncWarehouse({ warehouse_code: options.warehouse!.code, expected_revision: options.warehouse_settings!.revision, ...numberValues(warehouse), confirmed: true }), () => { setReloadRequired(true); clear(); setSaved('warehouseSaved'); })}>{t('availabilitySync.saveWarehouse')}</Button><ActionScope effects={['hub-write']} /></span></details>
         <h3>{t('availabilitySync.shopSettings')}</h3>{reloadRequired && <p role="status" className="opening-stock-notice">{t('availabilitySync.reloadRequired')}</p>}{fields('shop')}
+        <label>{t('availabilitySync.supplierScope')}<select data-testid="sync-supplier-scope" value={supplierScope} disabled={blocked || reloadRequired} onChange={event => { clear(); setSupplierScope(event.target.value); }}>
+          <option value="">{t('availabilitySync.allSuppliers')}</option>
+          {options.settings.supplier_code && !options.suppliers?.some(item => item.code === options.settings.supplier_code) && <option value={options.settings.supplier_code}>{options.settings.supplier_code}</option>}
+          {options.suppliers?.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}
+        </select></label>
         <label className="availability-check"><input data-testid="sync-authorized" type="checkbox" checked={authorized} disabled={blocked || reloadRequired} onChange={event => { clear(); setAuthorized(event.target.checked); if (!event.target.checked) setEnabled(false); }} />{t('availabilitySync.authorized')}</label>
         <label className="availability-check"><input data-testid="sync-enabled" type="checkbox" checked={enabled} disabled={blocked || reloadRequired || !authorized} onChange={event => { clear(); setEnabled(event.target.checked); }} />{t('availabilitySync.stockAuto')}</label>
         {needsAuthority && <div className="opening-stock-notice availability-authority"><p>{t('availabilitySync.authorityHelp')}</p><label className="availability-check"><input data-testid="sync-native-orders" type="checkbox" checked={nativeOrders} disabled={blocked} onChange={event => setNativeOrders(event.target.checked)} />{t('availabilitySync.nativeOrders')}</label><label className="availability-check"><input data-testid="sync-authority" type="checkbox" checked={authority} disabled={blocked} onChange={event => setAuthority(event.target.checked)} />{t('availabilitySync.authority')}</label><label className="availability-check"><input data-testid="sync-writers-disabled" type="checkbox" checked={writersDisabled} disabled={blocked} onChange={event => setWritersDisabled(event.target.checked)} />{t('availabilitySync.writersDisabled')}</label><label className="availability-check"><input data-testid="sync-orders-reconciled" type="checkbox" checked={ordersReconciled} disabled={blocked} onChange={event => setOrdersReconciled(event.target.checked)} />{t('availabilitySync.ordersReconciled')}</label></div>}
         {stockDirty && <p role="status" className="availability-change">{t('availabilitySync.unsaved')}</p>}
-        <div className="availability-actions"><span className="action-control"><Button data-testid="save-stock-sync" disabled={blocked || reloadRequired || warehouseDirty || (!stockDirty && !needsAuthority) || !validValues(effective) || !canAuthorize || (enabled && !authorized)} onClick={() => operation.run(true, () => saveStockSyncSettings({ shop_code: shop, expected_revision: options.settings.revision, enabled, authorized, interval_seconds: overrides.interval_seconds === undefined ? null : Number(overrides.interval_seconds), batch_size: overrides.batch_size === undefined ? null : Number(overrides.batch_size), max_order_age_seconds: overrides.max_order_age_seconds === undefined ? null : Number(overrides.max_order_age_seconds), hub_is_stock_authority: authority, native_order_stock_enabled: nativeOrders, external_stock_writers_disabled: writersDisabled, orders_reconciled: ordersReconciled, confirmed: true }), result => { accept(result); setSaved('saved'); })}>{t('availabilitySync.saveShop')}</Button><ActionScope effects={enabled ? ['hub-write', 'queued-upgates'] : ['hub-write']} shop={shop} calls={{ kind: 'variable' }} /></span>
+        <div className="availability-actions"><span className="action-control"><Button data-testid="save-stock-sync" disabled={blocked || reloadRequired || warehouseDirty || (!stockDirty && !needsAuthority) || !validValues(effective) || !canAuthorize || (enabled && !authorized)} onClick={() => operation.run(true, () => saveStockSyncSettings({ shop_code: shop, expected_revision: options.settings.revision, enabled, authorized, ...(scopeChanged ? { supplier_code: supplierScope || null } : {}), interval_seconds: overrides.interval_seconds === undefined ? null : Number(overrides.interval_seconds), batch_size: overrides.batch_size === undefined ? null : Number(overrides.batch_size), max_order_age_seconds: overrides.max_order_age_seconds === undefined ? null : Number(overrides.max_order_age_seconds), hub_is_stock_authority: authority, native_order_stock_enabled: nativeOrders, external_stock_writers_disabled: writersDisabled, orders_reconciled: ordersReconciled, confirmed: true }), result => { accept(result); setSaved('saved'); })}>{t('availabilitySync.saveShop')}</Button><ActionScope effects={enabled ? ['hub-write', 'queued-upgates'] : ['hub-write']} shop={shop} calls={{ kind: 'variable' }} /></span>
           <span className="action-control"><Button data-testid="run-stock-sync" variant="secondary" disabled={blocked || reloadRequired || warehouseDirty || stockDirty || needsAuthority || !options.settings.authorized || !options.server_write_enabled || !!options.blockers.length || !!run && ['queued', 'pending', 'running', 'preparing'].includes(run.status)} onClick={() => operation.run(true, () => runStockSync(shop), result => { acceptRun(result); setSaved('stockQueued'); })}>{t('availabilitySync.runStock')}</Button><ActionScope effects={['hub-write', 'queued-upgates']} shop={shop} calls={{ kind: 'variable' }} /></span></div>
       </>}
       <dl className="availability-status"><div><dt>{t('availabilitySync.lastCompleted')}</dt><dd>{date(options.settings.last_completed_at)}</dd></div><div><dt>{t('availabilitySync.nextRun')}</dt><dd>{options.settings.enabled ? date(options.settings.next_run_at) : t('availabilitySync.automaticOff')}</dd></div></dl>

@@ -170,7 +170,7 @@ Odmietnutá odpoveď má v tých istých poliach stavu a histórie pevný kód
 | `duplicate_identity` | Opakované číslo objednávky alebo UUID na jednej strane |
 | `ordering` | Časy zmien na strane nie sú zoradené vzostupne |
 
-Kód uvádza prvú zistenú kategóriu, neobsahuje hodnoty zo zdroja ani telo odpovede.
+Kód uvádza prvú zistenú kategóriu. `GET /api/order-collection/runs?shop_code=biketrek` pri novom zlyhaní `created_window` alebo `updated_window` vráti aj `window_evidence`. Obsahuje názov odchýleného poľa, zdrojový čas s jeho offsetom (`source_time`), ten istý okamih v UTC (`source_utc`) a presné odoslané časové filtre, stránku, zoradenie a prípadný príznak `deleted_yn` pre `GET /api/v2/orders`. Pri starších priechodoch je hodnota prázdna. Diagnostika neukladá číslo objednávky, identitu zákazníka, URL ani telo odpovede.
 Staršie priechody si ponechávajú všeobecný `order_collection_invalid_response`.
 Rozlíšenie nemení filtre, prijímané údaje, časové hranice ani opakovanie zberu;
 chybná strana sa stále neuloží a neúspešný priechod neposunie kurzor úplnosti.

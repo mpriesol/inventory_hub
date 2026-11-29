@@ -73,7 +73,7 @@ def saved_shop_options(shop):
     return (saved or {}).get('data') or {}
 
 
-async def feed_matches(db, code, product_id, barcodes):
+async def feed_matches(db, code, product_id, barcodes, *, exact_catalog=False):
     query = folded(code).replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
     matches = await rows(db, """SELECT sp.id,s.code AS supplier_code,s.name AS supplier_name,
         sp.supplier_sku,sp.manufacturer_sku,sp.name,sp.brand,sp.ean,
@@ -87,14 +87,16 @@ async def feed_matches(db, code, product_id, barcodes):
         LEFT JOIN supplier_feeds f ON f.id=sp.source_feed_id
         LEFT JOIN product_supply_sources ps ON ps.supplier_product_id=sp.id
         LEFT JOIN products p ON p.id=ps.product_id
-        WHERE (CAST(:product_id AS bigint) IS NOT NULL AND ps.product_id=:product_id)
+        WHERE (NOT :exact_catalog OR (sp.is_active AND f.is_active AND f.feed_type <> 'stock'
+               AND f.code <> 'stock' AND sp.attributes ? 'catalog'))
+          AND ((CAST(:product_id AS bigint) IS NOT NULL AND ps.product_id=:product_id)
            OR (CAST(:code AS text) <> '' AND (sp.supplier_sku=:code OR sp.manufacturer_sku=:code
                OR sp.ean=ANY(CAST(:barcodes AS text[]))
                OR (sp.attributes #> '{catalog,eans}') ?| CAST(:barcodes AS text[])
-               OR sp.attributes->>'search_name' LIKE :query ESCAPE '\\'
-               OR lower(sp.name) LIKE :literal_query ESCAPE '\\'))
+               OR (NOT :exact_catalog AND (sp.attributes->>'search_name' LIKE :query ESCAPE '\\'
+                   OR lower(sp.name) LIKE :literal_query ESCAPE '\\')))))
         ORDER BY sp.is_active DESC,s.code,sp.supplier_sku,sp.id LIMIT 101""",
-        {'code': code, 'product_id': product_id, 'barcodes': barcodes,
+        {'code': code, 'product_id': product_id, 'barcodes': barcodes, 'exact_catalog': exact_catalog,
          'query': '%' + query + '%', 'literal_query': '%' + code.lower().replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'})
     for row in matches:
         row['image_url'] = _http_url(row['image_url'])

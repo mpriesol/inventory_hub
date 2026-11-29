@@ -22,6 +22,7 @@ class StockSyncSettings(Base):
     warehouse_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("warehouses.id", ondelete="RESTRICT"), nullable=False)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    supplier_code: Mapped[str | None] = mapped_column(String(50), ForeignKey("suppliers.code", ondelete="RESTRICT"))
     authorized: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     protocol: Mapped[str] = mapped_column(String(32), nullable=False, default="legacy_absolute")
     interval_seconds: Mapped[int | None] = mapped_column(Integer)

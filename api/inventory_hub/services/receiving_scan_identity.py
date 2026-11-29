@@ -11,8 +11,10 @@ async def match_scan(db, session, code, prefix, *, line_id=None, resolve_line):
     # prefixed SKU. Multiple invoice lines need an explicit selection because
     # their prices may differ even when the physical product is identical.
     lines = sorted(session.lines, key=lambda line: line.line_number)
+    gtins = set(identifier_service.gtin_equivalents(code))
     candidates = [line for line in lines if
         code in {value for value, _kind in identifier_service.split_compound_ean(line.ean or "")}
+        or (gtins and not gtins.isdisjoint(verified_barcodes((line.ean,))))
         or (line.supplier_sku and code in (line.supplier_sku.strip(), f"{prefix}{line.supplier_sku.strip()}"))]
     # Also allow an alternative registered EAN for an already assigned product.
     scan_identity = RemoteIdentity(0, code, barcodes=(code,),
@@ -27,9 +29,10 @@ async def match_scan(db, session, code, prefix, *, line_id=None, resolve_line):
         for line in lines:
             if line.product_id == scan_resolution.product_id and line not in candidates:
                 candidates.append(line)
-    if not candidates:
+    if not candidates or (line_id is not None and not any(line.id == line_id for line in candidates)):
         displayed = await line_barcode_display(db, session.supplier_id, lines, prefix)
-        candidates = [line for line in lines if code in verified_barcodes((displayed[line.id]["display_ean"],))]
+        candidates.extend(line for line in lines if line not in candidates and gtins
+                          and not gtins.isdisjoint(verified_barcodes((displayed[line.id]["display_ean"],))))
     if line_id is not None:
         matched_line = next((line for line in candidates if line.id == line_id), None)
         if matched_line is None:

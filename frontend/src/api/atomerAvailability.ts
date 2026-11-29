@@ -2,7 +2,11 @@ import { accessRevision, hubAccessToken, hubRequest, hubUpload } from './access'
 import { CatalogApiError } from './catalog';
 import { hubFetchInit } from './transport';
 
+export interface AtomerFeedAccess { enabled: boolean; revision: number; path: string }
+export interface AtomerIssuedFeedAccess extends AtomerFeedAccess { username?: string; password?: string }
+export const northfinderFeedPath = '/api/atomer-feeds/northfinder/availability.csv';
 export interface AtomerAvailabilityOptions {
+  northfinder_feed_access?: AtomerFeedAccess;
   revision: number; enabled: boolean; warehouse_code: string | null; source_configured: boolean;
   source_format: string | null; interval_seconds: number; last_started_at: string | null;
   last_completed_at: string | null; last_error: string | null; next_run_at: string | null;
@@ -16,7 +20,8 @@ export interface AtomerAvailabilityRun {
   trigger: string; created_at: string; source_fetched_at: string | null; source_sha256: string | null;
   completed_at: string | null; error: string | null; download_available: boolean;
   receiving_batch_id?: string | null; warehouse_code?: string;
-  summary: { total: number; changed: number; blocked: number; unmatched: number; exportable?: number };
+  summary: { total: number; changed: number; blocked: number; unmatched: number; exportable?: number;
+    quantity_exportable?: number; quantity_blocked?: number; quantity_excluded?: number };
   warnings?: string[];
   coverage?: { kind: 'buyers_only' | 'admin_partial' | 'admin_complete'; hidden_rows: number; missing_parents: number; source_blocked_rows?: number; admin_source_at?: string | null };
   missing_products?: { id: number; sku: string; name: string }[];
@@ -29,6 +34,7 @@ export interface AtomerAvailabilityRow {
   proposed_visibility: boolean | null; proposed_availability: string; qty_available: string | null;
   status: 'changed' | 'unchanged' | 'blocked' | 'unmatched' | 'context'; reasons: string[];
   editable?: boolean; matches_filter?: boolean; include_in_export?: boolean; manual_override?: boolean; apply_to_every_export?: boolean;
+  receipt_quantity_status?: 'eligible' | 'excluded' | 'blocked'; receipt_quantity_reason?: string | null;
   supplier_status?: string | null; supplier_reason?: string | null; supplier_source?: string | null; warnings?: string[];
   availability_override?: { label?: string; visible?: boolean; source?: string; updated_at?: string; actor?: string } | null;
 }
@@ -69,6 +75,14 @@ function checkedRun(value: AtomerAvailabilityRun, id: string): AtomerAvailabilit
   return value;
 }
 export const getAtomerAvailabilityOptions = (signal?: AbortSignal) => hubRequest<AtomerAvailabilityOptions>(`${base}/options`, undefined, signal);
+export async function changeNorthfinderFeedAccess(expectedRevision: number, enabled: boolean) {
+  const value = await hubRequest<AtomerIssuedFeedAccess>(`${base}/northfinder-feed/access`, { expected_revision: expectedRevision, enabled });
+  if (value?.enabled !== enabled || value.path !== northfinderFeedPath || !Number.isSafeInteger(value.revision)
+      || value.revision <= expectedRevision || enabled && (typeof value.password !== 'string' || !value.password || typeof value.username !== 'string' || !value.username)) {
+    throw new CatalogApiError('atomer_availability_response_invalid', 'Unconfirmed feed access');
+  }
+  return value;
+}
 export const saveAtomerAvailabilityOptions = (body: AtomerAvailabilityConfigure) => hubRequest<AtomerAvailabilityOptions>(`${base}/configure`, body);
 export function uploadAtomerAvailabilityAdmin(file: File, complete: boolean) {
   const body = new FormData(); body.append('file', file); body.append('complete', String(complete));
@@ -104,17 +118,28 @@ export const exportAtomerAvailabilityRun = async (id: string, body: AtomerAvaila
 };
 
 /** Downloads stay inside the existing same-origin authenticated transport. */
-export async function downloadAtomerAvailabilityRun(id: string): Promise<void> {
-  const path = `${base}/runs/${encodeURIComponent(id)}/download`, revision = accessRevision();
-  const response = await fetch(path, hubFetchInit(path, undefined, hubAccessToken()));
+async function downloadCsv(path: string, filename: string, options?: RequestInit): Promise<void> {
+  const revision = accessRevision();
+  const response = await fetch(path, hubFetchInit(path, options, hubAccessToken()));
   if (!response.ok) {
     const value = await response.json().catch(() => null);
     throw new CatalogApiError(value?.detail?.code || 'atomer_availability_download_failed', String(response.status));
   }
   const blob = await response.blob();
-  if (revision !== accessRevision()) return;
+  if (revision !== accessRevision() || options?.signal?.aborted) return;
   const url = URL.createObjectURL(blob), link = document.createElement('a');
-  link.href = url; link.download = `atomer-availability-${id}.csv`;
+  link.href = url; link.download = filename;
   document.body.append(link); link.click(); link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadAtomerAvailabilityRun(id: string) {
+  return downloadCsv(`${base}/runs/${encodeURIComponent(id)}/download`, `atomer-availability-${id}.csv`);
+}
+
+export function downloadAtomerReceiptQuantities(id: string, expectedRevision: number, ordersReconciled: boolean, salesPaused: boolean, signal: AbortSignal) {
+  return downloadCsv(`${base}/runs/${encodeURIComponent(id)}/receipt-quantities`, `atomer-pocet-kusov-${id}.csv`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+    body: JSON.stringify({ expected_revision: expectedRevision, orders_reconciled: ordersReconciled, sales_paused: salesPaused }),
+  });
 }

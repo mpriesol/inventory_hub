@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiResponseError } from '../api/client';
 import { scanCode, type ScanResult } from '../api/receiving';
 
-export type ReceivingScanCommand = { request_id: string; code: string; qty: number; line_id?: number; supplier?: string; invoice_no?: string };
-export type ScanInvoiceChoice = { supplier: string; invoice_no: string; line_id?: number };
-type InvoiceChoiceCandidate = { supplier: string; invoice_no: string; lines: { id: number | null }[]; [key: string]: unknown };
+export type ReceivingScanCommand = { request_id: string; code: string; qty: number; line_id?: number; source_line_key?: string; supplier?: string; invoice_no?: string };
+export type ScanInvoiceChoice = { supplier: string; invoice_no: string; line_id?: number; source_line_key?: string };
+type InvoiceChoiceCandidate = { supplier: string; invoice_no: string; lines: { id: number | null; source_line_key?: string }[]; [key: string]: unknown };
 type InvoiceChoice = { code: string; errorCode: string; candidates: InvoiceChoiceCandidate[] };
 const validCandidate = (value: unknown): value is InvoiceChoiceCandidate => {
   const candidate = value as InvoiceChoiceCandidate;
@@ -114,11 +114,13 @@ export function useReceivingScanner<Result = ScanResult>(supplier: string, sessi
   function resolveChoice(selection: ScanInvoiceChoice | null) {
     if (!current(context) || context.sending || !context.choice || !context.queue.length) return;
     if (selection && !context.choice.candidates.some(candidate => candidate.supplier === selection.supplier
-      && candidate.invoice_no === selection.invoice_no && (selection.line_id === undefined || candidate.lines.some(line => line.id === selection.line_id)))) return;
+      && candidate.invoice_no === selection.invoice_no && candidate.lines.some(line =>
+        (selection.line_id === undefined || line.id === selection.line_id)
+        && (!selection.source_line_key || line.source_line_key === selection.source_line_key)))) return;
     // Only an explicit 409 rejection permits changing the original scan payload.
     if (selection === null) context.queue.shift();
     else {
-      const { line_id: previousLine, ...command } = context.queue[0];
+      const { line_id: previousLine, source_line_key: previousSourceLine, ...command } = context.queue[0];
       context.queue[0] = { ...command, ...selection };
     }
     context.choice = null; context.stopped = false; persist(context); reflect(context); void drain();
