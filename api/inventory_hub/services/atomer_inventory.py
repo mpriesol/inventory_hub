@@ -95,16 +95,21 @@ async def catalogue_matches(db, source_rows, brand):
     prefix = brand.casefold() + ' | '
     codes = sorted({r['code'] for r in source_rows if r['code'] and not r['source_issue']
                     and r['name'].casefold().startswith(prefix)})
-    matches = {}
+    direct, canonical = {}, {}
     for start in range(0, len(codes), 500):
-        rows = await db.execute(select(ShopProduct.external_code, ShopProduct.product_id, ShopProduct.shared_stock)
-            .join(Shop, Shop.id == ShopProduct.shop_id)
+        wanted = set(codes[start:start + 500])
+        rows = await db.execute(select(ShopProduct.external_code, Product.sku, Product.id, ShopProduct.shared_stock)
+            .select_from(ShopProduct).join(Shop, Shop.id == ShopProduct.shop_id).join(Product, Product.id == ShopProduct.product_id)
             .where(Shop.code == 'xtrek', Shop.is_active.is_(True), ShopProduct.retired_at.is_(None),
-                   ShopProduct.external_code.in_(codes[start:start + 500])))
-        for code, product_id, shared in rows:
-            # The warehouse gives no sale-unit factor or native variant ID.
-            matches[code] = product_id if code not in matches and not shared else None
-    return {code: product_id for code, product_id in matches.items() if product_id is not None}
+                   or_(ShopProduct.external_code.in_(wanted), Product.sku.in_(wanted))))
+        for external_code, sku, product_id, shared in rows:
+            for code, matches in ((external_code, direct), (sku, canonical)):
+                if code in wanted:
+                    # The warehouse gives no sale-unit factor or native variant ID.
+                    matches[code] = product_id if code not in matches and external_code and not shared else None
+    # An exact catalogue code takes precedence. The shared resolver checks it
+    # against the canonical SKU; duplicate catalogue owners supply no proof.
+    return {code: product_id for code, product_id in (canonical | direct).items() if product_id is not None}
 
 
 async def project(db, source_rows, supplier, warehouse, profile, source_at):
