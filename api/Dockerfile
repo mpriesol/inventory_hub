@@ -9,7 +9,7 @@ WORKDIR /app
 
 # System deps for lxml/pyarrow + Playwright browser requirements
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl \
+    ca-certificates curl fonts-dejavu-core \
     # Playwright Chromium dependencies
     libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 \
     libcups2 libdrm2 libxkbcommon0 libxcomposite1 \
@@ -88,6 +88,7 @@ COPY infra/db-init/065_order_collection_window_evidence.sql /app/inventory_hub/m
 COPY infra/db-init/066_atomer_order_exports.sql /app/inventory_hub/migrations/066_atomer_order_exports.sql
 COPY infra/db-init/067_atomer_inventory.sql /app/inventory_hub/migrations/067_atomer_inventory.sql
 COPY infra/db-init/068_atomer_warehouse_sync.sql /app/inventory_hub/migrations/068_atomer_warehouse_sync.sql
+COPY infra/db-init/069_hub_sales_invoicing.sql /app/inventory_hub/migrations/069_hub_sales_invoicing.sql
 COPY api/pl_pdf_invoice_extractor.py /app/pl_pdf_invoice_extractor.py
 
 EXPOSE 8000

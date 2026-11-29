@@ -198,6 +198,8 @@ async def update_metadata(db, invoice_id, changes, expected_revision):
     if row["payment_revision"] != expected_revision:
         raise FinanceError("invoice_payment_revision_changed")
     changed_fields = {key for key, value in changes.items() if row.get(key) != value}
+    if row.get('document_facts', {}).get('issued_by_hub') and changed_fields - {'notes', 'payment_needs_review'}:
+        raise FinanceError('invoice_source_facts_read_only')
     if row.get("source_kind") in ("supplier", "shop") and changed_fields - {"notes", "due_date", "payment_needs_review"}:
         raise FinanceError("invoice_source_facts_read_only")
     monetary = {"currency", "total_amount", "vat_rate", "vat_included"}

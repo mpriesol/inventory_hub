@@ -202,8 +202,7 @@ def guard_redirects(context, page, allowed=redirect_ok):
     return session
 
 
-def collect(context, credentials, date_from, date_to):
-    start, end = date_from.isoformat(), date_to.isoformat()
+def collect(context, credentials, date_from, date_to, *, order_number=None):
     deadline = time.monotonic() + MAX_SECONDS
     context.set_default_timeout(15000)
     page = context.new_page()
@@ -275,6 +274,18 @@ def collect(context, credentials, date_from, date_to):
             raise AtomerOrderSourceError("authentication_failed")
         check_shop(page)
         phase = "list"
+        if order_number is not None:
+            params = {'modul': 'eshop-objednavky', 'id_order': order_number}
+            page.goto(ADMIN + '?' + urlencode(params), wait_until='domcontentloaded')
+            check_shop(page)
+            if parse_qs(urlsplit(page.url).query).get('id_order') != [order_number]:
+                raise AtomerOrderSourceError('unexpected_page')
+            page.locator('.detailObjednavky #nakupny-kosik').wait_for(state='attached')
+            content = page.content()
+            if len(content) > MAX_HTML:
+                raise AtomerOrderSourceError('too_large')
+            return content
+        start, end = date_from.isoformat(), date_to.isoformat()
         page.goto(ORDERS, wait_until="domcontentloaded")
         check_shop(page)
         filter_input = page.locator('input[name="datum-od-zmena"]')
@@ -396,19 +407,29 @@ def collect(context, credentials, date_from, date_to):
         context.unroute("**/*", route_request)
 
 
-def download_orders(credentials, date_from: date, date_to: date):
+def with_order_session(credentials, action):
     if not isinstance(credentials, dict) or not all(isinstance(credentials.get(key), str) and credentials[key]
                                                    for key in ("username", "password")):
         raise AtomerOrderSourceError("credentials_missing")
-    if type(date_from) is not date or type(date_to) is not date or date_from > date_to:
-        raise AtomerOrderSourceError("invalid_window")
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             try:
                 context = browser.new_context(locale="sk-SK", timezone_id="Europe/Bratislava", service_workers="block")
-                return collect(context, credentials, date_from, date_to)
+                return action(context)
             finally:
                 browser.close()
     except BrowserError:
         raise AtomerOrderSourceError("source_unavailable") from None
+
+
+def download_orders(credentials, date_from: date, date_to: date):
+    if type(date_from) is not date or type(date_to) is not date or date_from > date_to:
+        raise AtomerOrderSourceError("invalid_window")
+    return with_order_session(credentials, lambda context: collect(context, credentials, date_from, date_to))
+
+
+def read_order_html(credentials, order_number):
+    if not isinstance(order_number, str) or re.fullmatch(r'[1-9][0-9]{0,19}', order_number) is None:
+        raise AtomerOrderSourceError('invalid_order_number')
+    return with_order_session(credentials, lambda context: collect(context, credentials, None, None, order_number=order_number))
