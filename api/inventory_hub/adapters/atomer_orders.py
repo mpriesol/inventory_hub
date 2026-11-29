@@ -182,7 +182,7 @@ def redirect_ok(url, method, status, location):
     return order_location(target)
 
 
-def guard_redirects(context, page):
+def guard_redirects(context, page, allowed=redirect_ok):
     # Playwright routes see the first request in a redirect chain. Intercept
     # actual Chromium redirect responses before it can follow/replay them.
     session = context.new_cdp_session(page)
@@ -192,7 +192,7 @@ def guard_redirects(context, page):
         if 300 <= status < 400 and status != 304:
             locations = [h["value"] for h in event.get("responseHeaders", []) if h["name"].lower() == "location"]
             request = event["request"]
-            if len(locations) != 1 or not redirect_ok(request["url"], request["method"], status, locations[0]):
+            if len(locations) != 1 or not allowed(request["url"], request["method"], status, locations[0]):
                 session.send("Fetch.failRequest", {"requestId": identifier, "errorReason": "BlockedByClient"})
                 return
         session.send("Fetch.continueRequest", {"requestId": identifier})

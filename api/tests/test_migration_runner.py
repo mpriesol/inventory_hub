@@ -27,7 +27,7 @@ class MigrationRunnerTests(unittest.TestCase):
             "invoice_processing", "receiving_operation", "attention", "mixed_receiving", "atomer_availability",
             "receiving_manual", "setting_catalogs", "supplier_availability_policy", "sku_brand_management",
             "invoice_workflows", "supplier_preorders", "invoice_document_facts", "stock_sync_supplier_scope", "atomer_feed_access",
-            "order_collection_window_evidence", "atomer_order_exports", "atomer_inventory",
+            "order_collection_window_evidence", "atomer_order_exports", "atomer_inventory", "atomer_warehouse",
         )
         calls = []
 

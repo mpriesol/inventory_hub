@@ -47,3 +47,21 @@ export async function inventoryAdopt(run: InventoryRun, part: number) {
     { preview_hash: run.preview_hash, part, confirmed: true });
   if (result.part !== part) throw new Error('Unexpected inventory part');
 }
+
+export interface WarehouseAutomation {
+  configured: boolean; revision: number; enabled: boolean; remote_warehouse_id?: number;
+  prepared_at?: string | null; activatable?: boolean; last_checked_at?: string | null; last_error?: string | null;
+  included?: number; omitted?: Record<string, number>; counts?: Record<string, number>;
+  events?: { direction: 'inbound' | 'outbound'; source_id: string; document_id: string | null;
+    code: string; status: string; reason: string | null }[];
+}
+
+const automationPath = (supplier: string) => base + '/automation/' + encodeURIComponent(supplier);
+export const warehouseAutomation = (supplier: string) => hubRequest<WarehouseAutomation>(automationPath(supplier));
+export const warehouseCredentials = (username: string, password: string) =>
+  hubRequest<{ configured: boolean }>(base + '/automation/credentials', { username, password }, undefined, 'PUT');
+export const warehousePreview = (supplier: string, run: string, id: number, revision: number, codes: string[]) =>
+  hubRequest<WarehouseAutomation>(automationPath(supplier) + '/preview',
+    { run_id: run, remote_warehouse_id: id, expected_revision: revision, codes });
+export const warehouseToggle = (supplier: string, revision: number, enabled: boolean, confirmed = false) =>
+  hubRequest<WarehouseAutomation>(automationPath(supplier), { expected_revision: revision, enabled, confirmed }, undefined, 'PUT');

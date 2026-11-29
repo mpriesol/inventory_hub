@@ -5,6 +5,7 @@ import { inventoryAdopt, inventoryLatest, inventoryOptions, inventoryPage, inven
   type InventoryOptions, type InventoryPage, type InventoryProfileInput, type InventoryRun, type InventoryView } from '../api/atomerInventory';
 import { StockCardLink } from './product/StockCardLink';
 import { Button } from './ui/Button.new';
+import { AtomerWarehouseAutomation } from './AtomerWarehouseAutomation';
 
 const views: InventoryView[] = ['scope', 'ready', 'unchanged', 'blocked', 'all'];
 const isoSourceTime = (name: string) => {
@@ -128,6 +129,7 @@ export function AtomerInventoryPanel({ admin }: { admin: boolean }) {
           <Button type="submit" variant="secondary" disabled={!file || !sourceAt}>{label('prepare')}</Button>
         </form>}
       </fieldset>}
+      {profile && <AtomerWarehouseAutomation key={supplier} supplier={supplier} admin={admin} baseline={result?.id} />}
       {result && <>
         <p>{result.source_warehouse} · {new Date(result.source_at).toLocaleString(i18n.language, { timeZone: 'Europe/Bratislava' })}</p>
         <dl className="atomer-counts">{['ready', 'unchanged', 'blocked', 'outside_scope', 'other_warehouses', 'negative_to_zero', 'adopted', 'rejected'].map(key =>
