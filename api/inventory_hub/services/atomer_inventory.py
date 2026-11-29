@@ -7,11 +7,11 @@ import hashlib
 from uuid import uuid5
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 
 from inventory_hub.atomer_inventory_models import AtomerInventoryProfile as Profile, AtomerInventoryRun as Run
-from inventory_hub.db_models import Product, Supplier, Warehouse
-from inventory_hub.db_models_ext import StockBalance
+from inventory_hub.db_models import Product, Shop, Supplier, SupplierProduct, Warehouse
+from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct, StockBalance
 from inventory_hub.services import fifo, stock_adjustments, stock_tracking
 from inventory_hub.services.atomer_inventory_source import InventoryError, parse
 from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, RemoteIdentity, load_identity_index
@@ -89,20 +89,52 @@ def stock_signature(physical, reserved, quarantined, last_id, tracked):
     return [fifo.number(physical), fifo.number(reserved), fifo.number(quarantined), last_id, tracked]
 
 
+async def catalogue_matches(db, source_rows, brand):
+    if not brand:
+        return {}
+    prefix = brand.casefold() + ' | '
+    codes = sorted({r['code'] for r in source_rows if r['code'] and not r['source_issue']
+                    and r['name'].casefold().startswith(prefix)})
+    matches = {}
+    for start in range(0, len(codes), 500):
+        rows = await db.execute(select(ShopProduct.external_code, ShopProduct.product_id, ShopProduct.shared_stock)
+            .join(Shop, Shop.id == ShopProduct.shop_id)
+            .where(Shop.code == 'xtrek', Shop.is_active.is_(True), ShopProduct.retired_at.is_(None),
+                   ShopProduct.external_code.in_(codes[start:start + 500])))
+        for code, product_id, shared in rows:
+            # The warehouse gives no sale-unit factor or native variant ID.
+            matches[code] = product_id if code not in matches and not shared else None
+    return {code: product_id for code, product_id in matches.items() if product_id is not None}
+
+
 async def project(db, source_rows, supplier, warehouse, profile, source_at):
-    identities = {r['code']: RemoteIdentity(0, code=r['code'], supplier_id=supplier.id, supplier_sku=r['code'])
+    catalogue = await catalogue_matches(db, source_rows, profile.brand)
+    identities = {r['code']: RemoteIdentity(0, code=r['code'], supplier_id=supplier.id, supplier_sku=r['code'],
+                                          expected_product_id=catalogue.get(r['code']))
                   for r in source_rows if r['code']}
     index = await load_identity_index(db, 0, list(identities.values()), local=True)
     resolved = {key: index.resolve(identity) for key, identity in identities.items()}
     claims = Counter(r.product_id for r in resolved.values() if r.product_id)
     ids = sorted(claims)
-    scope, balances = set(), {}
+    scope, configured_scope, balances = set(), set(), {}
+    catalogue_ids = set(catalogue.values())
     membership = or_(Product.supplier_id == supplier.id, func.stock_sync_in_supplier_scope(supplier.code, Product.id))
     if profile.brand:
         membership = or_(membership, func.lower(func.btrim(Product.brand)) == profile.brand.lower())
+    other_supply = select(ProductSupplySource.id).join(SupplierProduct, SupplierProduct.id == ProductSupplySource.supplier_product_id).where(
+        ProductSupplySource.product_id == Product.id, ProductSupplySource.is_active.is_(True),
+        SupplierProduct.supplier_id != supplier.id).exists()
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
-        scope.update(await db.scalars(select(Product.id).where(Product.id.in_(chunk), Product.is_active.is_(True), membership)))
+        legacy_scope = and_(Product.id.in_(sorted(catalogue_ids.intersection(chunk))), Product.supplier_id.is_(None),
+                            Product.source_supplier_product_id.is_(None), func.coalesce(func.btrim(Product.brand), '') == '',
+                            ~other_supply)
+        eligible = await db.execute(select(Product.id, membership.label('configured')).where(
+            Product.id.in_(chunk), Product.is_active.is_(True), or_(membership, legacy_scope)))
+        for product_id, configured in eligible:
+            scope.add(product_id)
+            if configured:
+                configured_scope.add(product_id)
         found = await db.execute(select(StockBalance.product_id, StockBalance.qty_on_hand, StockBalance.qty_reserved,
             StockBalance.qty_quarantined, StockBalance.last_movement_id, StockBalance.last_movement_at,
             stock_tracking.confirmed_stock().label('tracked')).where(
@@ -117,9 +149,10 @@ async def project(db, source_rows, supplier, warehouse, profile, source_at):
         pid = resolution.product_id if resolution else None
         if not row['reason'] and not pid:
             row['reason'] = 'identity_conflict' if resolution and resolution.status == 'conflict' else 'identity_missing'
-        if pid and pid not in scope:
+        in_scope = pid in scope and (pid in configured_scope or catalogue.get(row['code']) == pid)
+        if pid and not in_scope:
             row.update(status='outside_scope', reason='outside_scope')
-        if pid in scope:
+        if in_scope:
             product, balance = index.products[pid], balances.get(pid)
             tracked = bool(balance and balance.tracked)
             sig = (stock_signature(balance.qty_on_hand, balance.qty_reserved, balance.qty_quarantined,

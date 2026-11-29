@@ -80,7 +80,7 @@
     "profileDisabled": "Stock adoption is disabled for this supplier.",
     "hubWarehouse": "Hub warehouse",
     "sourceWarehouse": "Exact warehouse name in the export",
-    "brand": "Allowed stock-card brand (optional)",
+    "brand": "Allowed brand on the stock card or in the export (optional)",
     "enable": "Enable stock adoption",
     "save": "Save profile",
     "file": "Stock-card export",

@@ -80,7 +80,7 @@
     "profileDisabled": "Prevzatie stavov je pre tohto dodávateľa vypnuté.",
     "hubWarehouse": "Sklad v Hube",
     "sourceWarehouse": "Presný názov skladu v exporte",
-    "brand": "Povolená značka na skladovej karte (voliteľné)",
+    "brand": "Povolená značka na karte alebo v exporte (voliteľné)",
     "enable": "Povoliť prevzatie stavov",
     "save": "Uložiť profil",
     "file": "Export skladových kariet",

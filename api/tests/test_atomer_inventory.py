@@ -14,8 +14,8 @@ from sqlalchemy import func, select
 
 import test_fifo_db as fixture
 from inventory_hub.atomer_inventory_types import AdoptInput, ProfileInput
-from inventory_hub.db_models import MovementType, Product
-from inventory_hub.db_models_ext import StockBalance, StockMovement
+from inventory_hub.db_models import MovementType, Product, Shop
+from inventory_hub.db_models_ext import ShopProduct, StockBalance, StockMovement
 from inventory_hub.fifo_models import FifoLayer
 from inventory_hub.services import atomer_inventory as service, fifo
 from inventory_hub.services.atomer_inventory_source import InventoryError, parse
@@ -89,8 +89,10 @@ class AtomerInventoryDatabaseTests(unittest.IsolatedAsyncioTestCase):
         return ProfileInput(expected_revision=revision, warehouse_code='fifo-central', source_warehouse=WAREHOUSE,
                             brand='Fixture manufacturer', enabled=enabled)
 
-    async def prepare(self, codes, *, identifier=None, stamp=None):
-        content = (HEADER + ''.join(f'{code};Test item;{WAREHOUSE};{qty};ks\n' for code, qty in codes)).encode()
+    async def prepare(self, codes, *, identifier=None, stamp=None, names=None):
+        names = names or {}
+        content = (HEADER + ''.join(f'{code};{names.get(code, "Test item")};{WAREHOUSE};{qty};ks\n'
+                                    for code, qty in codes)).encode()
         async with self.transaction() as db:
             return await service.prepare(db, identifier or uuid4(), 'fifo-receipt', (stamp or fixture.NOW).isoformat(), content, 'admin')
 
@@ -165,3 +167,33 @@ class AtomerInventoryDatabaseTests(unittest.IsolatedAsyncioTestCase):
         async with self.transaction() as db:
             page = await service.page(db, UUID(run['id']), 0, 50, 'blocked')
             self.assertEqual(page['items'][0]['reason'], 'hub_stock_newer')
+
+    async def test_export_brand_and_exact_catalogue_link_recover_unclassified_cards_only(self):
+        async with self.transaction() as db:
+            shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'xtrek'))
+            other_brand = Product(sku='OTHER-BRAND', name='Already classified', brand='Other manufacturer')
+            no_link = Product(sku='NO-LINK', name='Only a name in the export')
+            db.add_all([other_brand, no_link])
+            await db.flush()
+            db.add(StockBalance(product_id=self.products['LEGACY'], warehouse_id=self.warehouse_id,
+                                qty_on_hand=Decimal(5)))
+            for code, product_id in [('LEGACY', self.products['LEGACY']), ('ATOMER-ID', self.products['UNOPENED']),
+                                     ('OTHER-BRAND', other_brand.id), ('SKU-A', no_link.id)]:
+                db.add(ShopProduct(shop_id=shop_id, product_id=product_id, external_code=code, external_product_id=code))
+        codes = ['LEGACY', 'ATOMER-ID', 'OTHER-BRAND', 'NO-LINK', 'SKU-A']
+        plain = await self.prepare([('LEGACY', '1')], names={'LEGACY': 'Fixture manufacturer-like | Product'})
+        self.assertEqual(plain['counts']['outside_scope'], 1)
+        run = await self.prepare([(code, '-1') for code in codes],
+                                 names={code: 'Fixture manufacturer | Product' for code in codes})
+        self.assertEqual(run['counts'], {'ready': 2, 'outside_scope': 2, 'blocked': 1,
+                                         'negative_to_zero': 2, 'other_warehouses': 0})
+        async with self.transaction() as db:
+            page = await service.page(db, UUID(run['id']), 0, 50, 'blocked')
+            self.assertEqual([(row['code'], row['reason']) for row in page['items']], [('SKU-A', 'identity_conflict')])
+        result = await self.adopt(run)
+        self.assertEqual({r['product_id'] for r in result['items'] if r['status'] == 'adopted'},
+                         {self.products['LEGACY'], self.products['UNOPENED']})
+        async with self.transaction() as db:
+            track = await db.get(StockTracking, (self.products['LEGACY'], self.warehouse_id))
+            count = await db.scalar(select(StockBalance.qty_on_hand).where(StockBalance.product_id == self.products['LEGACY']))
+            self.assertEqual((count, track.archived_balance['qty_on_hand']), (0, '5'))
