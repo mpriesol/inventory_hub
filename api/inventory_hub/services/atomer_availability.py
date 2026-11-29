@@ -252,7 +252,7 @@ async def upload_admin(db, raw, complete):
     )
 
 
-async def enqueue(db, payload, trigger="manual"):
+async def enqueue(db, payload, trigger="manual", *, actor=None):
     identifier = str(payload.request_id)
     # Serialize duplicate request creation and replay across API processes.
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SETTINGS_LOCK})
@@ -294,6 +294,9 @@ async def enqueue(db, payload, trigger="manual"):
     )
     db.add(run)
     await db.flush()
+    if trigger == "receiving" and actor:
+        from inventory_hub.services.atomer_order_exports import enqueue_for_receipt_if_enabled
+        await enqueue_for_receipt_if_enabled(db, receipt_run_id=run.id, actor=actor)
     return dto(run)
 
 

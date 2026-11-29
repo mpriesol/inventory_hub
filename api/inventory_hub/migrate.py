@@ -70,6 +70,7 @@ MIGRATIONS = (
     "stock_sync_supplier_scope_migrate", # 063; optional per-supplier authority
     "atomer_feed_access_migrate",        # 064; no credential enabled by default
     "order_collection_window_evidence_migrate", # 065; sanitized timestamp diagnostics
+    "atomer_order_exports_migrate",      # 066; private export storage, collection disabled
 )
 
 

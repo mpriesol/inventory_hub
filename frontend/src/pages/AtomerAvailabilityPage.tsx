@@ -8,6 +8,7 @@ import { createAtomerAvailabilityRun, downloadAtomerAvailabilityRun, downloadAto
   type AtomerAvailabilityConfigure, type AtomerAvailabilityCreate, type AtomerAvailabilityDetail, type AtomerAvailabilityExport, type AtomerAvailabilityOptions,
   type AtomerAvailabilityOverride, type AtomerAvailabilityRun, type AtomerAvailabilityQuery, type AtomerAvailabilityEdit, type AtomerAvailabilitySelection, type AtomerAvailabilityChanges } from '../api/atomerAvailability';
 import { Button } from '../components/ui/Button.new';
+import { AtomerOrderExportsPanel } from '../components/AtomerOrderExportsPanel';
 import { AtomerFeedAccessPanel } from '../components/AtomerFeedAccessPanel';
 import { AtomerAvailabilityEditor } from './AtomerAvailabilityEditor';
 import { StockCardLink } from '../components/product/StockCardLink';
@@ -74,6 +75,9 @@ export function AtomerAvailabilityPage() {
   const currentRun = useRef(run); currentRun.current = run;
   const visibleRuns = batch ? runs.filter(item => item.receiving_batch_id === batch) : runs;
   const canConfigure = !hubUser() || hubUser()?.role === 'admin';
+  const orderPanelAtReceipt = !!run?.receiving_batch_id && ['ready', 'exported'].includes(run.status) && run.summary.quantity_exportable !== undefined;
+  const orderPanel = section === 'preview' && (!batch || run?.receiving_batch_id === batch) && <AtomerOrderExportsPanel key={access + ':' + (run?.receiving_batch_id ? run.id : 'all')}
+    admin={canConfigure} receiptRunId={run?.receiving_batch_id ? run.id : undefined} />;
   const dirty = Object.keys(overrides).length > 0;
   const settingsDirty = !!options && (enabled !== options.enabled || warehouse !== (options.warehouse_code || '') || !!sourceUrl || !!adminUrl || adminComplete !== !!options.admin_complete);
   const date = (value?: string | null) => value ? new Date(value).toLocaleString(i18n.language) : t('atomerAvailability.notYet');
@@ -255,6 +259,7 @@ export function AtomerAvailabilityPage() {
         {!options && !busy && <Button variant="secondary" onClick={refresh}>{t('atomerAvailability.refresh')}</Button>}
         {busy && <p role="status">{t('atomerAvailability.loading')}</p>}
       </section>
+      {!orderPanelAtReceipt && orderPanel}
       {run && <section className="atomer-panel" hidden={section !== 'preview'} data-testid="atomer-preview">
         <div className="atomer-heading"><h2>{t(run.status === 'exported' ? 'atomerAvailability.csvDetail' : 'atomerAvailability.editablePreview')}</h2><span className="atomer-status" data-testid="atomer-run-status">{t(`atomerAvailability.runStatus.${run.status === 'ready' && active(run) ? 'exporting' : run.status}`)}</span></div>
         <p className="atomer-muted">{t('atomerAvailability.sourceDate', { date: date(run.source_fetched_at) })}</p>
@@ -281,6 +286,7 @@ export function AtomerAvailabilityPage() {
             {run.download_available && <Button icon={<Download size={16} />} disabled={busy} onClick={() => operation(() => downloadAtomerAvailabilityRun(run.id), () => {})} data-testid="atomer-download">{t('atomerAvailability.download')}</Button>}
           </div>
           {run.status === 'exported' && <p>{t('atomerAvailability.manualImport')}</p>}
+          {orderPanelAtReceipt && orderPanel}
           {run.receiving_batch_id && run.summary.quantity_exportable !== undefined && <ReceiptQuantities key={`${run.id}-${run.revision}`} run={run}
             busy={busy || dirty || !!pendingEdit || !!pendingExport}
             showRows={() => loadRows({ view: 'all', sort: 'code', direction: 'asc' })}

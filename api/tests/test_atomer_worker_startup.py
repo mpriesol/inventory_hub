@@ -25,6 +25,7 @@ WORKERS = {
     "fifo_cost_worker": "fifo-cost-sync",
     "invoice_archive_worker": "invoice-archive",
     "atomer_availability_worker": "atomer-availability",
+    "atomer_order_export_worker": "atomer-order-exports",
 }
 ATOMER_WORKERS = {"atomer_catalog_engine", "atomer_catalog_source_cards"}
 

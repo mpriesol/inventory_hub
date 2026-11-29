@@ -47,7 +47,7 @@ class CredentialsStorageTests(unittest.TestCase):
 
     def test_failed_replace_keeps_previous_login_and_removes_temporary_secret(self):
         service.save(self.credentials)
-        with patch.object(service.os, "replace", side_effect=OSError("synthetic failure")):
+        with patch.object(os, "replace", side_effect=OSError("synthetic failure")):
             with self.assertRaises(CatalogError) as caught:
                 service.save(SlogerCredentials(username="different", password="second-password"))
         self.assertEqual(caught.exception.code, "sloger_credentials_unavailable")
@@ -160,7 +160,7 @@ class CredentialsRouteTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(after.json(), saved.json())
                     invalid = await client.put(path, headers=headers, json={**payload, "username": " "})
                     self.assertEqual(invalid.status_code, 422)
-                    with patch.object(service.os, "replace", side_effect=OSError(payload["password"])):
+                    with patch.object(os, "replace", side_effect=OSError(payload["password"])):
                         failed = await client.put(path, headers=headers, json=payload)
                     self.assertEqual(failed.status_code, 503)
                     for response in (before, saved, after, invalid, failed):

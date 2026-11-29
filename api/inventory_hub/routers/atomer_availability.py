@@ -97,8 +97,8 @@ async def upload_admin(
 
 
 @router.post("/runs")
-async def enqueue(payload: RunInput, db: AsyncSession = Depends(get_session)):
-    return await call(service.enqueue(db, payload))
+async def enqueue(payload: RunInput, request: Request, db: AsyncSession = Depends(get_session)):
+    return await call(service.enqueue(db, payload, actor=actor(request)))
 
 
 @router.get("/runs")
