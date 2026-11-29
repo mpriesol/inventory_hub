@@ -58,7 +58,7 @@ function detail(run, params) {
 }
 function ready(id, receiving = null) { return { id, status: 'ready', revision: 2, trigger: receiving ? 'receiving' : 'manual', receiving_batch_id: receiving,
   created_at: '2026-11-16T15:00:00Z', source_fetched_at: '2026-11-16T15:00:01Z', source_sha256: 'a'.repeat(64), completed_at: null, error: null,
-  summary: { total: 3, changed: 2, exportable: 2, blocked: 0, unmatched: 1 }, download_available: false, coverage: { kind: 'buyers_only', hidden_rows: 2, missing_parents: 0 }, warnings: [] }; }
+  summary: { total: 3, changed: 2, exportable: 2, blocked: 0, unmatched: 1, ...(receiving ? { quantity_exportable: 1, quantity_blocked: 1 } : {}) }, download_available: false, coverage: { kind: 'buyers_only', hidden_rows: 2, missing_parents: 0 }, warnings: [] }; }
 let downloads = 0;
 global.URL.createObjectURL = () => 'blob:synthetic-download'; global.URL.revokeObjectURL = () => {};
 dom.window.HTMLAnchorElement.prototype.click = function () { if (this.download) downloads++; };
@@ -87,7 +87,7 @@ global.fetch = async (path, init = {}) => {
     return response(value);
   }
   if (url.pathname.endsWith('/runs')) return response({ items: runs });
-  const match = /^\/api\/atomer-availability\/runs\/([^/]+)(?:\/(export|download|edit|edits\/[^/]+))?$/.exec(url.pathname);
+  const match = /^\/api\/atomer-availability\/runs\/([^/]+)(?:\/(export|download|receipt-quantities|edit|edits\/[^/]+))?$/.exec(url.pathname);
   assert(match, path); const run = runs.find(item => item.id === match[1]);
   if (!run) return response({ detail: { code: 'atomer_availability_run_missing' } }, 404);
   if (match[2]?.startsWith('edits/')) {
@@ -114,6 +114,11 @@ global.fetch = async (path, init = {}) => {
     }
     if (editMode === 'lost') { editMode = 'ok'; throw new TypeError('Synthetic lost edit response after commit'); }
     return response(editResults.get(body.request_id));
+  }
+  if (match[2] === 'receipt-quantities') {
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(body, { expected_revision: run.revision, orders_reconciled: true, sales_paused: true });
+    return { ok: true, blob: async () => new Blob(['synthetic quantities']) };
   }
   if (match[2] === 'download') { assert(run.download_available); return { ok: true, blob: async () => new Blob(['synthetic csv']) }; }
   if (match[2] === 'export') {
@@ -148,6 +153,12 @@ async function input(id, value) { await act(async () => { const target = require
   await click('atomer-recover-run');
   assert.equal(calls.filter(call => call.method === 'POST' && call.path.endsWith('/runs')).length, 1, 'Recovery reads the stored run without resubmitting');
   assert(required('atomer-coverage').textContent.includes('skrytých'));
+  assert(required('atomer-receipt-quantities').disabled);
+  await click('receipt-sales-paused');
+  assert(required('atomer-receipt-quantities').disabled);
+  await click('receipt-orders-reconciled'); await click('atomer-receipt-quantities');
+  assert.equal(downloads, 1);
+  assert(required('atomer-receipt-quantities').disabled, 'A second download requires renewed reconciliation');
   const tableRows = [...document.querySelectorAll('.atomer-table tbody tr')];
   assert(tableRows.findIndex(row => row.dataset.testid === 'atomer-row-PARENT') < tableRows.findIndex(row => row.dataset.testid === 'atomer-row-VARIANT-M'));
   assert.equal(required('atomer-row-VARIANT-M').querySelector('img').src, rows[1].image);
@@ -172,7 +183,7 @@ async function input(id, value) { await act(async () => { const target = require
   assert(required('atomer-export').disabled); assert(required('atomer-visible-VARIANT-M').disabled);
   await click('atomer-recover-export'); assert.equal(exportBodies.length, 1); assert(required('atomer-download')); assert(!find('atomer-export'));
   assert(required('atomer-visible-VARIANT-M').disabled, 'Generated CSV is immutable');
-  assert(document.body.textContent.includes('ručne do Atomeru')); await click('atomer-download'); assert.equal(downloads, 1);
+  assert(document.body.textContent.includes('ručne do Atomeru')); await click('atomer-download'); assert.equal(downloads, 2);
   await click('atomer-tab-history'); assert(required('atomer-preview').hidden, 'CSV history is separate from the preview editor');
   await click('atomer-tab-preview'); assert(!required('atomer-preview').hidden);
 

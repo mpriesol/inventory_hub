@@ -26,7 +26,7 @@ class MigrationRunnerTests(unittest.TestCase):
             "shared_stock_sales", "product_consolidation", "atomer_catalog_control", "atomer_catalog_job_control", "atomer_catalog_handoff",
             "invoice_processing", "receiving_operation", "attention", "mixed_receiving", "atomer_availability",
             "receiving_manual", "setting_catalogs", "supplier_availability_policy", "sku_brand_management",
-            "invoice_workflows", "supplier_preorders", "invoice_document_facts",
+            "invoice_workflows", "supplier_preorders", "invoice_document_facts", "stock_sync_supplier_scope",
         )
         calls = []
 

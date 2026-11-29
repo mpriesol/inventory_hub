@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from inventory_hub.access import admin_access, operator_access
 from inventory_hub.database import get_session
 from inventory_hub.routers.stock_publication import NoStoreRoute
-from inventory_hub.atomer_availability_types import Configure, RunInput, ExportInput, EditInput, RowFilter
+from inventory_hub.atomer_availability_types import Configure, RunInput, ExportInput, EditInput, RowFilter, ReceiptQuantityInput
 from inventory_hub.services import atomer_availability as service
 
 router = APIRouter(
@@ -132,7 +132,16 @@ async def export(
 
 @router.get("/runs/{run_id}/download")
 async def download(run_id: UUID, db: AsyncSession = Depends(get_session)):
-    content, filename, checksum = await call(service.download(db, str(run_id)))
+    return csv_response(await call(service.download(db, str(run_id))))
+
+
+@router.post("/runs/{run_id}/receipt-quantities")
+async def receipt_quantities(run_id: UUID, payload: ReceiptQuantityInput, db: AsyncSession = Depends(get_session)):
+    return csv_response(await call(service.receipt_quantities(db, str(run_id), payload)))
+
+
+def csv_response(file):
+    content, filename, checksum = file
     return Response(
         content,
         media_type="text/csv; charset=utf-8",

@@ -39,7 +39,7 @@ class CapacityDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await connection.execute(f'CREATE SCHEMA "{self.schema}"')
             await connection.execute(f'SET search_path TO "{self.schema}"')
             for name in ('001_schema.sql', '007_order_stock.sql', '008_order_collection.sql',
-                         '009_stock_automation.sql', '011_fifo.sql', '010_stock_publication.sql', '015_stock_sync.sql', '026_stock_delta.sql', '019_stock_tracking.sql'):
+                         '009_stock_automation.sql', '011_fifo.sql', '010_stock_publication.sql', '015_stock_sync.sql', "063_stock_sync_supplier_scope.sql", '026_stock_delta.sql', '019_stock_tracking.sql'):
                 await connection.execute((root / name).read_text())
             await apply_current_core_schema(connection)
         finally:

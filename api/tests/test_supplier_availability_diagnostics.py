@@ -19,15 +19,34 @@ class SupplierAvailabilityDiagnosticTests(unittest.TestCase):
 
     def project(self, observation=True, settings=True, feed="stock", error=None):
         return service._source_projection(self.product, self.supplier, self.observation if observation else None,
-            self.settings if settings else None, feed, "do 7 dní", error, self.at)
+            self.settings if settings else None, feed, {"orderable": "do 7 dní", "unknown": "overíme"}, error, self.at)
 
-    def test_unknown_and_explicit_zero_have_different_display_state_without_changing_orderability(self):
+    def test_unknown_and_explicit_zero_have_different_orderability(self):
         zero, absent = self.project(), self.project(observation=False)
         self.assertEqual((zero["availability_state"], zero["quantity"]), ("unavailable", "0"))
         self.assertEqual((absent["availability_state"], absent["quantity"]), ("unknown", None))
         self.assertEqual(zero["label"], "overíme")  # Existing external publication fallback.
-        self.assertTrue(zero["orderable"])
+        self.assertFalse(zero["orderable"])
+        self.assertIs(zero["suggested_visibility"], False)
+        self.assertNotIn("suggested_visibility", absent)
         self.assertEqual(absent["status"], "missing_observation")
+
+    def test_northfinder_fresh_quantities_change_label_without_inventing_stock_or_visibility(self):
+        for qty, kind, available, expected_label, visibility in (
+                ('2', 'exact', True, 'do 7 dní', True), ('1', 'exact', True, 'overíme', True),
+                ('2', 'minimum', True, 'do 7 dní', True), ('1', 'minimum', True, 'overíme', True),
+                (None, 'boolean', True, 'overíme', None), (None, 'boolean', False, 'overíme', None)):
+            with self.subTest(quantity=qty, kind=kind, available=available):
+                self.observation.quantity = Decimal(qty) if qty is not None else None
+                self.observation.available, self.observation.quantity_kind = available, kind
+                projected = self.project()
+                self.assertEqual((projected['label'], projected['available'], projected.get('suggested_visibility')),
+                                 (expected_label, available, visibility))
+        self.observation.available, self.observation.quantity_kind = True, 'exact'
+        self.observation.quantity = Decimal(2)
+        self.at += timedelta(days=3)
+        self.assertNotIn('suggested_visibility', self.project())
+        self.assertEqual(self.project()['label'], 'overíme')
 
     def test_setup_evidence_causes_are_distinct_and_keep_raw_identity(self):
         self.assertEqual(self.project(settings=False)["status"], "unconfigured")

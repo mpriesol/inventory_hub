@@ -48,7 +48,7 @@ Chyby, upozornenia, stav a neuložené zmeny zostávajú viditeľné.
 
 ## Prenos do BIKETREK a xTrek
 
-Vyberte cieľový e-shop a kliknite **Načítať / obnoviť stav prenosu**. Oba e-shopy majú samostatné povolenie a interval. Hodnoty sa predvolene preberajú zo spoločného skladu:
+Vyberte cieľový e-shop a kliknite **Načítať / obnoviť stav prenosu**. Oba e-shopy majú samostatné povolenie a interval. Pre Northfinder vyberte **BIKETREK → Rozsah prenosu zásob → Northfinder**. Zmena rozsahu skladovej autority sa potvrdzuje spolu s kontrolou objednávok a natívnych odpočtov. Hodnoty sa predvolene preberajú zo spoločného skladu:
 
 | Nastavenie | Predvolené | Význam |
 |---|---:|---|

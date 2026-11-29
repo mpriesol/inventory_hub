@@ -51,11 +51,12 @@ class StockSyncDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await connection.execute((root/'019_stock_tracking.sql').read_text())
             await connection.execute("CREATE TYPE payment_status AS ENUM ('unpaid','partial','paid')")
             for name in ('002_invoice_management.sql','005_ai_content.sql','006_opening_stock.sql','007_order_stock.sql','008_order_collection.sql',
-                         '009_stock_automation.sql','010_stock_publication.sql','011_fifo.sql','012_product_editor.sql','015_stock_sync.sql','017_stock_adjustments.sql',
+                         '009_stock_automation.sql','010_stock_publication.sql','011_fifo.sql','012_product_editor.sql','015_stock_sync.sql','016_product_publication.sql','017_stock_adjustments.sql',
                          '025_stock_native.sql','026_stock_delta.sql'):
                 await connection.execute((root/name).read_text())
             await apply_current_core_schema(connection)
             await connection.execute((root/'036_stock_sync_dirty.sql').read_text())
+            await connection.execute((root/'063_stock_sync_supplier_scope.sql').read_text())
         finally:
             await connection.close()
         self.engine=create_async_engine(TEST_URL.replace('postgresql://','postgresql+asyncpg://',1),poolclass=NullPool,
@@ -1466,3 +1467,52 @@ class StockSyncDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.code,'stock_sync_ai_availability_inflight')
         async with self.session() as db:
             self.assertIsNone(await db.get(StockSyncSettings,self.shop_id))
+
+    async def test_supplier_scope_covers_full_pass_selected_run_dirty_and_old_settings_clients(self):
+        from inventory_hub.db_models import Supplier, SupplierProduct
+        from inventory_hub.db_models_ext import ProductSupplySource
+
+        await self.seed_batch_products(['SKU-B'], variant=False)
+        async with self.session() as db:
+            supplier = Supplier(code='scoped', name='Scoped supplier')
+            db.add(supplier)
+            await db.flush()
+            offer = SupplierProduct(supplier_id=supplier.id, supplier_sku='LEAF', name='Leaf')
+            db.add(offer)
+            await db.flush()
+            db.add(ProductSupplySource(product_id=self.product_id, supplier_product_id=offer.id))
+            other_id = await db.scalar(select(Product.id).where(Product.sku == 'SKU-B'))
+        config = self.config(supplier_code='scoped').model_copy(update={'enabled': True})
+        result = await self.invoke('configure', config)
+        self.assertEqual(result['settings']['supplier_code'], 'scoped')
+        self.assertEqual((result['baseline_count'], result['scoped_baseline_count']), (2, 1))
+        self.assertIn({'code': 'scoped', 'name': 'Scoped supplier'}, result['suppliers'])
+        saved = self.config().model_copy(update={'expected_revision': 1, 'enabled': True})
+        self.assertEqual((await self.invoke('configure', saved))['settings']['supplier_code'], 'scoped')
+        with self.assertRaisesRegex(service.SyncError, 'stock_sync_authority_confirmation_required'):
+            await self.invoke('configure', saved.model_copy(update={
+                'expected_revision': 2, 'supplier_code': None, 'hub_is_stock_authority': False}))
+        request = SyncRunInput(shop_code='biketrek', confirmed=True)
+        with self.assertRaisesRegex(service.SyncError, 'stock_sync_outside_supplier_scope'):
+            await self.invoke('enqueue', request.model_copy(update={'skus': ['SKU-A', 'SKU-B']}))
+        run = await self.invoke('enqueue', request)
+        await self.invoke('process_run', run['id'])
+        result = await self.invoke('get_run', run['id'])
+        self.assertEqual([(item['sku'], item['status']) for item in result['items']], [('SKU-A', 'verified')])
+        async with self.session() as db:
+            for product_id in (self.product_id, other_id):
+                await db.execute(text('SELECT stock_sync_mark_dirty(:product, :warehouse)'),
+                                 {'product': product_id, 'warehouse': self.warehouse_id})
+            rows = await db.scalars(text('SELECT product_id FROM stock_sync_dirty'))
+            self.assertEqual(set(rows), {self.product_id})
+        identifier = await self.dispatch_dirty()
+        async with self.session() as db:
+            queued = await db.get(StockSyncRun, identifier)
+            self.assertEqual(queued.selected_skus, ['SKU-A'])
+            link = await db.scalar(select(ProductSupplySource).where(ProductSupplySource.product_id == self.product_id))
+            link.is_active = False
+        service.source.write_delta_once.reset_mock()
+        await self.invoke('process_run', queued.id)
+        result = await self.invoke('get_run', queued.id)
+        self.assertEqual(result['items'][0]['error'], 'stock_sync_outside_supplier_scope')
+        service.source.write_delta_once.assert_not_awaited()

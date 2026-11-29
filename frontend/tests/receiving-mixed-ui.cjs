@@ -23,6 +23,7 @@ const find = id => document.querySelector(`[data-testid="${id}"]`);
 const response = (value, status = 200) => ({ ok: status < 400, status, statusText: status === 200 ? 'OK' : 'Conflict',
   headers: { get: () => 'application/json' }, text: async () => JSON.stringify(value), json: async () => value });
 const id = 'c40e9329-dfed-420b-b28c-3c26f95712b5';
+const sourceLine = '2:' + 'a'.repeat(64);
 let scans = [], posted = 0, status = 'open', requests = [], failAck = false, malformedAck = false, loseFinalize = false, needsChoice = false, uploadCount = 0, blocked = false, loseManual = false, loseArchive = false, archiveCount = 0, openDrafts = [], archived = false, chosenWarehouse = 'main';
 const seen = new Map(), mutations = new Map();
 const candidate = (supplier = 'fixture-two', invoice = 'INV-2') => ({ supplier, supplier_name: supplier, invoice_no: invoice,
@@ -40,6 +41,8 @@ function summary() {
       invoice_date: '2026-11-12', ordered_qty: '8', received_qty: '0', scanned_qty: String(active.filter(x => x.invoice_no === scan.invoice_no).length), complete_after: false }])).values()] };
 }
 global.fetch = async (path, options = {}) => {
+  if (path.startsWith('/api/sku-policy/brands')) return response({ brands: [] });
+  if (path === '/api/sku-policy/preview') return response({ status: 'blocked', reasons: [], candidate_product_ids: [] });
   if (path === '/api/suppliers') return response([{ code: 'fixture', name: 'Synthetic supplier' }]);
   if (path === '/api/invoices/supplier-options') return response([]);
   if (path === '/api/product-editor/options') return response({ warehouses: [{code:'secondary',name:'Secondary'}, {code:'main',name:'Main',is_default:true}], shops:[], brands:[] });
@@ -49,6 +52,9 @@ global.fetch = async (path, options = {}) => {
   if (path === `/api/receiving/batches/${id}`) return response(summary());
   if (path.endsWith('/preview')) return response({ ...summary(), preview_hash: 'a'.repeat(64) });
   if (path === '/api/invoices/upload') { uploadCount++; return response({ id:uploadCount+1, invoice_number:'INV-'+(uploadCount+1), supplier_code:'fixture', processing:{status:'complete',parsed_lines:1,stored_lines:1,receiving_ready:true,issues:[],missing_fields:[]} }); }
+  if (path.endsWith('/manual-product?code=5901234123457')) return response({ detail: {
+    code: 'receiving_product_preparation_required', scanned_ean: '5901234123457',
+    catalog: [{ supplier_name: 'Fixture', supplier_sku: 'SOURCE', catalog_url: '/suppliers/fixture/catalog?code=SOURCE&feed=products' }] } }, 409);
   if (path.includes('/manual-product?')) return response({ product_id:91,sku:'AA-TEST',title:'Synthetic manual',stock_unit:'pcs' });
   if (path.endsWith('/manual-scan')) {
     const body=JSON.parse(options.body); requests.push(body);
@@ -70,8 +76,14 @@ global.fetch = async (path, options = {}) => {
   if (path.endsWith('/products/prepare')) return response({ draft_id: 'draft-1', created: true });
   if (path.endsWith('/scan')) {
     const body = JSON.parse(options.body); requests.push(body);
+    if (body.code === 'UNOPENED' && !body.source_line_key) {
+      const invoice = candidate(); invoice.session_id = null;
+      invoice.lines = [{ ...invoice.lines[0], id: null, remaining_qty: '0' },
+        { ...invoice.lines[0], id: null, line_number: 2, source_line_key: sourceLine }];
+      return response({ detail: { code: 'mixed_receiving_line_choice', candidates: [invoice] } }, 409);
+    }
     if (body.code === 'LEGACY') return response({ detail: { code: 'mixed_receiving_legacy_pending', candidates: [candidate('fixture', 'OLD-1')] } }, 409);
-    if ((body.code === 'NO-INVOICE' && !uploadCount) || body.code === 'MANUAL') return response({ detail: { code: 'mixed_receiving_invoice_missing', candidates: [] } }, 409);
+    if ((body.code === 'NO-INVOICE' && !uploadCount) || ['MANUAL', '5901234123457'].includes(body.code)) return response({ detail: { code: 'mixed_receiving_invoice_missing', candidates: [] } }, 409);
     if (needsChoice && !body.invoice_no) return response({ detail: { code: 'mixed_receiving_invoice_choice', candidates: [candidate()] } }, 409);
     let replayed = seen.has(body.request_id);
     if (!replayed) {
@@ -148,6 +160,11 @@ async function scan(code) {
   await click('mixed-invoice-choice');
   assert.equal(requests.at(-1).request_id, choiceRequest.request_id, 'Explicit rejected choice keeps the scan UUID');
   assert.equal(requests.at(-1).invoice_no, 'INV-2'); needsChoice = false;
+  await scan('UNOPENED');
+  assert.equal(document.querySelectorAll('[data-testid="mixed-invoice-choice"]').length, 1, 'Fully received rows cannot be selected');
+  await click('mixed-invoice-choice');
+  assert.equal(requests.at(-1).source_line_key, sourceLine);
+  assert.equal(requests.at(-1).line_id, undefined, 'A source selection does not rely on an uncommitted line ID');
   await scan('NO-INVOICE'); assert(find('mixed-missing-invoice')); const missingRequest = requests.at(-1); await click('mixed-upload-open');
   await act(async () => {
     const select = find('upload-supplier'); select.value = 'fixture'; select.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await tick();
@@ -173,6 +190,13 @@ async function scan(code) {
   await click('mixed-cancel-scan');
   assert.equal(scans.filter(scan => scan.status === 'active').length, beforeCancel - 1, 'Cancel removes only the staged piece');
   assert.equal(posted, 0);
+  await scan('5901234123457'); await click('mixed-manual-open');
+  assert.equal(find('mixed-missing-card').querySelector('a').getAttribute('href'), '/suppliers/fixture/catalog?code=SOURCE&feed=products');
+  const beforeCard = scans.length;
+  await click('mixed-create-card');
+  assert.equal(find('create-ean').value, '5901234123457', 'Existing stock-card form carries the scanned barcode');
+  assert(find('mixed-code').disabled); assert.equal(scans.length, beforeCard);
+  await act(async () => { document.querySelector('.product-editor-create > button:last-of-type').click(); await tick(); });
   await scan('MANUAL'); await click('mixed-manual-open');
   assert(find('mixed-manual-form')); assert(find('mixed-manual-confirm').disabled,'Manual reason is required');
   await act(async()=>{const input=find('mixed-manual-reason');Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(input,'Delivery without invoice');input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));await tick();});

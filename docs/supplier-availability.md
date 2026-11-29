@@ -297,3 +297,9 @@ Upozornenie možno ignorovať alebo vypnúť bez vypnutia dodávateľa či logov
 Pri Husky je pokles pokrytia upozornením; platné riadky sa prijmú, chýbajúce
 a chybné riadky si zachovajú pôvodnú platnosť. Explicitný neznámy B2B stav
 sa naďalej aktualizuje ako neznámy, nie ako nula.
+
+## Northfinder – dostupnosť jednotlivých variantov
+
+Pri potvrdenom nulovom vlastnom sklade rozhoduje čerstvé množstvo presného dodávateľského variantu. Pre dva a viac kusov sa použije dodávateľov text pre dostupný tovar (predvolene **do 5 dní**), pre jeden kus text na overenie (predvolene **overíme**). Presná nula navrhne vyradenie samostatného produktu alebo vypnutie objednávania konkrétneho variantu. Zmena štítku medzi jedným a dvoma kusmi má vlastné overenie pred odoslaním. Dva, tri či viac kusov pri rovnakom stave nevyvolajú ďalší prenos. Neskorší potvrdený kladný počet umožní obnoviť príznak, ktorý predtým vypol Hub. Chýbajúce číslo, staré pozorovanie ani samotné slovné „dostupné“ nepreukazujú počet kusov. Pri chýbajúcej položke sa uplatnia uložené nastavenia pre neprítomnosť vo feede.
+
+Aktuálny XML adaptér Northfinder číta číselnú zásobu variantu. Pre zobrazenie **Na predobjednanie** by potreboval jednoznačný stav predobjednávky zo zdroja; nula ani chýbajúci variant taký stav nedokazujú. Dodávateľské kusy nevstupujú do vlastného množstva. Odosielanie do každého kanála ďalej podlieha jeho nastaveniam a potvrdeným väzbám.

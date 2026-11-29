@@ -9,7 +9,7 @@ from decimal import Decimal
 from time import monotonic
 from uuid import uuid4
 from sqlalchemy import case, func, or_, select, text
-from inventory_hub.db_models import Product, Shop, Warehouse
+from inventory_hub.db_models import Product, Shop, Supplier, Warehouse
 from inventory_hub.db_models_ext import ShopProduct, StockBalance
 from inventory_hub.order_stock_models import OrderStockPolicy
 from inventory_hub.order_collection_models import OrderCollectionSettings
@@ -67,7 +67,7 @@ def warehouse_dto(warehouse, row):
 
 
 def policy_dto(policy):
-    fields = ('revision', 'enabled', 'authorized', 'protocol', *DEFAULTS, 'authority_confirmed_at', 'next_run_at',
+    fields = ('revision', 'enabled', 'authorized', 'supplier_code', 'protocol', *DEFAULTS, 'authority_confirmed_at', 'next_run_at',
               'last_started_at', 'last_completed_at', 'last_error', 'retry_after_at')
     if policy:
         return {key: getattr(policy, key) for key in fields}
@@ -185,9 +185,17 @@ async def options(db, shop_code):
     shop, warehouse, policy, defaults, values = await scope(db, shop_code)
     runs = (await db.scalars(select(Run).where(Run.shop_id == shop.id).order_by(Run.started_at.desc()).limit(20))).all()
     from inventory_hub.stock_delta_models import StockSyncCheckpoint
-    baseline_count = await db.scalar(select(func.count()).select_from(StockSyncCheckpoint).where(
-        StockSyncCheckpoint.shop_id == shop.id, StockSyncCheckpoint.target_fingerprint == target_fingerprint(shop.code)))
-    return {'baseline_count': baseline_count, 'shop': {'code': shop.code, 'name': shop.name},
+    baseline_count, scoped_baseline_count = (await db.execute(
+        select(func.count(), func.count().filter(
+            StockSyncCheckpoint.warehouse_id == (warehouse.id if warehouse else None),
+            func.stock_sync_in_supplier_scope(policy.supplier_code if policy else None, StockSyncCheckpoint.product_id)))
+        .where(StockSyncCheckpoint.shop_id == shop.id,
+               StockSyncCheckpoint.target_fingerprint == target_fingerprint(shop.code)))).one()
+    suppliers = (await db.execute(select(Supplier.code, Supplier.name)
+        .where(Supplier.is_active.is_(True)).order_by(Supplier.name, Supplier.code))).all()
+    return {'suppliers': [{'code': supplier.code, 'name': supplier.name} for supplier in suppliers],
+            'baseline_count': baseline_count, 'scoped_baseline_count': scoped_baseline_count,
+            'shop': {'code': shop.code, 'name': shop.name},
             'warehouse': {'code': warehouse.code, 'name': warehouse.name} if warehouse else None,
             'warehouse_settings': warehouse_dto(warehouse, defaults) if warehouse else None,
             'settings': policy_dto(policy), 'effective': values if warehouse else None,
@@ -218,14 +226,9 @@ async def configure_warehouse(db, payload):
 
 async def configure(db, payload):
     if payload.authorized:
-        # Serialize authority activation with AI availability intents before
-        # taking shop/warehouse locks (same identity-first lock order).
-        from inventory_hub.services.merchandising_write_guard import require_availability_authority_available
-        from inventory_hub.services.catalog import CatalogError
-        try:
-            await require_availability_authority_available(db, payload.shop_code)
-        except CatalogError as error:
-            raise SyncError(error.code, error.status) from None
+        # Serialize authority claims with AI and supplier publishers before locking
+        # shops/warehouses; the effective supplier may come from an older client.
+        await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': IDENTITY_WRITE_LOCK})
     shop, warehouse, policy, _, values = await scope(db, payload.shop_code, True)
     if warehouse is None:
         raise SyncError('stock_sync_order_policy_required')
@@ -233,9 +236,21 @@ async def configure(db, payload):
         raise SyncError('stock_sync_settings_changed')
     if payload.enabled and not payload.authorized:
         raise SyncError('stock_sync_authority_required')
+    previous_supplier = policy.supplier_code if policy else None
+    supplier_code = payload.supplier_code if 'supplier_code' in payload.model_fields_set else previous_supplier
+    if supplier_code and (supplier_code != previous_supplier or payload.authorized):
+        if not await db.scalar(select(Supplier.id).where(Supplier.code == supplier_code, Supplier.is_active.is_(True))):
+            raise SyncError('stock_sync_supplier_unavailable', 422)
+    if payload.authorized:
+        from inventory_hub.services.merchandising_write_guard import require_availability_authority_available
+        from inventory_hub.services.catalog import CatalogError
+        try:
+            await require_availability_authority_available(db, shop.code, supplier_code=supplier_code)
+        except CatalogError as error:
+            raise SyncError(error.code, error.status) from None
     peers = await channels(db, warehouse.id)
     reauthorize = payload.authorized and (policy is None or not policy.authorized or policy.protocol != 'delta_v1' or policy.authority_snapshot != peers
-                     or policy.target_fingerprint != target_fingerprint(shop.code) or policy.warehouse_id != warehouse.id)
+                     or supplier_code != previous_supplier or policy.target_fingerprint != target_fingerprint(shop.code) or policy.warehouse_id != warehouse.id)
     if reauthorize and not (payload.hub_is_stock_authority and payload.external_stock_writers_disabled
                             and payload.native_order_stock_enabled and payload.orders_reconciled):
         raise SyncError('stock_sync_authority_confirmation_required')
@@ -246,7 +261,7 @@ async def configure(db, payload):
         db.add(policy)
     else:
         policy.revision += 1
-    policy.enabled, policy.authorized = payload.enabled, payload.authorized
+    policy.enabled, policy.authorized, policy.supplier_code = payload.enabled, payload.authorized, supplier_code
     for key in DEFAULTS:
         setattr(policy, key, getattr(payload, key))
     if reauthorize:
@@ -260,6 +275,14 @@ async def configure(db, payload):
     return result
 
 
+async def require_supplier_skus(db, supplier_code, skus):
+    if supplier_code:
+        eligible = await db.scalars(select(Product.sku).where(Product.sku.in_(skus),
+            func.stock_sync_in_supplier_scope(supplier_code, Product.id)))
+        if set(eligible) != set(skus):
+            raise SyncError('stock_sync_outside_supplier_scope', 422)
+
+
 async def enqueue(db, payload, *, automatic=False, wakeups=None):
     shop, warehouse, policy, _, values = await scope(db, payload.shop_code, True)
     reasons = await blockers(db, shop, warehouse, policy, values)
@@ -269,6 +292,8 @@ async def enqueue(db, payload, *, automatic=False, wakeups=None):
         raise SyncError('stock_sync_disabled')
     active = await db.scalar(select(Run).where(Run.shop_id == shop.id, Run.status.in_(ACTIVE)).limit(1))
     selected = sorted(payload.skus) if payload.skus else None
+    if selected:
+        await require_supplier_skus(db, policy.supplier_code, selected)
     if active:
         if wakeups is not None or active.selected_skus != selected:
             raise SyncError('stock_sync_run_busy')
@@ -280,7 +305,8 @@ async def enqueue(db, payload, *, automatic=False, wakeups=None):
     if policy.retry_after_at and policy.retry_after_at > now():
         raise SyncError('stock_sync_retry_later', 429)
     maximum = await db.scalar(select(func.max(Product.id)).join(ShopProduct, ShopProduct.product_id == Product.id)
-                             .where(ShopProduct.shop_id == shop.id, ShopProduct.is_listed.is_(True), Product.item_type == "stock")) or 0
+                             .where(ShopProduct.shop_id == shop.id, ShopProduct.is_listed.is_(True), Product.item_type == "stock",
+                                    func.stock_sync_in_supplier_scope(policy.supplier_code, Product.id))) or 0
     row = Run(id=str(uuid4()), shop_id=shop.id, warehouse_id=warehouse.id, target_fingerprint=policy.target_fingerprint,
               settings_revision=policy.revision, protocol=policy.protocol, trigger='automatic' if automatic else 'manual', status='queued',
               selected_skus=selected, cursor_product_id=0, max_product_id=maximum, started_at=now())
@@ -331,17 +357,21 @@ async def desired(db, shop_code, sku, sale_key=''):
     quantity = stock_projection.publication_quantity(row)
     own_stock = Decimal(quantity) > 0
     missing = offer.get('status') == 'missing_feed_item'
+    northfinder = offer.get('supplier') == 'northfinder'
+    visibility = offer.get('suggested_visibility') if northfinder else None
     label = 'SKLADOM' if own_stock else (
-        offer['label'] if missing or (offer.get('fresh') and offer.get('available') is True) else 'overíme')
+        offer['label'] if missing or (offer.get('fresh') and (northfinder or offer.get('available') is True)) else 'overíme')
     from inventory_hub.services.availability_catalog import get_product_overrides
     manual = (await get_product_overrides(db, [row['product_id']])).get(row['product_id'], {})
     label = manual.get('label', label)
     hold_supplier = bool(offer.get('last_error') and not own_stock)
-    archive = not hold_supplier and missing and offer.get('missing_visibility') == 'archive' and not own_stock
+    archive = not own_stock and not hold_supplier and (visibility is False or (missing and offer.get('missing_visibility') == 'archive'))
     value = {'stock': quantity, 'availability': label, 'can_add_to_basket_yn': not archive}
     if archive and row['target']['variant_code'] is None:
         value['archived_yn'] = True
     source._fields(value)
+    if northfinder:
+        value['supplier_visibility'] = 'close' if archive else 'restore' if own_stock or visibility is True else 'keep'
     if hold_supplier:
         value['hold_supplier_availability'] = True
         if manual.get('label'):
@@ -413,7 +443,7 @@ async def process_run(db, identifier):
         else:
             rows = (await db.execute(select(Product.id, Product.sku).join(ShopProduct, ShopProduct.product_id == Product.id)
                 .where(ShopProduct.shop_id == shop.id, ShopProduct.is_listed.is_(True), Product.item_type == "stock", Product.id > run.cursor_product_id,
-                       Product.id <= run.max_product_id).distinct().order_by(Product.id).limit(values['batch_size']))).all()
+                       Product.id <= run.max_product_id, func.stock_sync_in_supplier_scope(policy.supplier_code, Product.id)).distinct().order_by(Product.id).limit(values['batch_size']))).all()
             selected = [row.sku for row in rows]
             run.cursor_product_id = rows[-1].id if rows else run.max_product_id
         for sku in selected:
@@ -435,6 +465,7 @@ async def process_run(db, identifier):
             continue
         try:
             from inventory_hub.services import stock_delta
+            await require_supplier_skus(db, policy.supplier_code, [item.sku])
             state = await stock_delta.item_current(db, shop, warehouse, item)
             cp = await stock_delta.item_checkpoint(db, item)
             stock_delta.check_binding(cp, state, warehouse.id, run.target_fingerprint)

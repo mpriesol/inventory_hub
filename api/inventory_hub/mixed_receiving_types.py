@@ -21,6 +21,7 @@ class BatchScan(BatchInput):
     supplier: Optional[str] = Field(default=None, min_length=1, max_length=100)
     invoice_no: Optional[str] = Field(default=None, min_length=1, max_length=100)
     line_id: Optional[int] = Field(default=None, gt=0)
+    source_line_key: str | None = Field(default=None, pattern=r'^[1-9][0-9]{0,8}:[0-9a-f]{64}$')
 
 
 class BatchAssign(BatchInput):
@@ -28,6 +29,7 @@ class BatchAssign(BatchInput):
     supplier: str = Field(min_length=1, max_length=100)
     invoice_no: str = Field(min_length=1, max_length=100)
     line_id: Optional[int] = Field(default=None, gt=0)
+    source_line_key: str | None = Field(default=None, pattern=r'^[1-9][0-9]{0,8}:[0-9a-f]{64}$')
 
 
 class BatchCancel(BatchInput):

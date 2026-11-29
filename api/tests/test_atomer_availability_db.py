@@ -29,6 +29,7 @@ from inventory_hub.atomer_availability_types import (
     Override,
     EditInput,
     RowFilter,
+    ReceiptQuantityInput,
 )
 from inventory_hub.db_models import ProductIdentifier, IdentifierType
 from inventory_hub.db_models_ext import StockBalance, StockMovement
@@ -58,7 +59,7 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
             )
             root = Path(__file__).resolve().parents[2] / "infra/db-init"
             for filename in ("015_stock_sync.sql", "025_stock_native.sql", "026_stock_delta.sql",
-                             "036_stock_sync_dirty.sql", "057_setting_catalogs.sql"):
+                             "036_stock_sync_dirty.sql", "057_setting_catalogs.sql", "063_stock_sync_supplier_scope.sql"):
                 await conn.execute((root / filename).read_text())
         finally:
             await conn.close()
@@ -140,6 +141,78 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 if balance
                 else None
             )
+
+    async def test_receipt_quantity_download_tracks_two_receipts_and_intervening_reservation(self):
+        from inventory_hub.mixed_receiving_types import BatchCreate, BatchFinalize, BatchManualScan
+        from inventory_hub.services import mixed_receiving
+
+        root = Path(__file__).resolve().parents[2] / "infra/db-init"
+        conn = await asyncpg.connect(fixture.TEST_URL)
+        try:
+            await conn.execute(f'SET search_path TO "{self.schema}"')
+            for filename in ("054_mixed_receiving.sql", "056_receiving_manual.sql"):
+                await conn.execute((root / filename).read_text())
+        finally:
+            await conn.close()
+        await self.configure()
+
+        async def receive(qty):
+            async with self.sessions() as db:
+                batch = await mixed_receiving.create(db, BatchCreate(request_id=uuid4(), warehouse_code="receipt-test"))
+                batch_id = batch["id"]
+                scan = await mixed_receiving.manual_scan(db, batch_id, BatchManualScan(
+                    request_id=uuid4(), code="RECEIPT-A", qty=qty, reason="Physical delivery without invoice",
+                    unit_cost="10", cost_status="known", confirmed_without_invoice=True))
+                await mixed_receiving.finalize(db, batch_id, BatchFinalize(request_id=uuid4(),
+                    preview_hash=scan["summary"]["preview_hash"], confirmed=True))
+                run_id = (await service.enqueue(db, RunInput(request_id=uuid4(), receiving_batch_id=batch_id)))["id"]
+                run = await db.get(Run, run_id)
+                await service.prepare(db, run, {"export_url": buyers(
+                    {"PRODUCT_ID": "PARENT-001"},
+                    {"PRODUCT_ID": "RECEIPT-A", "PARENT_ID": "PARENT-001", "AVAILABILITY": "SKLADOM",
+                     "COUNT_ON_STOCK": "999"})}, service.now(), service.digest(service.source_config()))
+                await db.commit()
+                return await service.get_run(db, run_id)
+
+        first = await receive(3)
+        async with self.sessions() as db:
+            self.assertEqual(first["summary"]["quantity_exportable"], 1)
+            self.assertEqual(first["summary"]["changed"], 0)
+            request = ReceiptQuantityInput(expected_revision=first["revision"], orders_reconciled=True, sales_paused=True)
+            with self.assertRaisesRegex(service.ExportError, "confirmation_required"):
+                await service.receipt_quantities(db, first["id"], request.model_copy(update={"orders_reconciled": False}))
+            output, filename, checksum = await service.receipt_quantities(db, first["id"], request)
+            self.assertEqual(hashlib.sha256(output).hexdigest(), checksum)
+            self.assertIn(first["receiving_batch_id"], filename)
+            self.assertEqual(list(csv.reader(io.StringIO(output.decode("utf-8-sig")), delimiter=";")), [
+                ["Katalógové číslo", "Katalógové číslo rodiča", "Počet kusov"], ["RECEIPT-A", "PARENT-001", "3"]])
+            self.assertEqual((await service.receipt_quantities(db, first["id"], request))[0], output)
+            balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == self.product_id))
+            balance.qty_reserved += D(1)
+            await db.commit()
+        async with self.sessions() as db:
+            with self.assertRaisesRegex(service.ExportError, "stock_changed"):
+                await service.receipt_quantities(db, first["id"], request)
+
+        second = await receive(2)
+        async with self.sessions() as db:
+            request = request.model_copy(update={"expected_revision": second["revision"]})
+            output, _, _ = await service.receipt_quantities(db, second["id"], request)
+            self.assertEqual(list(csv.reader(io.StringIO(output.decode("utf-8-sig")), delimiter=";"))[1],
+                             ["RECEIPT-A", "PARENT-001", "4"])
+            await service.edit(db, second["id"], EditInput(request_id=uuid4(), expected_revision=second["revision"],
+                selection={"codes": ["RECEIPT-A"]}, changes={"include_in_export": False}))
+            with self.assertRaisesRegex(service.ExportError, "preview_changed"):
+                await service.receipt_quantities(db, second["id"], request)
+            with self.assertRaisesRegex(service.ExportError, "quantities_unavailable"):
+                await service.receipt_quantities(db, second["id"],
+                    request.model_copy(update={"expected_revision": second["revision"] + 1}))
+
+        unrelated = await self.ready()
+        async with self.sessions() as db:
+            with self.assertRaisesRegex(service.ExportError, "quantities_unavailable"):
+                await service.receipt_quantities(db, unrelated["id"],
+                    request.model_copy(update={"expected_revision": unrelated["revision"]}))
 
     async def test_configure_replay_cas_and_secret_namespace_preserve_upgates(self):
         request = Configure(

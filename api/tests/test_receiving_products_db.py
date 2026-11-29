@@ -1,4 +1,5 @@
 """Invoice -> shared product preparation; never changes receipt costs or stock."""
+import asyncio
 import json
 import unittest
 from decimal import Decimal as D
@@ -143,6 +144,68 @@ class ReceivingProductsDatabaseTests(unittest.IsolatedAsyncioTestCase):
             result = await product_import.save(db, draft, DraftRevision(expected_revision=draft.revision))
             await db.commit()
             return result
+
+    async def test_archive_uses_current_card_identity_and_prepares_without_receiving(self):
+        from inventory_hub.db_models_ext import ProductSupplySource
+        from inventory_hub.routers import invoices_unified
+        from inventory_hub.services import invoice_products
+        async with self.sessions() as db:
+            invoice = await db.scalar(text("""INSERT INTO uploaded_invoices
+                (supplier_id,invoice_number,vat_included,original_filename,stored_filename,file_path)
+                VALUES(:sid,'EXAMPLE',false,'example.pdf','example.pdf','example.pdf') RETURNING id"""),
+                {'sid': self.supplier_id})
+            lines = []
+            for n, sku in enumerate(('new-alias', 'owner-only', 'unlisted', 'unlisted', 'ship', 'conflict', 'second'), 1):
+                line_id = await db.scalar(text("""INSERT INTO uploaded_invoice_lines(invoice_id,line_number,
+                    supplier_sku,product_name,ean,quantity,unit_price,vat_rate,raw_data)
+                    VALUES(:id,:n,:sku,:title,:ean,1,7.25,23,CAST(:facts AS jsonb)) RETURNING id"""),
+                    {'id': invoice, 'n': n, 'sku': sku, 'title': sku, 'ean': '4006381333931' if sku == 'conflict' else None,
+                     'facts': json.dumps({'source_facts': {'line_type': 'shipping' if sku == 'ship' else 'goods'}})})
+                lines.append(line_id)
+            await db.commit()
+        await self.feed_item('new-alias', '5901234123457')
+        feed_owner = await self.feed_item('owner-only', '')
+        await self.feed_item('conflict', '5901234123457')
+        async with self.sessions() as db:
+            await ProductIdentifierService(db).add_identifier(self.product_id, '5901234123457')
+            db.add(ProductSupplySource(product_id=self.product_id, supplier_product_id=feed_owner))
+            await db.commit()
+        async with self.sessions() as db:
+            detail = await invoices_unified.get_invoice_detail(invoice, db)
+            read = detail['lines']
+            self.assertEqual([r.get('card_status') for r in read],
+                ['matched', 'matched', 'not_found', 'not_found', None, 'ambiguous', 'not_found'])
+            self.assertEqual([r['matched_product_id'] for r in read], [self.product_id, self.product_id, None, None, None, None, None])
+            self.assertFalse(read[5]['can_prepare'])
+            for bad in ([lines[4]], [lines[5]], [lines[0]]):
+                with self.assertRaises(CatalogError):
+                    await invoice_products.prepare(db, invoice, bad)
+            self.assertEqual(await db.scalar(text("SELECT COUNT(*) FROM product_import_drafts")), 0)
+        async def prepare():
+            async with self.sessions() as db:
+                draft = await invoice_products.prepare(db, invoice, [lines[2], lines[6]])
+                await db.commit()
+                return draft
+        draft, concurrent = await asyncio.gather(prepare(), prepare())
+        self.assertEqual(draft['draft_id'], concurrent['draft_id'])
+        self.assertCountEqual([draft['created'], concurrent['created']], [True, False])
+        async with self.sessions() as db:
+            again = await invoice_products.prepare(db, invoice, [lines[3], lines[6]])
+            self.assertEqual((again['draft_id'], again['created']), (draft['draft_id'], False))
+            persisted = await product_import.get_draft(db, draft['draft_id'])
+            self.assertEqual(persisted.document['receiving_origin']['invoice_id'], invoice)
+            self.assertEqual(len(persisted.document['rows']), 2)
+            self.assertEqual((await invoices_unified.get_invoice_detail(invoice, db))['lines'][3]['draft_id'], draft['draft_id'])
+            self.assertEqual(await db.scalar(text("SELECT COUNT(*) FROM receiving_sessions")), 0)
+        await self.save(draft['draft_id'])
+        async with self.sessions() as db:
+            reread = (await invoices_unified.get_invoice_detail(invoice, db))['lines']
+            self.assertIsNotNone(reread[2]['matched_product_id'])
+            self.assertEqual(reread[2]['matched_product_id'], reread[3]['matched_product_id'])
+            self.assertNotEqual(reread[2]['matched_product_id'], reread[6]['matched_product_id'])
+            self.assertEqual(await db.scalar(text("SELECT COUNT(*) FROM uploaded_invoice_lines WHERE matched_product_id IS NOT NULL")), 0)
+            self.assertEqual(await db.scalar(text("SELECT COUNT(*) FROM receiving_sessions")), 0)
+            self.assertEqual(await db.scalar(text("SELECT COUNT(*) FROM stock_movements")), 0)
 
     async def test_exact_feed_ean_finds_existing_card_and_keeps_unconfirmed_stock_unknown(self):
         await self.feed_item('new-alias', '5901234123457')

@@ -81,7 +81,10 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
         <code>{row.code}</code>{row.sku && row.sku !== row.code && <small>Hub: {row.sku}</small>}
         {row.manual_override && <span className="atomer-status" title={[provenance?.actor, provenance?.updated_at].filter(Boolean).join(' · ')}>{t(cardOverride ? 'atomerAvailability.manualOverride' : 'atomerAvailability.edited')}</span>}
       </div></div></td>
-      <td>{row.qty_available === null ? t('atomerAvailability.unknown') : row.qty_available}</td>
+      <td>{row.qty_available === null ? t('atomerAvailability.unknown') : row.qty_available}
+        {row.receipt_quantity_status && <small className="atomer-before">{t(`atomerAvailability.receiptStatus.${row.receipt_quantity_status}`)}</small>}
+        {row.receipt_quantity_status === 'blocked' && row.receipt_quantity_reason && <small className="atomer-row-warning">{t(`atomerAvailability.errors.${row.receipt_quantity_reason}`, { defaultValue: t('atomerAvailability.receiptCheckIdentity') })}</small>}
+      </td>
       <td><label className="atomer-visibility"><input type="checkbox" checked={row.include_in_export !== false} disabled={!editable}
         data-testid={`atomer-include-${row.code}`} aria-label={t('atomerAvailability.includeFor', { code: row.code })}
         onChange={event => edit({ codes: [row.code] }, { include_in_export: event.target.checked })} />{t('atomerAvailability.includeExport')}</label></td>

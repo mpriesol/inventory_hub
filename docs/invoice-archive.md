@@ -27,6 +27,14 @@ erDiagram
 
 Source facts and original files are retained independently of current product names, prices and mappings. Commercial source changes produce a visible conflict. Payment observations may refresh independently; they cannot overwrite a manual settlement ledger. There is no inferred link based on supplier prefixes or a globally matched supplier SKU.
 
+## Stock cards and product preparation
+
+Opening a supplier invoice resolves its goods against current stock-card identities and supplier catalog records, including cards saved after the invoice was uploaded. The detail links each unambiguous match to its stock card. Conflicting identifiers are marked for review. Original invoice descriptions, prices and quantities remain available as printed.
+
+On a purchase invoice, use **Založiť skladovú kartu** for one eligible row or select several rows and choose **Pridať do prípravy**. The select-all checkbox covers the entire invoice. **Pokračovať v príprave** opens an existing draft. Repeated rows for one identified product share a draft item. The editor returns directly to the invoice. Saving a card in the Hub and physically receiving the goods are separate operations.
+
+The operator endpoint `POST /api/invoices/{id}/products/prepare` accepts `{"line_ids":[...]}` and returns the saved `draft_id` with its `created` flag. The editor supports 500 items per draft. Larger UI selections are processed in batches with a fresh check of the invoice's saved draft links between requests. After a partial or uncertain result, the invoice shows links to the drafts that were actually recorded. Document rows such as freight and standalone discounts are outside this selection.
+
 ## Loading supplier documents
 
 Manual upload uses one service, `services/invoice_upload.py`, from canonical `POST /invoices/upload` and compatibility `POST /suppliers/{supplier}/upload-invoice`. Both routes require operator authorization and return uncached errors and the same processing result. Invoices, Receiving and Suppliers use the same `InvoiceUploadModal`. Upload and receipt history are separate actions. Errors offer a log link in a new tab and keep the modal in context.

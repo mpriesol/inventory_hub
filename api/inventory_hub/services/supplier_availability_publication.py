@@ -75,7 +75,7 @@ def _available_alternative():
         ).correlate(Product, Supplier)
 
 
-def _context(policy, cfg, fingerprint):
+def _context(policy, cfg, fingerprint, supplier):
     """SQL value compared before any remote read; feed timestamps/counts excluded."""
     values = {'supplier': Supplier.code, 'supplier_sku': SupplierProduct.supplier_sku,
         'available': _effective_available(SupplierAvailabilityObservation, SupplierAvailabilitySettings),
@@ -86,6 +86,19 @@ def _context(policy, cfg, fingerprint):
         'missing_visibility': SupplierAvailabilitySettings.missing_visibility,
         'missing_availability': SupplierAvailabilitySettings.missing_availability,
         'alternative_available': _available_alternative()})), else_=_json_object({}))
+    if supplier == 'northfinder':
+        fact = SupplierAvailabilityObservation
+        effective = values['available']
+        measured = fact.quantity_kind.in_(('exact', 'minimum')) & (fact.quantity >= 1)
+        # Keep the existing context for 2+ available units so a new threshold
+        # cannot replay the whole catalogue. Match northfinder_stock_rule.
+        rule = case((effective.is_(True) & measured & (fact.quantity >= 2), None),
+                    (effective.is_(True) & measured, 'single'),
+                    (effective.is_(False) & (fact.quantity_kind == 'exact') & (fact.quantity == 0), 'zero'),
+                    (effective.is_not(None), 'unquantified'), else_=None)
+        extra = case((rule == 'zero', _json_object({'stock_rule': 'zero', 'alternative_available': _available_alternative()})),
+                     (rule.is_not(None), _json_object({'stock_rule': rule})), else_=_json_object({}))
+        missing = missing.op('||')(extra)
     mapping = aliased(ShopProduct)
     scope = (mapping.product_id == Product.id, mapping.shop_id == Shop.id)
     shared = exists(select(mapping.id).where(*scope,
@@ -305,6 +318,10 @@ def visibility_patch(remote, archive, previous, fingerprint):
 def publication_label(remote, document, labels):
     missing = document.get('missing_policy')
     fallback = document.get('alternative_label') or (missing['label'] if missing else None)
+    rule = document.get('stock_rule')
+    if fallback is None and rule:
+        fallback = labels.get('unavailable') if rule == 'zero' else None
+        fallback = fallback or labels.get('unknown', 'overíme')
     return desired_label(remote['leaf'].get('stock'), document['supplier_available'], labels,
                          remote['leaf'].get('availability'), fallback)
 
@@ -344,12 +361,12 @@ async def validate(db, document, product_id):
     if observed.get('last_error'):
         raise editor.EditorError('supplier_availability_feed_failed')
     effective = observed['available'] if observed['fresh'] else None
-    if effective is not document['supplier_available']:
+    if effective is not document['supplier_available'] or observed.get('stock_rule') != document.get('stock_rule'):
         raise editor.EditorError('supplier_availability_publication_stale')
     observed_policy = missing_policy(observed)
     if observed_policy != document.get('missing_policy'):
         raise editor.EditorError('supplier_availability_publication_stale')
-    if observed_policy:
+    if observed_policy or observed.get('stock_rule') == 'zero':
         offer = (await availability.project(db, [product_id]))[product_id]
         if alternative_label(offer, supplier) != document.get('alternative_label'):
             raise editor.EditorError('supplier_availability_publication_changed')
@@ -459,7 +476,7 @@ async def cycle():
                 fingerprint = publication.fingerprint(policy['shop_code'])
             except editor.EditorError:
                 continue
-            context = _context(policy, cfg, fingerprint)
+            context = _context(policy, cfg, fingerprint, supplier)
             fenced = exists(select(ProductEditorPublication.id).where(
                 ProductEditorPublication.product_id == Product.id, ProductEditorPublication.shop_id == Shop.id,
                 ProductEditorPublication.state.in_(('sending', 'uncertain'))))
@@ -533,8 +550,12 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
         document['delivery_context'] = desired_context
     observation = await availability.source_observation(db, supplier, sku)
     document['supplier_available'] = observation['available'] if observation['fresh'] else None
-    if (missing := missing_policy(observation)) is not None:
+    if observation.get('stock_rule'):
+        document['stock_rule'] = observation['stock_rule']
+    missing = missing_policy(observation)
+    if missing:
         document['missing_policy'] = missing
+    if missing or observation.get('stock_rule') == 'zero':
         document['alternative_label'] = alternative_label(row.get('supplier_availability') or {}, supplier)
     prior = await db.get(Delivery, (product_id, shop_id))
     restore = (prior.confirmed or {}).get('visibility_restore') if prior else None
@@ -555,7 +576,8 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
     await db.commit()
     failure_stage = 'local_validation'
     try:
-        if desired_context is not None and desired_context['available'] is not document['supplier_available']:
+        if desired_context is not None and (desired_context['available'] is not document['supplier_available']
+                or desired_context.get('stock_rule') != document.get('stock_rule')):
             raise editor.EditorError('supplier_availability_publication_stale')
         await validate(db, document, product_id)
         await db.rollback()
@@ -571,9 +593,15 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
         desired = publication_label(remote, document, (cfg.get('adapter_settings') or {}).get('availability') or {})
         if desired is None:
             raise editor.EditorError('supplier_availability_publication_stale')
-        archive = bool(missing and missing['visibility'] == 'archive' and not document.get('alternative_label')
-                       and desired.strip().casefold() != 'skladom')
-        flags, restore = visibility_patch(remote, archive, restore, fingerprint)
+        protected = desired.strip().casefold() == 'skladom' or bool(document.get('alternative_label'))
+        archive = not protected and (observation.get('stock_rule') == 'zero'
+                                     or bool(missing and missing['visibility'] == 'archive'))
+        # Do not reopen a previously closed Northfinder leaf on stale, missing
+        # or Boolean-only evidence. Keep its original restoration proof.
+        if supplier == 'northfinder' and not archive and not protected and observation.get('suggested_visibility') is not True:
+            flags = {}
+        else:
+            flags, restore = visibility_patch(remote, archive, restore, fingerprint)
         fields = ['availability', *flags]
         leaf = {'code': identity['code'], 'availability': desired, **flags}
         payload = leaf if identity['variant_code'] is None else {'code': identity['parent_code'], 'variants': [leaf]}
@@ -641,7 +669,8 @@ async def send_batch(db, identifiers):
             if publication.source_signature(current, shop) != document['signature']:
                 raise editor.EditorError('product_editor_changed')
             from inventory_hub.services.merchandising_write_guard import require_target_available
-            await require_target_available(db, shop, document['identity']['parent_code'], publication_id=identifier, availability=True)
+            await require_target_available(db, shop, document['identity']['parent_code'], publication_id=identifier,
+                                           availability=True, availability_product_id=record.product_id)
         # All claims are checked before any is marked sending; sibling variants
         # in this exact envelope do not block one another's shared parent.
         for identifier in documents:

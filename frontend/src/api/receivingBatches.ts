@@ -4,7 +4,7 @@ import type { ReceivingScanCommand, ScanInvoiceChoice } from '../hooks/useReceiv
 export interface ReceivingBatchCandidate {
   supplier: string; supplier_name: string; invoice_no: string; invoice_date: string | null;
   session_id: number | string | null; status: string; blocked?: boolean; blocked_reason?: string | null;
-  lines: { id: number | null; line_number: number | null; title: string; ordered_qty: string;
+  lines: { id: number | null; source_line_key?: string; line_number: number | null; title: string; ordered_qty: string;
     received_qty: string; remaining_qty: string; unit_price: string | null }[];
 }
 export interface ReceivingBatchScan {

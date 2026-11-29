@@ -54,10 +54,10 @@ let run = { id: '22222222-2222-4222-8222-222222222222', shop_code: 'xtrek', trig
 let hasRun = false, supplierSaveMode = 'ok', stockSaveMode = 'ok', optionsMode = 'ok', runMode = 'ok';
 let rejectSupplier, rejectStock, resolveOptions, rejectRun;
 let repairMode = 'ok', finishRepair;
-const options = shop => ({ shop: { code: shop, name: shop }, warehouse: { code: 'main', name: 'Main warehouse' }, warehouse_settings: clone(defaults),
+const options = shop => ({ suppliers: [{ code: 'scoped', name: 'Test supplier' }], shop: { code: shop, name: shop }, warehouse: { code: 'main', name: 'Main warehouse' }, warehouse_settings: clone(defaults),
   settings: clone(shops[shop]), effective: Object.fromEntries(['interval_seconds','batch_size','max_order_age_seconds'].map(key => [key, shops[shop][key] ?? defaults[key]])),
   blockers: !shops[shop].authorized ? ['stock_sync_authority_required'] : authorityChanged ? ['stock_sync_authority_changed'] : [],
-  baseline_count: 2, runs: hasRun ? [clone(run)] : [], server_write_enabled: true });
+  baseline_count: 2, scoped_baseline_count: 1, runs: hasRun ? [clone(run)] : [], server_write_enabled: true });
 const capacity = shop => ({ shop_code: shop, observed_at: '2026-10-14T19:00:00Z',
   probe: { ok: true, http_status: 200, error: null, requests_attempted: 1, latency_ms: 123,
     target_fingerprint: 'synthetic-fingerprint-not-for-display', permissions: { products: 'all', orders: 'read', order_statuses: 'read' }, write_tested: false },
@@ -334,7 +334,18 @@ const writes = () => calls.filter(call => call.method !== 'GET');
   assert(required('run-stock-sync').disabled && element('sync-native-orders'), 'A previously authorized absolute writer cannot run without reconfirmation');
   await click('sync-authority'); await click('sync-native-orders'); await click('sync-writers-disabled'); await click('sync-orders-reconciled'); await click('save-stock-sync');
   assert.equal(shops.xtrek.protocol, 'delta_v1');
-  assert(required('sync-baseline-count').textContent.includes('2'));
+  await input('sync-supplier-scope', 'scoped');
+  assert(required('save-stock-sync').disabled && required('run-stock-sync').disabled);
+  await click('sync-authority'); await click('sync-native-orders'); await click('sync-writers-disabled'); await click('sync-orders-reconciled');
+  await click('save-stock-sync');
+  assert.equal(writes().at(-1).body.supplier_code, 'scoped');
+  await click('load-stock-sync');
+  assert.equal(required('sync-supplier-scope').value, 'scoped');
+  assert(required('sync-baseline-count').textContent.includes('1'));
+  await input('sync-supplier-scope', '');
+  assert(required('save-stock-sync').disabled, 'Broadening an existing supplier scope needs renewed authority');
+  await click('load-stock-sync');
+  assert.equal(required('sync-supplier-scope').value, 'scoped');
 
   showSloger = true; const beforeSloger = writes().length; await click('load-suppliers');
   assert(!element('supplier-sloger-enabled') && !element('supplier-sloger-interval') && !element('supplier-sloger-coverage') && !element('supplier-sloger-feed'), 'Sloger offers no feed or periodic scheduler controls');

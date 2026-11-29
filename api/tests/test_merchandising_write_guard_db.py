@@ -26,7 +26,7 @@ class MerchandisingWriteGuardDatabaseTests(unittest.IsolatedAsyncioTestCase):
         await fixture.CatalogDatabaseTests.asyncSetUp(self)
         async with self.engine.begin() as connection:
             raw = await connection.get_raw_connection()
-            for filename in ("005_ai_content.sql", "010_stock_publication.sql", "015_stock_sync.sql", "026_stock_delta.sql", "016_product_publication.sql", "018_fifo_cost_sync.sql", "046_shared_stock_sales.sql"):
+            for filename in ("005_ai_content.sql", "010_stock_publication.sql", "015_stock_sync.sql", "063_stock_sync_supplier_scope.sql", "026_stock_delta.sql", "016_product_publication.sql", "018_fifo_cost_sync.sql", "046_shared_stock_sales.sql"):
                 await raw.driver_connection.execute((Path(__file__).resolve().parents[2] / "infra/db-init" / filename).read_text())
         async with self.sessions() as db:
             self.shop_id = await db.scalar(select(Shop.id).where(Shop.code == "biketrek"))
@@ -203,3 +203,49 @@ class MerchandisingWriteGuardDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 if not task.done():
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
+
+    async def test_supplier_authority_protects_exact_cards_and_pending_shared_parent_writes(self):
+        from unittest.mock import patch
+        from inventory_hub.db_models import Supplier, SupplierProduct
+        from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct
+
+        async with self.sessions() as db:
+            owner = Supplier(code='pilot', name='Pilot supplier')
+            sibling = Product(sku='OTHER-PART', name='Different supplier')
+            db.add_all([owner, sibling])
+            await db.flush()
+            source = SupplierProduct(supplier_id=owner.id, supplier_sku='pilot-item', name='One offer')
+            db.add(source)
+            await db.flush()
+            db.add(ProductSupplySource(product_id=self.product_id, supplier_product_id=source.id))
+            for product_id, code in [(self.product_id, 'PILOT-PART'), (sibling.id, 'OTHER-PART')]:
+                db.add(ShopProduct(product_id=product_id, shop_id=self.shop_id, is_variant=True,
+                                   external_code=code, parent_code='UMBRELLA'))
+            db.add(StockSyncSettings(shop_id=self.shop_id, warehouse_id=self.warehouse_id,
+                                     authorized=True, enabled=True, supplier_code='pilot'))
+            other_id = sibling.id
+            await db.commit()
+
+        other_policy = [('elsewhere', {'shop_code': 'biketrek'}, {})]
+        with patch('inventory_hub.services.supplier_availability_publication.policies', return_value=other_policy):
+            async with self.sessions() as db:
+                await require_availability_authority_available(db, 'biketrek', supplier_code='pilot')
+                with self.assertRaisesRegex(CatalogError, 'Disable supplier availability'):
+                    await require_availability_authority_available(db, 'biketrek')
+
+        with self.assertRaises(CatalogError) as caught:
+            await self.check(parent='UMBRELLA', availability=True, publication_id='leaf',
+                             availability_product_id=self.product_id)
+        self.assertEqual(caught.exception.code, 'ai_availability_managed_by_stock')
+        await self.check(parent='UMBRELLA', availability=True, publication_id='leaf', availability_product_id=other_id)
+        with self.assertRaises(CatalogError):
+            await self.check(parent='UMBRELLA', availability=True, publication_id='whole-parent')
+
+        run = StockSyncRun(id=str(uuid4()), shop_id=self.shop_id, warehouse_id=self.warehouse_id,
+                           target_fingerprint='a' * 64, settings_revision=1, trigger='manual', status='running')
+        await self.insert(run)
+        await self.insert(StockSyncItem(run_id=run.id, shop_id=self.shop_id, warehouse_id=self.warehouse_id,
+                              sku='PILOT-PART', status='sending', target={'parent_code': 'UMBRELLA'}))
+        with self.assertRaises(CatalogError):
+            await self.check(parent='UMBRELLA', availability=True, publication_id='leaf', availability_product_id=other_id)
+        await self.check(parent='OTHER-UMBRELLA', availability=True, publication_id='leaf', availability_product_id=other_id)

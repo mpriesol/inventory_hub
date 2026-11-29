@@ -31,6 +31,7 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
         async with self.engine.begin() as connection:
             raw = await connection.get_raw_connection()
             await raw.driver_connection.execute((self.sql_root / '015_stock_sync.sql').read_text())
+            await raw.driver_connection.execute((self.sql_root / '063_stock_sync_supplier_scope.sql').read_text())
             await raw.driver_connection.execute((self.sql_root / '034_supplier_availability_delivery.sql').read_text())
             await raw.driver_connection.execute((self.sql_root / '034_supplier_availability_delivery.sql').read_text())
         self.folder = tempfile.TemporaryDirectory()
@@ -142,6 +143,70 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
             delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
             self.assertEqual(delivery.desired, delivery.confirmed)
             self.assertEqual(delivery.confirmed_label, 'do 5 dní')
+
+    async def test_northfinder_thresholds_recheck_one_leaf_and_restore_only_its_owned_flag(self):
+        await self.seed_worker_observation(True)
+        original_config = config_io.supplier_path('editor-supplier')
+        destination = config_io.supplier_path('northfinder')
+        original_config.parent.rename(destination.parent)
+        async with self.transaction() as db:
+            supplier = await db.get(Supplier, self.supplier_id)
+            supplier.code = 'northfinder'
+        async def observe(db, code, sku):
+            proof = await service.availability.exact_source_evidence(db, code, [sku], service.editor.now())
+            return proof[sku][1]
+        self.observation.side_effect = observe
+        self.remote['leaf']['can_add_to_basket_yn'] = True
+        async def write(_shop, _identity, _fingerprint, payload):
+            leaf = payload['products'][0]['variants'][0]
+            self.assertLessEqual(set(leaf), {'code', 'availability', 'can_add_to_basket_yn'})
+            self.remote['leaf'].update(leaf)
+        self.writer.side_effect = write
+        async def quantity(count):
+            async with self.transaction() as db:
+                fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+                fact.quantity, fact.available = count, count > 0
+        with ExitStack() as stack:
+            reader = self.worker_mocks(stack)
+            self.assertTrue(await service.cycle())
+            self.writer.assert_not_awaited()
+            await quantity(1)
+            self.assertTrue(await service.cycle())
+            self.assertEqual(self.remote['leaf']['availability'], 'overíme')
+            await quantity(2)
+            self.assertTrue(await service.cycle())
+            self.assertEqual(self.remote['leaf']['availability'], 'do 5 dní')
+            count_reads = reader.await_count
+            await quantity(4)
+            self.assertFalse(await service.cycle())
+            self.assertEqual(reader.await_count, count_reads)
+            await quantity(0)
+            self.assertTrue(await service.cycle())
+            self.assertFalse(self.remote['leaf']['can_add_to_basket_yn'])
+            self.assertEqual(self.remote['leaf']['availability'], 'vypredané')
+            async with self.transaction() as db:
+                fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+                original_period = fact.observed_at, fact.expires_at
+                fact.observed_at = service.editor.now() - timedelta(days=1)
+                fact.expires_at = service.editor.now() - timedelta(seconds=1)
+            self.assertTrue(await service.cycle())
+            self.assertFalse(self.remote['leaf']['can_add_to_basket_yn'])
+            self.assertEqual(self.remote['leaf']['availability'], 'overíme')
+            async with self.transaction() as db:
+                fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+                fact.observed_at, fact.expires_at = original_period
+            await quantity(1)
+            self.assertTrue(await service.cycle())
+            self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
+        async with self.transaction() as db:
+            product_id = self.products['BIKE-2']
+            link = await db.scalar(select(ProductSupplySource).where(ProductSupplySource.product_id == product_id))
+            link.orderable = False
+            await db.flush()
+            disabled = (await service.availability.project(db, [product_id]))[product_id]
+            self.assertEqual(disabled['status'], 'unavailable_source')
+            self.assertNotIn('suggested_visibility', disabled)
+            self.assertNotIn('stock_rule', disabled)
 
     async def test_missing_variant_disables_only_it_and_successful_return_restores_orderability(self):
         await self.seed_worker_observation(True)

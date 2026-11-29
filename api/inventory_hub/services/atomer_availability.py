@@ -1,6 +1,7 @@
 """Daily and receipt-scoped availability CSVs, never a physical/shop writer."""
 
 import asyncio
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -28,6 +29,7 @@ from inventory_hub.services.atomer_availability_source import (
     parse_buyers,
     apply_admin,
     assemble,
+    needs_visible_parent,
     summarize,
 )
 
@@ -327,11 +329,21 @@ async def get_run(db, identifier, offset=0, limit=100, view="all", filters=None,
         raise ExportError("atomer_availability_run_missing", 404)
     all_rows = (run.document or {}).get("rows", [])
     filters = filters or RowFilter(view=view)
+    result = dto(run)
+    if run.receiving_batch_id and run.status in ("ready", "exported"):
+        all_rows = receipt_quantity_rows(all_rows)
+        counts = Counter(row.get("receipt_quantity_status") for row in all_rows)
+        result["summary"] = {
+            **result["summary"],
+            "quantity_exportable": counts["eligible"],
+            "quantity_blocked": counts["blocked"],
+            "quantity_excluded": counts["excluded"],
+        }
     rows, matching = filter_rows(all_rows, filters, sort, direction)
     can_edit = run.status == "ready" and run.trigger != "daily"
     matched_codes = {r["code"] for r in matching}
     return {
-        **dto(run),
+        **result,
         "view": filters.view,
         "rows": [dict(r, editable=can_edit and editable(r), matches_filter=r["code"] in matched_codes,
                       include_in_export=r.get("include_in_export", True),
@@ -499,7 +511,11 @@ def projection_hash(values, ids=None):
                 sku=v["sku"],
                 quantity=v["quantity"],
                 reason=v["reason"],
-                offer={f: v["offer"].get(f) for f in ("fresh", "available", "label", "status", "reason")},
+                offer={
+                    **{f: v["offer"].get(f) for f in ("fresh", "available", "label", "status", "reason")},
+                    **({"suggested_visibility": v["offer"]["suggested_visibility"]}
+                       if v["offer"].get("suggested_visibility") is not None else {}),
+                },
                 availability_override=v.get("availability_override"),
             )
             for k, v in values.items()
@@ -656,15 +672,7 @@ def edited_rows(rows, overrides):
         ):
             continue
         children = [r for r in result if r["parent_code"] == parent["code"]]
-        show = any(
-            r["status"] not in ("blocked", "unmatched")
-            and r.get("include_in_export", True)
-            and r["proposed_visibility"] is True
-            and ((r.get("qty_available") is not None and Decimal(r["qty_available"]) > 0)
-                 or "visibility" in r.get("manual_fields", {})
-                 or (r.get("availability_override") or {}).get("visible") is True)
-            for r in children
-        )
+        show = any(needs_visible_parent(child) for child in children)
         parent["proposed_visibility"] = True if show else parent["current_visibility"]
     for row in result:
         parent = by_code.get(row.get("parent_code"))
@@ -687,25 +695,103 @@ def edited_rows(rows, overrides):
     return result
 
 
-def csv_bytes(rows):
+def write_csv(headers, records):
     stream = io.StringIO(newline="")
     writer = csv.writer(
         stream, delimiter=";", quoting=csv.QUOTE_ALL, lineterminator="\r\n"
     )
-    writer.writerow(
-        ["Katalógové číslo", "Katalógové číslo rodiča", "Viditeľnosť", "Dodacia doba"]
-    )
-    for row in rows:
-        if row["status"] == "changed" and row.get("include_in_export", True):
-            writer.writerow(
-                [
-                    row["code"],
-                    row.get("export_parent_code", row["parent_code"]),
-                    int(row["proposed_visibility"]),
-                    row["proposed_availability"],
-                ]
-            )
+    writer.writerow(headers)
+    writer.writerows(records)
     return stream.getvalue().encode("utf-8-sig")
+
+
+def csv_bytes(rows):
+    return write_csv(
+        ["Katalógové číslo", "Katalógové číslo rodiča", "Viditeľnosť", "Dodacia doba"],
+        (
+            [row["code"], row.get("export_parent_code", row["parent_code"]),
+             int(row["proposed_visibility"]), row["proposed_availability"]]
+            for row in rows if row["status"] == "changed" and row.get("include_in_export", True)
+        ),
+    )
+
+
+def receipt_quantity_rows(rows):
+    """One physical identity per sellable Atomer code, regardless of inclusion or label delta."""
+    products = Counter(row["product_id"] for row in rows if row.get("product_id"))
+    result = []
+    for row in rows:
+        if row["kind"] == "parent":
+            result.append(row)
+            continue
+        reason = next(iter(row.get("reasons") or []), None)
+        if not reason and products[row.get("product_id")] > 1:
+            reason = "product_multiple_atomer_codes"
+        if not reason and row.get("qty_available") is None:
+            reason = "stock_unconfirmed"
+        if reason or row["status"] in ("blocked", "unmatched"):
+            state = "blocked"
+        elif row.get("include_in_export", True):
+            state = "eligible"
+        else:
+            state = "excluded"
+        result.append(dict(row, receipt_quantity_status=state, receipt_quantity_reason=reason))
+    return result
+
+
+async def validate_preview_source(db, run):
+    if run.source_fetched_at + timedelta(minutes=30) < now():
+        raise ExportError("atomer_availability_preview_expired")
+    if run.document["source_config_hash"] != digest(source_config()):
+        raise ExportError("atomer_availability_source_changed")
+    if run.document.get("admin_upload_sha"):
+        uploaded = await db.get(AdminSource, 1)
+        if (
+            not uploaded
+            or uploaded.source_sha256 != run.document["admin_upload_sha"]
+            or uploaded.imported_at + timedelta(days=1) <= now()
+        ):
+            raise ExportError("atomer_availability_source_changed")
+
+
+async def receipt_quantities(db, identifier, payload):
+    if not payload.sales_paused or not payload.orders_reconciled:
+        raise ExportError("atomer_receipt_confirmation_required", 422)
+    run = await db.get(Run, identifier, with_for_update=True)
+    if run is None:
+        raise ExportError("atomer_availability_run_missing", 404)
+    if run.status not in ("ready", "exported") or run.revision != payload.expected_revision:
+        raise ExportError("atomer_availability_preview_changed")
+    if run.trigger != "receiving" or not run.receiving_batch_id or not run.product_ids:
+        raise ExportError("atomer_receipt_quantities_unavailable", 422)
+    await validate_preview_source(db, run)
+    settings = await db.get(Settings, 1)
+    target = await warehouse(db, identifier=settings.warehouse_id if settings else None)
+    if target.id != run.warehouse_id:
+        raise ExportError("atomer_receipt_warehouse_mismatch", 422)
+
+    source = {r["code"]: r for r in run.document["source"]}
+    current = await projections(db, source, run.warehouse_id)
+    scope = set(run.product_ids)
+    snapshot = {
+        r["code"]: (r["product_id"], r["sku"], r["qty_available"])
+        for r in run.document["rows"] if r.get("product_id") in scope
+    }
+    live = {
+        code: (v["product_id"], v["sku"], v["quantity"])
+        for code, v in current.items() if v["product_id"] in scope
+    }
+    if snapshot != live:
+        raise ExportError("atomer_availability_stock_changed")
+    records = [
+        [row["code"], row.get("export_parent_code", row["parent_code"]), int(Decimal(row["qty_available"]))]
+        for row in receipt_quantity_rows(run.document["rows"])
+        if row.get("receipt_quantity_status") == "eligible" and row["product_id"] in scope
+    ]
+    if not records:
+        raise ExportError("atomer_receipt_quantities_unavailable", 422)
+    content = write_csv(["Katalógové číslo", "Katalógové číslo rodiča", "Počet kusov"], records)
+    return content, f"atomer-pocet-kusov-{run.receiving_batch_id}-{run.id[:8]}.csv", hashlib.sha256(content).hexdigest()
 
 
 async def export(db, identifier, payload, actor="operator-token"):
@@ -719,18 +805,7 @@ async def export(db, identifier, payload, actor="operator-token"):
         return dto(run)
     if run.status != "ready" or run.revision != payload.expected_revision or (run.trigger == "daily" and payload.overrides):
         raise ExportError("atomer_availability_preview_changed")
-    if run.source_fetched_at + timedelta(minutes=30) < now():
-        raise ExportError("atomer_availability_preview_expired")
-    if run.document["source_config_hash"] != digest(source_config()):
-        raise ExportError("atomer_availability_source_changed")
-    if run.document.get("admin_upload_sha"):
-        uploaded = await db.get(AdminSource, 1)
-        if (
-            not uploaded
-            or uploaded.source_sha256 != run.document["admin_upload_sha"]
-            or uploaded.imported_at + timedelta(days=1) <= now()
-        ):
-            raise ExportError("atomer_availability_source_changed")
+    await validate_preview_source(db, run)
     original = {r["code"]: r for r in run.document["source"]}
     values = await projections(db, original, run.warehouse_id)
     if projection_hash(values, run.product_ids) != run.document["projection_hash"]:

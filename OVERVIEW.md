@@ -94,11 +94,13 @@ Northfinder textové PDF sa spracuje pri bežnom nahratí alebo výslovne z ulo�
 
 API `/settings/catalogs` spravuje DB číselník dostupností a existujúce sklady; UI je v `/settings/availability` a `/settings/stock`. Skladová karta uchováva všeobecnú ručnú dostupnosť/viditeľnosť s pôvodom, auditom a filtrom. Dostupnosť sa používa v existujúcom delta prenose; viditeľnosť rešpektuje explicitný publikačný postup. Číselník nemení existujúce automatické dodávateľské pravidlá ani potvrdené množstvá. [Nastavenia](docs/availability-sync.md), [karta](docs/product-editor.md).
 
-Atomer náhľad rozlišuje zahrnutie do CSV od viditeľnosti, podporuje celý filtrovaný výber a jednorazové alebo trvalé ručné hodnoty. Trvalé hodnoty sa ukladajú na karty pri vytvorení CSV iba pre zahrnuté položky. Historické CSV a ich upozornenia zostávajú nemenným záznamom daného načítania.
+Atomer náhľad rozlišuje zahrnutie do CSV od viditeľnosti, podporuje celý filtrovaný výber a jednorazové alebo trvalé ručné hodnoty. Trvalé hodnoty sa ukladajú na karty pri vytvorení CSV iba pre zahrnuté položky. Detail dodávateľskej faktúry dohľadáva súčasnú skladovú kartu každého tovarového riadka a umožňuje hromadnú prípravu chýbajúcich kariet. Dokončený príjem môže vytvoriť aj samostatné CSV s výsledným počtom voľných kusov po zosúladení objednávok a pozastavení predaja vybraných variantov. [Postup pre Atomer](docs/atomer-availability.md).
 
 ## Databázové migrácie
 
-Repozitár obsahuje 62 SQL súborov (`001`–`062`). Aktuálny upgrade runner má 51 modulov (`005`–`038` a `046`–`062`); modul `atomer_review_migrate` vykonáva **SQL `038`–`045` spolu**. API obraz balí všetkých 58 upgrade SQL súborov `005`–`062`.
+Repozitár obsahuje 63 SQL súborov (`001`–`063`). Aktuálny upgrade runner má 52 modulov (`005`–`038` a `046`–`063`); modul `atomer_review_migrate` vykonáva **SQL `038`–`045` spolu**. API obraz balí všetkých 59 upgrade SQL súborov `005`–`063`.
+
+Migrácia 063 umožňuje obmedziť pravidelný prenos zásob na aktívne väzby jedného dodávateľa. Pravidelný prenos vyžaduje zosúladené objednávky a kontrolné body.
 
 Migrácia 062 dopĺňa zdrojové údaje dodávateľského dokladu a cenu pred riadkovou zľavou.
 

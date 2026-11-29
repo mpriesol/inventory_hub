@@ -1,6 +1,7 @@
 import { hubAccessToken, hubRequest, hubUpload } from './access';
 import { hubFetchInit } from './transport';
 import { CatalogApiError } from './catalog';
+import type { ReceivingProductStatus } from './receiving';
 
 export type InvoiceAmount = string | number;
 export type InvoiceDirection = 'purchase' | 'sale';
@@ -43,6 +44,7 @@ export interface ArchivedInvoiceLine {
   unit_price_with_vat: InvoiceAmount | null; total_price_with_vat: InvoiceAmount | null;
   matched_product_id: number | null; product_sku: string | null; matched_product_name: string | null;
   is_new_product: boolean;
+  card_status?: ReceivingProductStatus | null; can_prepare?: boolean; draft_id?: string | null;
   unit_price_before_discount?: InvoiceAmount | null; discount_percent?: InvoiceAmount | null;
   line_type?: string | null; source_facts?: Record<string, unknown>;
 }
@@ -107,6 +109,8 @@ export function invoiceArchiveQuery(values: Partial<InvoiceArchiveFilters> & { p
 export const getInvoiceArchive = (filters: InvoiceArchiveFilters, page: number, signal?: AbortSignal) =>
   hubRequest<InvoiceArchivePage>(`${base}?${invoiceArchiveQuery({ ...filters, page, page_size: 25 })}`, undefined, signal);
 export const getArchivedInvoice = (id: number, signal?: AbortSignal) => hubRequest<ArchivedInvoiceDetail>(`${base}/${id}`, undefined, signal);
+export const prepareInvoiceProducts = (id: number, lineIds: number[]) =>
+  hubRequest<{ draft_id: string; created: boolean }>(`${base}/${id}/products/prepare`, { line_ids: lineIds });
 export const getInvoiceArchiveStats = (direction: InvoiceDirection, signal?: AbortSignal, includeArchived = false) =>
   hubRequest<InvoiceArchiveStats>(`${base}/stats?direction=${direction}${includeArchived ? '&include_archived=true' : ''}`, undefined, signal);
 export const getArchiveShops = (signal?: AbortSignal) => hubRequest<{ shops: { code: string; name: string }[] }>('/api/product-editor/options', undefined, signal);

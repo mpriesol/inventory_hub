@@ -133,8 +133,8 @@ It bounds attempt count, not SQL execution time; the existing deployment command
 timeout still limits the whole remote script. Persistent contention must be
 diagnosed from a failed release rather than triggering unlimited retries.
 
-The image packages all fifty-one upgrade SQL files `005`–`055`; the repository
-contains fifty-five SQL files including the initial `001`–`004` schema. New migrations
+The image packages all fifty-nine upgrade SQL files `005`–`063`; the repository
+contains sixty-three SQL files including the initial `001`–`004` schema. New migrations
 require explicit runner and image-packaging updates. Initialization of an empty
 database and backup/recovery are covered by the [setup guide](../api/POSTGRES_SETUP.md).
 The warehouse model changes add `030_shop_identity.sql`, `031_item_units.sql` and

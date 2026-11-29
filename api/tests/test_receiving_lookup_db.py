@@ -24,7 +24,7 @@ class ReceivingLookupDatabaseTests(unittest.IsolatedAsyncioTestCase):
             (await db.get(ReceivingSession, second)).status = ReceivingStatus.completed
             db.add(SupplierProduct(supplier_id=self.supplier_id, supplier_sku='catalog-only', name='Synthetic',ean='5901234123457'))
             await db.commit()
-        row = {'supplier_sku':'new-item','ean':'5901234123457','description':'Synthetic new','ordered_qty':Decimal(2),'unit_price':Decimal(1)}
+        row = {'line_number':1,'supplier_sku':'new-item','ean':'5901234123457','description':'Synthetic new','ordered_qty':Decimal(2),'unit_price':Decimal(1)}
         with patch.object(service, '_files', return_value=([('receipt-test','not-started',[row])],0)):
             async with self.sessions() as db:
                 result = await service.lookup(db, '5901234123457')

@@ -17,6 +17,7 @@ class ShopSyncInput(StockPublicationConfirmed):
     expected_revision: StrictInt = Field(ge=0)
     enabled: StrictBool
     authorized: StrictBool
+    supplier_code: StrictStr | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,49}$")
     interval_seconds: StrictInt | None = Field(default=None, ge=60, le=86400)
     batch_size: StrictInt | None = Field(default=None, ge=1, le=100)
     max_order_age_seconds: StrictInt | None = Field(default=None, ge=60, le=86400)

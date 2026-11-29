@@ -6,9 +6,9 @@ import { Button } from '../ui/Button.new';
 import { emptySkuIdentity, SkuPreview } from '../../api/skuPolicy';
 import { SkuIdentityForm } from './SkuIdentityForm';
 
-export function ProductCardCreateForm({ onCreated, onClose }: { onCreated: (row: ProductEditorRow) => void; onClose: () => void }) {
+export function ProductCardCreateForm({ onCreated, onClose, initialEan = '' }: { onCreated: (row: ProductEditorRow) => void; onClose: () => void; initialEan?: string }) {
   const { t } = useTranslation();
-  const [sku, setSku] = useState(''), [name, setName] = useState(''), [active, setActive] = useState(true), [ean, setEan] = useState('');
+  const [sku, setSku] = useState(''), [name, setName] = useState(''), [active, setActive] = useState(true), [ean, setEan] = useState(initialEan);
   const [identity, setIdentity] = useState(emptySkuIdentity), [preview, setPreview] = useState<SkuPreview | null>(null);
   const [itemType, setItemType] = useState<'stock' | 'service'>('stock'), [stockUnit, setStockUnit] = useState<'pcs' | 'pair' | 'pack' | 'm'>('pcs');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');

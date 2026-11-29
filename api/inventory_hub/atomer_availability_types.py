@@ -99,6 +99,12 @@ class ExportInput(Input):
         return value
 
 
+class ReceiptQuantityInput(Input):
+    expected_revision: StrictInt = Field(ge=1)
+    orders_reconciled: StrictBool
+    sales_paused: StrictBool
+
+
 class RowFilter(Input):
     view: Literal["all", "changes", "issues"] = "all"
     search: StrictStr = Field(default="", max_length=255)

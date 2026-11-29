@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Download, RefreshCw } from 'lucide-react';
 import { accessRevision, hubUnlocked, hubUser, subscribeAccess, unlockHub } from '../api/access';
-import { createAtomerAvailabilityRun, downloadAtomerAvailabilityRun, exportAtomerAvailabilityRun,
+import { createAtomerAvailabilityRun, downloadAtomerAvailabilityRun, downloadAtomerReceiptQuantities, exportAtomerAvailabilityRun,
   getAtomerAvailabilityOptions, getAtomerAvailabilityRun, editAtomerAvailabilityRun, getAtomerAvailabilityEdit, listAtomerAvailabilityRuns, saveAtomerAvailabilityOptions, uploadAtomerAvailabilityAdmin,
   type AtomerAvailabilityConfigure, type AtomerAvailabilityCreate, type AtomerAvailabilityDetail, type AtomerAvailabilityExport, type AtomerAvailabilityOptions,
   type AtomerAvailabilityOverride, type AtomerAvailabilityRun, type AtomerAvailabilityQuery, type AtomerAvailabilityEdit, type AtomerAvailabilitySelection, type AtomerAvailabilityChanges } from '../api/atomerAvailability';
@@ -22,6 +22,27 @@ const editKey = (id: string) => `hub.atomer-availability.edit.${id}`;
 function stored<T>(key: string): T | null { try { return JSON.parse(sessionStorage.getItem(key) || 'null'); } catch { return null; } }
 function remember(key: string, value: unknown) { try { value === null ? sessionStorage.removeItem(key) : sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* A browser storage limit must not prevent a safe server operation. */ } }
 interface SavedDraft { revision: number; overrides: Record<string, AtomerAvailabilityOverride>; pending?: AtomerAvailabilityExport }
+
+function ReceiptQuantities({ run, busy, showRows, download }: {
+  run: AtomerAvailabilityDetail; busy: boolean; showRows: () => void;
+  download: (ordersReconciled: boolean, salesPaused: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const [paused, setPaused] = useState(false), [reconciled, setReconciled] = useState(false);
+  const count = run.summary.quantity_exportable ?? 0;
+  return <fieldset className="atomer-bulk" disabled={busy}>
+    <legend>{t('atomerAvailability.receiptStockTitle')}</legend>
+    <p>{t('atomerAvailability.receiptStockHelp')}</p>
+    <p>{t('atomerAvailability.receiptStockCounts', { eligible: count, blocked: run.summary.quantity_blocked ?? 0, excluded: run.summary.quantity_excluded ?? 0 })}</p>
+    <Button variant="secondary" size="sm" onClick={showRows}>{t('atomerAvailability.receiptShowRows')}</Button>
+    <label className="atomer-check-label"><input type="checkbox" checked={paused} onChange={e => setPaused(e.target.checked)} data-testid="receipt-sales-paused" />{t('atomerAvailability.receiptSalesPaused')}</label>
+    <label className="atomer-check-label"><input type="checkbox" checked={reconciled} onChange={e => setReconciled(e.target.checked)} data-testid="receipt-orders-reconciled" />{t('atomerAvailability.receiptOrdersReconciled')}</label>
+    <Button variant="secondary" icon={<Download size={16} />} disabled={!count || !paused || !reconciled || busy}
+      onClick={() => { download(reconciled, paused); setPaused(false); setReconciled(false); }} data-testid="atomer-receipt-quantities">
+      {t('atomerAvailability.receiptStockDownload')}
+    </Button>
+  </fieldset>;
+}
 
 export function AtomerAvailabilityPage() {
   const { t, i18n } = useTranslation(), [params, setParams] = useSearchParams();
@@ -249,6 +270,10 @@ export function AtomerAvailabilityPage() {
             {run.download_available && <Button icon={<Download size={16} />} disabled={busy} onClick={() => operation(() => downloadAtomerAvailabilityRun(run.id), () => {})} data-testid="atomer-download">{t('atomerAvailability.download')}</Button>}
           </div>
           {run.status === 'exported' && <p>{t('atomerAvailability.manualImport')}</p>}
+          {run.receiving_batch_id && run.summary.quantity_exportable !== undefined && <ReceiptQuantities key={`${run.id}-${run.revision}`} run={run}
+            busy={busy || dirty || !!pendingEdit || !!pendingExport}
+            showRows={() => loadRows({ view: 'all', sort: 'code', direction: 'asc' })}
+            download={(reconciled, paused) => operation(signal => downloadAtomerReceiptQuantities(run.id, run.revision, reconciled, paused, signal), () => {})} />}
         </>}
       </section>}
       <section className="atomer-panel" hidden={section !== 'history'}><h2>{t('atomerAvailability.history')}</h2><p className="atomer-muted">{t('atomerAvailability.retention')}</p>

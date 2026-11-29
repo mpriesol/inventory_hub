@@ -1,17 +1,17 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Link, useBlocker, useParams } from 'react-router-dom';
+import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Download, Edit, RefreshCw } from 'lucide-react';
 import { accessRevision, hubUser, subscribeAccess } from '../api/access';
 import {
   ArchivedInvoiceDetail, InvoiceOriginalFile, InvoiceMetadataChange, InvoicePaymentMethod, invoicePaymentMethods, InvoicePaymentRequest, InvoicePaymentResult, InvoiceReversalRequest,
   addInvoicePayment, downloadInvoiceArchive, downloadInvoiceFile, getArchivedInvoice,
-  getInvoicePaymentOperation, reparseNorthfinderPdf, reverseInvoicePayment, updateArchivedInvoice, useInvoiceFileDueDate,
+  getInvoicePaymentOperation, prepareInvoiceProducts, reparseNorthfinderPdf, reverseInvoicePayment, updateArchivedInvoice, useInvoiceFileDueDate,
 } from '../api/invoiceArchive';
 import { invoiceDate, invoiceError, invoiceMoney, InvoicePaymentBadge } from './invoiceArchiveUi';
 import { todayDate } from '../utils/format';
 import { InvoiceProcessingPanel } from '../components/InvoiceProcessingPanel';
-import { StockCardLink } from '../components/product/StockCardLink';
+import { InvoiceProductLines } from '../components/InvoiceProductLines';
 import './invoiceArchive.css';
 
 type PendingPayment = { invoice_id: number; actor: string; payment_id?: number; body: InvoicePaymentRequest | InvoiceReversalRequest };
@@ -42,6 +42,7 @@ const signedMoney = (value: string) => /^-?\d+(\.\d{1,2})?$/.test(decimalInput(v
 
 export function InvoiceDetailPage() {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
   const { invoiceId } = useParams<{ invoiceId: string }>();
   const id = Number(invoiceId);
   const access = useSyncExternalStore(subscribeAccess, accessRevision);
@@ -64,6 +65,8 @@ export function InvoiceDetailPage() {
   const [processingLocked, setProcessingLocked] = useState(false);
   const working = useRef(false);
   const currentId = useRef(id); currentId.current = id;
+  const view = useRef(0);
+  useEffect(() => () => { view.current++; }, [id, access]);
   const dirty = !!(editing && invoice && edit && JSON.stringify(editValues(invoice)) !== JSON.stringify(edit));
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
   useEffect(() => {
@@ -138,6 +141,38 @@ export function InvoiceDetailPage() {
     catch (reason) {
       setConflict((reason as { status?: number }).status === 409);
       setError(invoiceError(reason, t((reason as { status?: number }).status === 409 ? 'invoiceArchive.conflict' : 'invoiceArchive.metadataFailed')));
+    } finally { working.current = false; setBusy(false); }
+  };
+  const prepareProducts = async (lineIds: number[]) => {
+    if (working.current || !lineIds.length) return;
+    const context = view.current;
+    working.current = true; setBusy(true); setError(''); setMessage('');
+    try {
+      const remaining = new Set(lineIds);
+      while (remaining.size && view.current === context) {
+        // The shared editor accepts at most 500 products per draft.
+        const batch = [...remaining].slice(0, 500);
+        const result = await prepareInvoiceProducts(id, batch);
+        if (!result.draft_id) throw new Error('invoice_preparation_missing');
+        if (view.current !== context) return;
+        if (lineIds.length <= 500) {
+          navigate(`/product-import?draft=${encodeURIComponent(result.draft_id)}`);
+          return;
+        }
+        // The server can group repeat SKU lines across batches in the first draft.
+        const updated = await fresh();
+        if (view.current !== context) return;
+        for (const line of updated.lines) {
+          if (line.draft_id || line.matched_product_id && !line.can_prepare) remaining.delete(line.id);
+        }
+        if (batch.some(lineId => remaining.has(lineId))) throw new Error('invoice_preparation_missing');
+      }
+      if (view.current === context) setMessage(t('invoiceArchive.preparedProducts'));
+    } catch (reason) {
+      if (view.current !== context) return;
+      // A committed draft can be resumed from the refreshed invoice after a lost response.
+      try { await fresh(); } catch { /* The invoice can also be refreshed explicitly. */ }
+      if (view.current === context) setError(invoiceError(reason, t('invoiceArchive.prepareFailed')));
     } finally { working.current = false; setBusy(false); }
   };
   const download = async () => {
@@ -320,11 +355,7 @@ export function InvoiceDetailPage() {
       <section className="panel"><header><h2>{t('invoiceArchive.lines', { count: invoice.lines.length })}</h2>
         {canReparse && <button type="button" data-testid="invoice-reparse-pdf" disabled={locked || editing} onClick={reparse}>{t('invoiceArchive.reparsePdf')}</button>}
       </header>{invoice.parse_error && <p className="notice warning">{t('invoiceArchive.parseIncomplete')}</p>}
-        {!invoice.lines.length ? <p className="muted">{t('invoiceArchive.noLines')}</p> : <div className="table-scroll"><table><thead><tr>{['line', 'ean', 'code', 'description', 'quantity', 'unitPrice', 'total_amount', 'linkedProduct'].map(key => <th key={key} className={['quantity', 'unitPrice', 'total_amount'].includes(key) ? 'amount' : ''}>{t(`invoiceArchive.${key}`)}</th>)}</tr></thead><tbody>{invoice.lines.map(line => <tr key={line.id}>
-          <td>{line.line_number}</td><td>{line.ean || '—'}</td><td>{line.supplier_sku || '—'}</td><td>{line.matched_product_id ? <StockCardLink productId={line.matched_product_id} sku={line.product_sku}>{line.product_name || line.product_sku}</StockCardLink> : line.product_name || '—'}</td><td className="amount">{line.quantity ?? '—'} {line.unit || '—'}</td>
-          <td className="amount">{money(invoice.vat_included ? line.unit_price_with_vat ?? line.unit_price : line.unit_price)}</td><td className="amount">{money(invoice.vat_included ? line.total_price_with_vat ?? line.total_price : line.total_price)}</td>
-          <td>{line.matched_product_id ? <StockCardLink productId={line.matched_product_id} sku={line.product_sku}>{line.product_sku || line.product_name}</StockCardLink> : t('invoiceArchive.unlinked')}</td>
-        </tr>)}</tbody></table><p className="muted small">{t(invoice.vat_included ? 'invoiceArchive.pricesGross' : 'invoiceArchive.pricesNet')}</p></div>}
+        <InvoiceProductLines key={id} invoice={invoice} disabled={locked || editing} onPrepare={prepareProducts} />
       </section>
     </>}
   </div>;

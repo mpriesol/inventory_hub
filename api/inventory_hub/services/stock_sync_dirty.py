@@ -5,7 +5,7 @@ baseline and ambiguous-write gates still decide whether any network write runs.
 An acknowledgement covers only the generation attached to that particular run.
 """
 from datetime import timedelta
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from inventory_hub.db_models import Product, Shop
 from inventory_hub.stock_sync_dirty_models import StockSyncDirty as Dirty
 from inventory_hub.stock_sync_models import StockSyncRun as Run, StockSyncItem as Item, StockSyncSettings as Policy
@@ -68,6 +68,7 @@ async def dispatch(db):
         .join(Policy, (Policy.shop_id == Dirty.shop_id) & (Policy.warehouse_id == Dirty.warehouse_id))
         .where(Dirty.generation > Dirty.acknowledged_generation, Dirty.run_id.is_(None),
                Dirty.next_attempt_at <= sync.now(), ~busy,
+               func.stock_sync_in_supplier_scope(Policy.supplier_code, Dirty.product_id),
                Policy.enabled.is_(True), Policy.authorized.is_(True), Policy.protocol == 'delta_v1',
                Shop.is_active.is_(True), Shop.platform == 'upgates')
         .order_by(Dirty.next_attempt_at, Dirty.shop_id).limit(1))).first()
@@ -78,7 +79,8 @@ async def dispatch(db):
         .join(Product, Product.id == Dirty.product_id)
         .join(Policy, (Policy.shop_id == Dirty.shop_id) & (Policy.warehouse_id == Dirty.warehouse_id))
         .where(Dirty.shop_id == shop_id, Dirty.generation > Dirty.acknowledged_generation,
-               Dirty.run_id.is_(None), Dirty.next_attempt_at <= sync.now())
+               Dirty.run_id.is_(None), Dirty.next_attempt_at <= sync.now(),
+               func.stock_sync_in_supplier_scope(Policy.supplier_code, Dirty.product_id))
         .order_by(Dirty.product_id).limit(100))).all()
     try:
         await sync.enqueue(db, SyncRunInput(shop_code=shop_code, skus=[r.sku for r in wakeups], confirmed=True),

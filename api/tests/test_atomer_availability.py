@@ -96,6 +96,37 @@ class AtomerAvailabilitySourceTests(unittest.TestCase):
             (False, "overíme"),
         )
 
+    def test_receipt_quantities_reject_duplicate_stock_identity_and_unconfirmed_or_blocked_rows(self):
+        _, catalog = source.parse_buyers(buyers(
+            {"PRODUCT_ID": "A"}, {"PRODUCT_ID": "B"}, {"PRODUCT_ID": "C"}, {"PRODUCT_ID": "D"}))
+        rows = source.assemble(catalog, {"A": projection(), "B": projection(),
+                                        "C": projection(pid=2, quantity=None), "D": projection(pid=3, quantity="0")})
+        # Excluding a code cannot make the same card safe to publish under another code.
+        next(r for r in rows if r["code"] == "A")["include_in_export"] = False
+        result = {r["code"]: r for r in service.receipt_quantity_rows(rows)}
+        self.assertEqual([result[c]["receipt_quantity_reason"] for c in ("A", "B")], ["product_multiple_atomer_codes"] * 2)
+        self.assertEqual(result["C"]["receipt_quantity_reason"], "stock_unconfirmed")
+        self.assertEqual(result["D"]["receipt_quantity_status"], "eligible")
+
+    def test_fresh_northfinder_supplier_visibility_reveals_known_parent_and_respects_manual_override(self):
+        _, catalog = source.parse_buyers(buyers({"PRODUCT_ID": "F", "VISIBILITY": "0"},
+                                                {"PRODUCT_ID": "A", "PARENT_ID": "F", "VISIBILITY": "0"}))
+        offer = {"source": "northfinder", "fresh": True, "available": True, "label": "overíme",
+                 "suggested_visibility": True}
+        values = {"A": {**projection(quantity="0"), "offer": offer}}
+        rows = source.assemble(catalog, values)
+        for output in (rows, service.edited_rows(rows, [])):
+            self.assertTrue(all(r["proposed_visibility"] is True for r in output))
+        self.assertEqual(source.desired_values(catalog["A"], "0", offer, {"visible": False}), (False, "overíme", None))
+        visible = {**catalog["A"], "current_visibility": True}
+        unavailable = {**offer, "available": False, "suggested_visibility": False}
+        self.assertEqual(source.desired_values(visible, "0", unavailable), (False, "overíme", None))
+        self.assertEqual(source.desired_values(visible, "1", unavailable), (True, "SKLADOM", None))
+        self.assertEqual(source.desired_values(visible, "0", {**unavailable, "fresh": False}),
+                         (True, visible["current_availability"], "supplier_evidence_unknown"))
+        self.assertNotEqual(service.projection_hash(values), service.projection_hash({
+            "A": {**projection(quantity="0"), "offer": {**offer, "suggested_visibility": False}}}))
+
     def test_hidden_stocked_variant_reveals_verified_parent(self):
         _, catalog = source.parse_buyers(
             buyers(

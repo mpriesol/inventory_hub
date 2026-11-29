@@ -24,16 +24,17 @@ export interface StockSyncItem {
 }
 export interface StockSyncRunDetail extends StockSyncRun { items: StockSyncItem[]; items_truncated?: boolean; items_total?: number; items_offset?: number; items_limit?: number }
 export interface StockSyncOptions {
+  suppliers: { code: string; name: string }[];
   shop: { code: string; name: string }; warehouse: { code: string; name: string } | null;
   warehouse_settings: StockSyncWarehouseSettings | null;
   settings: Record<StockSyncField, number | null> & {
-    revision: number; enabled: boolean; authorized: boolean; protocol: StockSyncProtocol; authority_confirmed_at: string | null;
+    revision: number; enabled: boolean; authorized: boolean; supplier_code: string | null; protocol: StockSyncProtocol; authority_confirmed_at: string | null;
     next_run_at: string | null; last_started_at: string | null; last_completed_at: string | null; last_error: string | null;
   };
-  baseline_count: number; effective: StockSyncValues | null; blockers: string[]; runs: StockSyncRun[]; server_write_enabled: boolean;
+  baseline_count: number; scoped_baseline_count: number; effective: StockSyncValues | null; blockers: string[]; runs: StockSyncRun[]; server_write_enabled: boolean;
 }
 export interface StockSyncUpdate extends Record<StockSyncField, number | null> {
-  shop_code: string; expected_revision: number; enabled: boolean; authorized: boolean;
+  shop_code: string; expected_revision: number; enabled: boolean; authorized: boolean; supplier_code?: string | null;
   hub_is_stock_authority: boolean; native_order_stock_enabled: boolean; external_stock_writers_disabled: boolean; orders_reconciled: boolean; confirmed: true;
 }
 const base = '/api/stock-sync';

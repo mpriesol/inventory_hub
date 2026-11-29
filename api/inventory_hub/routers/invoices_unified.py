@@ -15,7 +15,7 @@ from enum import Enum
 from typing import Annotated, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Depends, Query, UploadFile, File, Form, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends, Query, UploadFile, File, Form, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from inventory_hub.database import get_session
 from inventory_hub.services.invoice_issuers import related_purchase_invoices
-from inventory_hub.services import invoice_completeness
+from inventory_hub.services import invoice_completeness, invoice_products
 from inventory_hub.services import invoice_batch_payments as batch_payments
 from inventory_hub.services import invoice_finance as finance
 from inventory_hub.services import invoice_processing as processing
@@ -536,7 +536,9 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
     
     lines_result = await db.execute(lines_sql, {"invoice_id": invoice_id})
     lines = []
-    for line in lines_result.fetchall():
+    line_rows = lines_result.fetchall()
+    card_links = await invoice_products.project(db, row, line_rows)
+    for line in line_rows:
         facts = line.raw_data.get('source_facts') if isinstance(line.raw_data, dict) else None
         facts = facts if isinstance(facts, dict) else {}
         lines.append({
@@ -563,6 +565,7 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
             "matched_product_name": line.matched_product_name,
             "supplier_product_name": line.supplier_product_name,
             "supplier_product_images": line.supplier_product_images,
+            **card_links.get(line.id, {}),
         })
     
     financial = await finance.detail(db, row._mapping)
@@ -623,6 +626,27 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
         "days_until_due": row.days_until_due,
         "lines": lines,
     }
+
+
+class InvoiceProductSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    line_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(min_length=1, max_length=500)
+
+
+@router.post("/{invoice_id}/products/prepare")
+async def prepare_invoice_products(invoice_id: int, request: InvoiceProductSelection,
+                                   background: BackgroundTasks, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.catalog import CatalogError
+    from inventory_hub.supplier_prefix import SupplierPrefixError
+    try:
+        result = await invoice_products.prepare(db, invoice_id, request.line_ids)
+        await db.commit()
+    except (CatalogError, SupplierPrefixError) as error:
+        raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
+    if result['created'] and (result.get('source_lookup') or {}).get('state') == 'queued':
+        from inventory_hub.services.product_import_source import process
+        background.add_task(process, result['draft_id'])
+    return {'draft_id': result['draft_id'], 'created': result['created']}
 
 
 @router.get("/{invoice_id}/download")

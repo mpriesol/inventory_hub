@@ -9,6 +9,12 @@ from inventory_hub.db_models_ext import ReceivingLine
 from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index, verified_barcodes
 
 
+def source_barcodes(source):
+    snapshot = (source.attributes or {}).get('catalog')
+    eans = snapshot.get('eans') if isinstance(snapshot, dict) else None
+    return verified_barcodes((source.ean, *(eans if isinstance(eans, list) else ())))
+
+
 async def line_barcode_display(
     db: AsyncSession, supplier_id: int, lines: list[ReceivingLine], prefix: str,
 ) -> dict[int, dict]:
@@ -31,7 +37,7 @@ async def line_barcode_display(
             SupplierProduct.supplier_sku.in_(supplier_skus[start:start + 500]),
             SupplierProduct.is_active.is_(True),
         ))
-        catalog.update((row.supplier_sku, verified_barcodes((row.ean,))) for row in rows.scalars())
+        catalog.update((row.supplier_sku, source_barcodes(row)) for row in rows.scalars())
 
     identities, probes = {}, {}
     for line in missing:

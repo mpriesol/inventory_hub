@@ -7,6 +7,7 @@ import { BarcodeCamera } from '../components/BarcodeCamera';
 import { StockCardLink } from '../components/product/StockCardLink';
 import { ApiResponseError } from '../api/client';
 import { InvoiceUploadModal } from '../components/InvoiceUploadModal';
+import { ProductCardCreateForm } from '../components/product/ProductCardCreateForm';
 import { getProductEditorOptions, type ProductEditorOptions } from '../api/productEditor';
 import { defaultWarehouseCode } from '../utils/warehouses';
 import { prepareReceivingProducts } from '../api/receiving';
@@ -52,8 +53,17 @@ const readCreateRequest = (): { request_id: string; warehouse_code: string } | n
 };
 const knownRejection = (error: unknown) => error instanceof ApiResponseError
   && error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
+type CatalogSource = { supplier_name: string; supplier_sku: string; catalog_url: string };
 const detailOf = (error: unknown) => error instanceof ApiResponseError && error.detail && typeof error.detail === 'object'
-  ? error.detail as { code?: string; message?: string; candidates?: ReceivingBatchCandidate[] } : null;
+  ? error.detail as { code?: string; message?: string; candidates?: ReceivingBatchCandidate[]; catalog?: CatalogSource[]; scanned_ean?: string | null } : null;
+type UnassignedScan = ReceivingScanCommand & { suggestedSupplier?: string };
+const unassignedKey = (id: string) => `receiving-unassigned-scans:${id}`;
+function readUnassigned(id: string): UnassignedScan[] {
+  try {
+    const rows = JSON.parse(sessionStorage.getItem(unassignedKey(id)) || '[]');
+    return Array.isArray(rows) ? rows.filter(row => typeof row?.code === 'string' && typeof row.request_id === 'string' && Number.isFinite(row.qty) && row.qty > 0) : [];
+  } catch { return []; }
+}
 
 export function MixedReceivingPage() {
   const [query] = useSearchParams();
@@ -83,10 +93,13 @@ function ReceivingBatchWorkspace() {
   const input = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState(false);
   const [pending, setPending] = useState<PendingCommand | null>(() => readPending(id));
-  const [missing, setMissing] = useState<ReceivingScanCommand | null>(null);
-  const [uploadSupplier, setUploadSupplier] = useState('');
+  const [unassigned, setUnassigned] = useState(() => readUnassigned(id));
+  const unassignedRef = useRef(unassigned);
+  const missing = unassigned[0];
   const [showUpload, setShowUpload] = useState(false);
   const [manual, setManual] = useState<ReceivingManualProduct | null>(null);
+  const [cardSources, setCardSources] = useState<{ code: string; ean: string; catalog: CatalogSource[] } | null>(null);
+  const [createCard, setCreateCard] = useState(false);
   const [manualValues, setManualValues] = useState({ qty: '1', reason: '', cost_status: 'unknown' as 'unknown' | 'known' | 'provisional', unit_cost: '' });
   const focusNeeded = useRef(true);
   const [reassign, setReassign] = useState<ReceivingBatchScan | null>(null);
@@ -103,23 +116,37 @@ function ReceivingBatchWorkspace() {
     if (scope.current !== expectedId) return;
     setBatch(value); setPreview(false);
   };
+  function rememberUnassigned(rows: UnassignedScan[]) {
+    unassignedRef.current = rows;
+    setUnassigned(rows);
+    try {
+      if (rows.length) sessionStorage.setItem(unassignedKey(id), JSON.stringify(rows));
+      else sessionStorage.removeItem(unassignedKey(id));
+    } catch { setError(c('unassignedStorage')); }
+  }
+  function resolveUnassigned(requestId: string) {
+    const rows = unassignedRef.current;
+    if (rows.some(row => row.request_id === requestId)) rememberUnassigned(rows.filter(row => row.request_id !== requestId));
+  }
 
   const scanner = useReceivingScanner<ReceivingBatchScanResult>('batch', id, async (result, scanned) => {
-    updateBatch(result.replayed ? await getReceivingBatch(id) : result.summary); setLastCode(scanned); setMissing(null); setLegacyCandidates([]); setError(''); setNotice('');
+    updateBatch(result.replayed ? await getReceivingBatch(id) : result.summary); setLastCode(scanned); setLegacyCandidates([]); setError(''); setNotice('');
+    resolveUnassigned(result.request_id);
   }, (kind, failure, command) => {
     setError(kind === 'uncertain' ? c('scanUncertain') : errorMessage(failure));
     const detail = detailOf(failure);
     setLegacyCandidates(detail?.code === 'mixed_receiving_legacy_pending' ? detail.candidates || [] : []);
     if (detail?.code === 'mixed_receiving_invoice_missing' && command) {
-      setMissing(command); setManual(null);
       const choices = new Set(detail.candidates?.map(candidate => candidate.supplier));
-      if (choices.size === 1) setUploadSupplier([...choices][0]);
+      if (!unassignedRef.current.some(row => row.request_id === command.request_id)) {
+        rememberUnassigned([...unassignedRef.current, { ...command, suggestedSupplier: choices.size === 1 ? [...choices][0] : undefined }]);
+      }
     }
   }, { key: `receiving-batch-scans:${id}`, send: command => scanReceivingBatch(id, command) });
 
   useEffect(() => {
     let active = true;
-    setBatch(null); setPreview(false); setError(''); setNotice(''); setMissing(null); setReassign(null); setLegacyCandidates([]);
+    setBatch(null); setPreview(false); setError(''); setNotice(''); setReassign(null); setLegacyCandidates([]);
     setPending(readPending(id)); setBusy('load'); lock.current = false;
     const request = id ? getReceivingBatch(id).then(value => { if (active) setBatch(value); })
       : listReceivingBatches().then(value => { if (active) setOpenBatches(value.batches); });
@@ -138,7 +165,7 @@ function ReceivingBatchWorkspace() {
   const completed = ready && batch.status === 'completed';
   const archived = ready && batch.archived === true;
   const closed = completed || archived;
-  const blocked = !!busy || !!pending || scanner.pending > 0 || !!scanner.choice;
+  const blocked = !!busy || !!pending || scanner.pending > 0 || !!scanner.choice || createCard;
   const activeScans = batch?.scans.filter(scan => scan.status === 'active') || [];
   const lastScan = [...activeScans].reverse().find(scan => scan.code === lastCode) || activeScans[activeScans.length - 1];
 
@@ -160,7 +187,7 @@ function ReceivingBatchWorkspace() {
     finally { lock.current = false; setBusy(''); }
   }
   function enqueue(value: string, requestId?: string) {
-    if (!ready || closed || lock.current || pending || scanner.uncertain || scanner.choice || preview || manual || reassign || showUpload) return;
+    if (!ready || closed || lock.current || pending || scanner.uncertain || scanner.choice || preview || manual || reassign || showUpload || createCard) return;
     const next = value.trim(); if (!next) return;
     codeRef.current = ''; setCode(''); setError(''); scanner.enqueue(next, 1, requestId);
     input.current?.focus();
@@ -173,7 +200,7 @@ function ReceivingBatchWorkspace() {
     finally { lock.current = false; setBusy(''); }
   }
   async function summarize() {
-    if (!ready || blocked || lock.current || reassign || !activeScans.length) return;
+    if (!ready || blocked || lock.current || reassign || !activeScans.length || unassigned.length) return;
     lock.current = true; setBusy('preview'); setError('');
     try {
       const result = await previewReceivingBatch(id);
@@ -199,7 +226,7 @@ function ReceivingBatchWorkspace() {
         : command.kind === 'manual' ? await manualReceivingBatchScan(id, command.body) : await mutateReceivingBatchScan(id, command.body);
       if (scope.current !== id) return;
       updateBatch(result.summary); savePending(id, null); setPending(null); setReassign(null); focusNeeded.current = true;
-      if (command.kind === 'manual') { setManual(null); setMissing(null); setLastCode(command.body.code); }
+      if (command.kind === 'manual') { setManual(null); resolveUnassigned(command.body.request_id); setLastCode(command.body.code); }
       setNotice(command.kind === 'finalize' ? c('posted') : c('changed'));
     } catch (failure) {
       if (scope.current !== id) return;
@@ -227,8 +254,14 @@ function ReceivingBatchWorkspace() {
     lock.current = true; setBusy('manual-product'); setError('');
     try {
       const product = await getReceivingManualProduct(id, missing.code);
-      if (scope.current === id) { setManual(product); setManualValues({ qty: String(missing.qty), reason: '', cost_status: 'unknown', unit_cost: '' }); }
-    } catch (failure) { setError(errorMessage(failure)); }
+      if (scope.current === id) { setCardSources(null); setManual(product); setManualValues({ qty: String(missing.qty), reason: '', cost_status: 'unknown', unit_cost: '' }); }
+    } catch (failure) {
+      if (scope.current !== id) return;
+      const detail = detailOf(failure);
+      if (detail?.code === 'receiving_product_preparation_required') {
+        setCardSources({ code: missing.code, ean: detail.scanned_ean || '', catalog: detail.catalog || [] });
+      } else { setCardSources(null); setError(errorMessage(failure)); }
+    }
     finally { lock.current = false; setBusy(''); }
   }
   async function showHistory() {
@@ -244,9 +277,9 @@ function ReceivingBatchWorkspace() {
     void execute({ kind: 'archive', batchId, body: { request_id: crypto.randomUUID(), reason: c('emptyArchiveReason'), empty_only: true } });
   };
   useEffect(() => {
-    if (!ready || closed || busy || pending || showUpload || scanner.choice || reassign || manual || preview || !focusNeeded.current) return;
+    if (!ready || closed || busy || pending || showUpload || scanner.choice || reassign || manual || preview || createCard || !focusNeeded.current) return;
     input.current?.focus(); focusNeeded.current = false;
-  }, [ready, closed, busy, pending, showUpload, scanner.choice, reassign, manual, preview]);
+  }, [ready, closed, busy, pending, showUpload, scanner.choice, reassign, manual, preview, createCard]);
 
   function alternatives(scan: ReceivingBatchScan) {
     return scan.alternatives.filter(candidate => !candidate.blocked).map(candidate => ({ ...candidate,
@@ -255,10 +288,10 @@ function ReceivingBatchWorkspace() {
     })).filter(candidate => candidate.lines.length > 0);
   }
   function invoiceChoices(candidates: ReceivingBatchCandidate[], choose: (selection: ScanInvoiceChoice) => void) {
-    return <div className="receiving-invoice-choices">{candidates.filter(candidate => !candidate.blocked).flatMap(candidate => candidate.lines.map((line, index) =>
+    return <div className="receiving-invoice-choices">{candidates.filter(candidate => !candidate.blocked).flatMap(candidate => candidate.lines.filter(line => Number(line.remaining_qty) > 0).map((line, index) =>
       <Button type="button" variant="secondary" key={`${candidate.supplier}:${candidate.invoice_no}:${line.id ?? index}`}
         data-testid="mixed-invoice-choice" disabled={!!busy}
-        onClick={() => choose({ supplier: candidate.supplier, invoice_no: candidate.invoice_no, ...(line.id ? { line_id: line.id } : {}) })}>
+        onClick={() => choose({ supplier: candidate.supplier, invoice_no: candidate.invoice_no, ...(line.id ? { line_id: line.id } : { source_line_key: line.source_line_key }) })}>
         <span><strong>{candidate.supplier_name} · {candidate.invoice_no}</strong><br />
           {date(candidate.invoice_date)} · {line.title}<br />
           {c('remaining', { count: number(line.remaining_qty) })} · {number(line.unit_price)} EUR
@@ -274,6 +307,8 @@ function ReceivingBatchWorkspace() {
       </p></div><strong>+{number(item.stock_quantity ?? item.qty)} {item.stock_unit || c('pieces')}</strong></div>
       {item.purchase_to_stock_factor && item.purchase_to_stock_factor !== '1' && <p className="receiving-muted">{c('purchaseQuantity', { qty: number(item.qty), unit: c(`units.${item.purchase_unit || 'pcs'}`), stock: number(item.stock_quantity), stockUnit: c(`units.${item.stock_unit || 'pcs'}`) })}</p>}
       <p>{c('stockChange', { before: number(item.stock_qty_before), after: number(item.stock_qty_after) })}</p>
+      {item.available_after != null && Number(item.available_after) !== Number(item.stock_qty_after) &&
+        <p>{c('freeStockChange', { before: number(item.available_before), after: number(item.available_after) })}</p>}
       {!item.product_id && <p className="receiving-warning">{t(`receiving.products.statuses.${item.card_status}`, { defaultValue: c('missingCard') })}</p>}
       {item.warnings.length > 0 && <p className="receiving-warning">{item.warnings.map(value => c(`errors.${value}`, { defaultValue: t(`receiving.products.statuses.${value}`, { defaultValue: c('warningReview') }) })).join(' · ')}</p>}
       {!closed && (item.can_prepare || item.draft_id) && <Button type="button" variant="secondary" disabled={blocked} data-testid="mixed-prepare-card" onClick={() => void prepare(item)}>{c(item.draft_id ? 'continueCard' : 'prepareCard')}</Button>}
@@ -291,9 +326,11 @@ function ReceivingBatchWorkspace() {
         <Button type="button" variant="ghost" data-testid="mixed-history" disabled={!!busy} onClick={() => void showHistory()}><FileText size={17} />{c('history')}</Button>
       </div>
     </header>
-    <InvoiceUploadModal open={showUpload} initialSupplier={uploadSupplier} context={missing ? c('missingInvoice', { code: missing.code }) : undefined}
+    <InvoiceUploadModal open={showUpload} initialSupplier={missing?.suggestedSupplier || ''} context={missing ? c('missingInvoice', { code: missing.code }) : undefined}
       onClose={() => { setShowUpload(false); focusNeeded.current = true; }} onUploaded={results => {
-        if (results.some(result => result.processing?.receiving_ready) && missing && id) scanner.enqueue(missing.code, missing.qty, missing.request_id);
+        if (results.some(result => result.processing?.receiving_ready) && id) {
+          for (const row of unassignedRef.current) scanner.enqueue(row.code, row.qty, row.request_id);
+        }
       }} />
     {history && <section className="receiving-panel" data-testid="mixed-history-list"><h2>{c('history')}</h2>
       {!history.length && <p>{c('historyEmpty')}</p>}{history.map(value => <Link key={value.id} className="receiving-open-batch" to={`/receiving?batch=${encodeURIComponent(value.id)}`}><span>{date(value.created_at)} · {value.warehouse_code}</span><strong>{number(value.total_qty)} {c('pieces')}</strong></Link>)}
@@ -317,7 +354,7 @@ function ReceivingBatchWorkspace() {
     {id && !ready && !busy && <Button type="button" onClick={() => void refresh()}>{c('reload')}</Button>}
     {ready && <>
       <div className="receiving-batch-header"><div><strong>{batch.warehouse_name}</strong><span className="receiving-muted">{date(batch.created_at)}</span></div>
-        <div>{!closed && !activeScans.length && <Button type="button" variant="ghost" data-testid="mixed-remove-current" disabled={blocked} onClick={() => removeBatch(id)}>{c('removeEmptyBatch')}</Button>}
+        <div>{!closed && !activeScans.length && !unassigned.length && <Button type="button" variant="ghost" data-testid="mixed-remove-current" disabled={blocked} onClick={() => removeBatch(id)}>{c('removeEmptyBatch')}</Button>}
         <Button type="button" variant="secondary" disabled={!!busy || scanner.busy} onClick={() => void refresh()}><RefreshCw size={16} />{c('refresh')}</Button></div>
       </div>
       {scanner.pending > 0 && <p role="status" data-testid="mixed-pending-scans">{c('pendingScans', { count: scanner.pending })}</p>}
@@ -328,13 +365,13 @@ function ReceivingBatchWorkspace() {
         <Button type="button" variant="ghost" onClick={() => { focusNeeded.current = true; scanner.resolveChoice(null); }}>{t('common.cancel')}</Button>
       </section>}
       {!closed && !preview && <section className="receiving-panel">
-        <BarcodeCamera disabled={!ready || closed || !!pending || !!scanner.choice || scanner.uncertain || !!busy || !!manual || !!reassign || showUpload} onScan={enqueue} />
+        <BarcodeCamera disabled={!ready || closed || !!pending || !!scanner.choice || scanner.uncertain || !!busy || !!manual || !!reassign || showUpload || createCard} onScan={enqueue} />
         <form className="receiving-code-form" onSubmit={event => { event.preventDefault(); enqueue(codeRef.current); }}>
           <label htmlFor="mixed-receiving-code">{c('code')}</label><div>
             <input type="text" ref={input} id="mixed-receiving-code" data-testid="mixed-code" value={code} maxLength={100} autoComplete="off" autoCapitalize="none"
-              disabled={!!busy || !!pending || scanner.uncertain || !!scanner.choice || !!manual || !!reassign || showUpload}
+              disabled={!!busy || !!pending || scanner.uncertain || !!scanner.choice || !!manual || !!reassign || showUpload || createCard}
               onChange={event => { codeRef.current = event.target.value; setCode(event.target.value); }} placeholder={c('codePlaceholder')} />
-            <Button type="submit" data-testid="mixed-scan" disabled={!code.trim() || !!busy || !!pending || scanner.uncertain || !!scanner.choice || !!manual || !!reassign || showUpload}>{c('add')}</Button>
+            <Button type="submit" data-testid="mixed-scan" disabled={!code.trim() || !!busy || !!pending || scanner.uncertain || !!scanner.choice || !!manual || !!reassign || showUpload || createCard}>{c('add')}</Button>
           </div>
         </form>
         {lastScan && <div className="receiving-last-scan" role="status" data-testid="mixed-last-scan"><CheckCircle size={20} /><div>
@@ -344,15 +381,26 @@ function ReceivingBatchWorkspace() {
         <p className="receiving-muted">{c('stagingHelp')}</p>
       </section>}
       {!closed && !preview && missing && <section className="receiving-panel" data-testid="mixed-missing-invoice"><h2>{c('missingInvoice', { code: missing.code })}</h2>
+        <p>{c('unassignedCount', { count: unassigned.length })}</p>
         <div className="receiving-header-actions"><Button type="button" disabled={blocked} onClick={() => setShowUpload(true)}>{c('upload')}</Button>
-          <Button type="button" variant="secondary" data-testid="mixed-manual-open" disabled={blocked} onClick={() => void openManual()}>{c('receiveWithoutInvoice')}</Button></div>
+          <Button type="button" variant="secondary" data-testid="mixed-manual-open" disabled={blocked} onClick={() => void openManual()}>{c('receiveWithoutInvoice')}</Button>
+          <Button type="button" variant="ghost" data-testid="mixed-skip-unassigned" disabled={blocked}
+            onClick={() => { resolveUnassigned(missing.request_id); setManual(null); setCardSources(null); setError(''); focusNeeded.current = true; }}>{c('skipUnassigned')}</Button></div>
         <p className="receiving-muted">{c('manualHelp')}</p>
+        {cardSources?.code === missing.code && <div data-testid="mixed-missing-card">
+          <p>{c('missingCardHelp')}</p>
+          {cardSources.catalog.map(source => <p key={source.catalog_url}><Link to={source.catalog_url} target="_blank" rel="noopener">
+            {c('prepareInCatalog', { supplier: source.supplier_name, sku: source.supplier_sku })}</Link></p>)}
+          {createCard ? <ProductCardCreateForm initialEan={cardSources.ean}
+            onClose={() => setCreateCard(false)} onCreated={() => { setCreateCard(false); setCardSources(null); setNotice(c('cardSavedForScan')); }} />
+            : <Button type="button" variant="secondary" data-testid="mixed-create-card" disabled={blocked} onClick={() => setCreateCard(true)}>{t('productEditor.newCard')}</Button>}
+        </div>}
       </section>}
       {!closed && !preview && manual && missing && <section className="receiving-panel" data-testid="mixed-manual-form"><h2>{c('receiveWithoutInvoice')}</h2>
         <p><strong>{manual.title}</strong> · {manual.sku}</p><p className="receiving-warning">{c('manualWarning')}</p>
         <p className="receiving-muted">{c('manualCostHelp')}</p>
         <form onSubmit={event => { event.preventDefault(); if (blocked || manualValues.reason.trim().length < 3 || !Number.isFinite(Number(manualValues.qty)) || Number(manualValues.qty) <= 0) return;
-          void execute({ kind: 'manual', body: { request_id: crypto.randomUUID(), code: missing.code, qty: manualValues.qty, confirmed_without_invoice: true,
+          void execute({ kind: 'manual', body: { request_id: missing.request_id, code: missing.code, qty: manualValues.qty, confirmed_without_invoice: true,
             reason: manualValues.reason.trim(), cost_status: manualValues.cost_status, unit_cost: manualValues.cost_status === 'unknown' ? null : manualValues.unit_cost } }); }}>
           <div className="receiving-manual-fields"><label>{c('manualQuantity', { unit: c(`units.${manual.stock_unit}`, { defaultValue: manual.stock_unit }) })}<input type="number" step="any" min="0.001" required data-testid="mixed-manual-qty" value={manualValues.qty} onChange={event => setManualValues({ ...manualValues, qty: event.target.value })} disabled={blocked} /></label>
           <label>{c('manualReason')}<input type="text" required minLength={3} maxLength={255} data-testid="mixed-manual-reason" value={manualValues.reason} onChange={event => setManualValues({ ...manualValues, reason: event.target.value })} disabled={blocked} /></label>
@@ -390,7 +438,7 @@ function ReceivingBatchWorkspace() {
         {preview ? <div className="receiving-bottom-actions"><Button type="button" variant="secondary" disabled={blocked} onClick={() => { setPreview(false); focusNeeded.current = true; }}>{c('continueScanning')}</Button>
           <Button type="button" data-testid="mixed-confirm" disabled={blocked || !activeScans.length || batch.blockers.length > 0 || !batch.preview_hash}
             onClick={() => void execute({ kind: 'finalize', body: { request_id: crypto.randomUUID(), preview_hash: batch.preview_hash!, confirmed: true } })}>{c('confirm')}</Button></div>
-          : <Button type="button" data-testid="mixed-preview" disabled={blocked || !!reassign || !activeScans.length} onClick={() => void summarize()}>{c('review')}</Button>}
+          : <Button type="button" data-testid="mixed-preview" disabled={blocked || !!reassign || !activeScans.length || !!unassigned.length} onClick={() => void summarize()}>{c('review')}</Button>}
       </footer>}
     </>}
   </main>;
