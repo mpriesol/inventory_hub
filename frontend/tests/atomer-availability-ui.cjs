@@ -125,6 +125,8 @@ const invoiceStock = {
     hub_quantity: '4', status: 'ready', reason: null, outcome: null }],
 };
 const postedParts = [];
+const warehouseStatus = { configured: true, revision: 2, enabled: true, counts: { outbound_uncertain: 1 }, events: [] };
+let switchedToHub = false;
 global.fetch = async (path, init = {}) => {
   const body = init.body && typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
   const headers = new Headers(init.headers);
@@ -132,6 +134,13 @@ global.fetch = async (path, init = {}) => {
   assert.equal(headers.get('X-Hub-Request'), '1');
   if (path.startsWith('/api/atomer-order-exports/')) return orderEndpoint(path, body, init.method || 'GET');
   if (path.startsWith('/api/atomer-inventory/')) {
+    if (path.endsWith('/automation/fixture')) {
+      if (init.method === 'PUT') {
+        assert.deepEqual(body, { expected_revision: 2, enabled: false, confirmed: false });
+        warehouseStatus.enabled = false; warehouseStatus.revision++; switchedToHub = true;
+      }
+      return response(warehouseStatus);
+    }
     if (path.endsWith('/options')) return response({ warehouses: options.warehouses, profiles: [{ supplier_code: 'fixture',
       supplier_name: 'Fixture supplier', warehouse_code: 'main', source_warehouse: 'Fixture inventory', brand: null, enabled: true, revision: 1 }] });
     if (path.includes('/latest?')) return response(invoiceStock);
@@ -442,6 +451,12 @@ async function input(id, value) { await act(async () => { const target = require
   assert.deepEqual(postedParts, [0]); assert(required('atomer-inventory-adopt').disabled);
   await click('atomer-inventory-confirm'); await click('atomer-inventory-adopt');
   assert.deepEqual(postedParts, [0, 1]); assert(!find('atomer-inventory-adopt'));
+  await act(async () => { required('atomer-warehouse-open').parentElement.open = true; await tick(); await tick(); });
+  assert.equal(required('atomer-warehouse-mode').textContent, i18n.t('atomerWarehouse.active'));
+  await click('atomer-warehouse-disable');
+  assert(switchedToHub);
+  assert.equal(required('atomer-warehouse-mode').textContent, i18n.t('atomerWarehouse.hubOnly'));
+  assert(!find('atomer-warehouse-disable'));
   await act(async () => { setHubUser({ id: 20, username: 'operator', display_name: 'Operator', role: 'operator', active: true }); await tick(); });
   assert(required('atomer-feed-url').disabled); assert(!find('atomer-feed-access'), 'An operator cannot issue or rotate feed credentials');
   assert(!find('atomer-order-settings')); assert(!document.querySelector('[data-testid^="atomer-order-download-"]'));

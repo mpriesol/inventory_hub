@@ -72,6 +72,7 @@ MIGRATIONS = (
     "order_collection_window_evidence_migrate", # 065; sanitized timestamp diagnostics
     "atomer_order_exports_migrate",      # 066; private export storage, collection disabled
     "atomer_inventory_migrate",          # 067; reviewed invoicing warehouse snapshots
+    "atomer_warehouse_migrate",          # 068; opt-in native warehouse movement journal
 )
 
 

@@ -12,7 +12,17 @@ Náhľad ukáže pôvodný stav Hubu, export aj navrhovaný počet. Potvrdenie p
 
 API `/api/atomer-inventory` poskytuje nastavenia, revízne profily, načítanie exportu, stránkovaný náhľad a potvrdenie častí behu. Každá časť transakčne uloží výsledok pre opakovanie tej istej požiadavky. V jednej časti možno nezávisle vykonať jednoznačné riadky aj pri chybe iného riadka. Náhľad a nastavenie nevytvárajú skladové pohyby. Zaúčtovanie vyžaduje správcu a presný náhľad, ktorý používa export z posledných 24 hodín. Migrácia `067_atomer_inventory.sql` pridáva uloženie profilov, náhľadov a výsledkov.
 
-Priebežné účtovanie objednávok vyžaduje prepojenie s výdajmi fakturačného skladu. V Atomeri môže objednávka vytvoriť skladový výdaj pri fakturácii. Stav objednávky alebo katalógová hodnota sama neidentifikuje konkrétny doklad a jeho množstvo. Automatické odosielanie príjemiek do fakturačného skladu vyžaduje overený zápis a spätné potvrdenie identifikátora dokladu. CSV z časti nižšie sa mapuje do katalógu e-shopu.
+## Priebežný prenos s fakturačným skladom
+
+V sekcii **Automatický prenos s fakturačným skladom** správca uloží prístup do All4Net Extranetu, vyberie dodávateľa a zadá ID skladu z jeho odkazu. Na prvé spustenie použije uložený náhľad XLSX ako podklad pre identitu kariet. **Porovnať aktuálne stavy** načíta živé skladové karty z Extranetu a vytvorí rozsah z presných zhodných kódov, jednotiek a potvrdených fyzických množstiev. Dajú sa vybrať konkrétne kódy pre pilot. Po potvrdení worker začne od posledného existujúceho dokladu a od posledného pohybu každej zvolenej karty Hubu. Tým nevznikne spätné účtovanie starších dokladov.
+
+Z nového zaúčtovaného príjmového pohybu s doloženou nákupnou cenou vytvorí jednu príjemku v tom istom fakturačnom sklade. Má jedinečnú referenciu a množstvo v jednotke karty. Pred odoslaním Hub uloží stav pokusu. Výsledok overí spätným načítaním dokladu a kontrolou referencie, skladu, kódu, jednotky a množstva. Neisté odoslanie sa preveruje podľa pôvodnej referencie. Nájdený doklad potvrdí už vykonaný zápis. Ak sa doklad zatiaľ nenašiel, pôvodný pokus ostáva na kontrolu bez automatického druhého odoslania.
+
+Výdajku číta worker z jednotlivých pohybov natívneho dokladu. Presný pohyb účtuje raz cez existujúce FIFO vrstvy. Ak na tej istej karte už vznikol ďalší lokálny fyzický úbytok, vyžiada kontrolu pred ďalším zápisom. Zabraňuje tým dvojitému odpočtu predaja. Zásah mimo príjmu alebo výdajky, zmena identity, nesúlad jednotiek či nedostatok voľnej zásoby vyžadujú zosúladenie dotknutého produktu. Stav objednávky alebo katalógová hodnota sa nepoužívajú ako dôkaz výdajky. [Skladové doklady Atomeru](https://help.atomer.com/e-shop/objednavky/skladovy-system/).
+
+**Prejsť do režimu Iba Hub** zastaví nové prevzatia a odosielania pre dodávateľa. Príjem, výdaj a inventúra v Hube pokračujú aj pri výpadku alebo odstavení Extranetu. Ak už Hub prevzal príjemku na odoslanie, môže ešte dobehnúť a výsledok ostane v histórii. Opätovné zapnutie vyžaduje nový náhľad zhodných stavov. Tabuľka po prepnutí stále ukazuje posledné doklady a prípadný neistý výsledok.
+
+Migrácia `068_atomer_warehouse_sync.sql` pridáva schválený rozsah a denník pohybov. Nasadenie spúšťa kontrolu nastavení v Hube. Až zapnutý profil s uloženým prístupom kontaktuje Extranet na pozadí. Chránené API v `/api/atomer-inventory/automation` poskytuje stav, porovnanie pred spustením, uloženie prístupu a režim Iba Hub. Produkčný pilot potrebuje schválený prvý príjem alebo vyhradené testovacie karty.
 
 ## Zdroj a pokrytie
 
