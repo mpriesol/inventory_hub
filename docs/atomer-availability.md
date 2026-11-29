@@ -10,6 +10,10 @@ Profil je predvolene vypnutý a jeden profil má rozsah jedného dodávateľa. A
 
 Náhľad ukáže pôvodný stav Hubu, export aj navrhovaný počet. Potvrdenie prevezme počty vrátane už evidovaných zásob cez existujúce skladové opravy a FIFO. Pôvodné pohyby ani vrstvy neprepisuje. Kladný rozdiel s nedoloženým nákladom má neznámu nákupnú cenu. Rezervácie a karanténa sú chránené. Pri pohybe novšom než export alebo zmene karty či skladu od náhľadu sa riadok zastaví. Následná inventúra používa bežný prepočet na skladovej karte. Príjem pokračuje od prevzatého množstva obvyklým spôsobom.
 
+Pri profile s povolenou značkou sa neprepojený riadok s inou výslovne uvedenou značkou v tvare `Značka | Názov` zobrazí ako **Mimo dodávateľa** v zobrazení **Všetky riadky skladu**. Existujúca overená dodávateľská väzba, konflikt identity aj neznáma značka sa naďalej posudzujú. Ak je neprepojený kód evidovaný iba ako rodič aktívneho variantu xTrek, náhľad vyžiada určenie fyzického variantu podľa EAN. Rodičovský počet sa variantom nepriradí automaticky. Po úprave kariet vytvor nový náhľad.
+
+Pri starom kóde variantu s výslovne povolenou značkou môže náhľad použiť už načítaný katalógový zdroj Atomeru z posledných 24 hodín. Vyžaduje presný kód, jedinečný platný EAN, zhodný kód rodiča v aktívnej variantovej väzbe xTrek a jednu skladovú kartu bez prepočtu balenia. Pri potvrdení prevzatia Hub dôkaz znova vyhodnotí. Existujúce SKU, karty ani väzby do e-shopov sa nemenia.
+
 API `/api/atomer-inventory` poskytuje nastavenia, revízne profily, načítanie exportu, stránkovaný náhľad a potvrdenie častí behu. Každá časť transakčne uloží výsledok pre opakovanie tej istej požiadavky. V jednej časti možno nezávisle vykonať jednoznačné riadky aj pri chybe iného riadka. Náhľad a nastavenie nevytvárajú skladové pohyby. Zaúčtovanie vyžaduje správcu a presný náhľad, ktorý používa export z posledných 24 hodín. Migrácia `067_atomer_inventory.sql` pridáva uloženie profilov, náhľadov a výsledkov.
 
 ## Priebežný prenos s fakturačným skladom

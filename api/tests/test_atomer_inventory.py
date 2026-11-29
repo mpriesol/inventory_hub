@@ -13,8 +13,9 @@ from openpyxl import Workbook
 from sqlalchemy import func, select
 
 import test_fifo_db as fixture
+from inventory_hub.atomer_availability_models import AtomerAvailabilityRun
 from inventory_hub.atomer_inventory_types import AdoptInput, ProfileInput
-from inventory_hub.db_models import MovementType, Product, Shop
+from inventory_hub.db_models import IdentifierType, MovementType, Product, ProductIdentifier, Shop
 from inventory_hub.db_models_ext import ShopProduct, StockBalance, StockMovement
 from inventory_hub.fifo_models import FifoLayer
 from inventory_hub.services import atomer_inventory as service, fifo
@@ -75,7 +76,8 @@ class AtomerInventoryDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await connection.execute(f'SET search_path TO "{self.schema}"')
             sql_root = Path(__file__).resolve().parents[2] / 'infra/db-init'
             for file in ('015_stock_sync.sql', '017_stock_adjustments.sql', '025_stock_native.sql', '026_stock_delta.sql',
-                         '036_stock_sync_dirty.sql', '063_stock_sync_supplier_scope.sql', '067_atomer_inventory.sql'):
+                         '036_stock_sync_dirty.sql', '055_atomer_availability.sql', '063_stock_sync_supplier_scope.sql',
+                         '067_atomer_inventory.sql'):
                 await connection.execute((sql_root / file).read_text())
             await connection.execute((sql_root / '067_atomer_inventory.sql').read_text())
         finally:
@@ -167,6 +169,75 @@ class AtomerInventoryDatabaseTests(unittest.IsolatedAsyncioTestCase):
         async with self.transaction() as db:
             page = await service.page(db, UUID(run['id']), 0, 50, 'blocked')
             self.assertEqual(page['items'][0]['reason'], 'hub_stock_newer')
+
+    async def test_unlinked_foreign_brand_parent_and_missing_leaf_in_same_export(self):
+        async with self.transaction() as db:
+            shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'xtrek'))
+            db.add(ShopProduct(shop_id=shop_id, product_id=self.products['SKU-A'], external_code='SKU-A',
+                               external_product_id='201', external_variant_id='101', is_variant=True,
+                               parent_code='MODEL'))
+
+        run = await self.prepare([(code, '1') for code in ('FOREIGN', 'UNKNOWN', 'MISSING', 'MODEL', 'SKU-A')], names={
+            'FOREIGN': 'Other Brand | Product',
+            'UNKNOWN': 'Title without a brand',
+            'MISSING': 'FIXTURE MANUFACTURER | Unlinked variant',
+            'MODEL': 'Fixture manufacturer | Parent product',
+            'SKU-A': 'Other Brand | A product supplied by this supplier',
+        })
+        self.assertEqual(run['counts'], {'outside_scope': 1, 'blocked': 3, 'ready': 1,
+                                         'other_warehouses': 0, 'negative_to_zero': 0})
+        async with self.transaction() as db:
+            issues = await service.page(db, UUID(run['id']), 0, 50, 'blocked')
+            self.assertEqual([(row['code'], row['reason']) for row in issues['items']], [
+                ('UNKNOWN', 'identity_missing'), ('MISSING', 'identity_missing'), ('MODEL', 'variant_required'),
+            ])
+            whole_warehouse = await service.page(db, UUID(run['id']), 0, 50, 'all')
+            foreign, *_, variant = whole_warehouse['items']
+            self.assertEqual((foreign['code'], foreign['status'], foreign['product_id']), ('FOREIGN', 'outside_scope', None))
+            self.assertEqual((variant['status'], variant['product_id']), ('ready', self.products['SKU-A']))
+            self.assertEqual(await db.scalar(select(func.count()).select_from(StockMovement)), 0)
+
+    async def test_matches_old_variant_code_by_recent_unique_catalogue_barcode_and_unchanged_parent(self):
+        ean_a, ean_b = '4006381333931', '5901234123457'
+        source = [dict(code=code, parent_code=parent, ean=ean, reasons=[]) for code, parent, ean in (
+            ('LEGACY-A', 'MODEL', ean_a), ('MODEL', '', ean_a),
+            ('LEGACY-B', 'DIFFERENT', ean_b),
+        )]
+        async with self.transaction() as db:
+            shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'xtrek'))
+            for code, ean, native_id in [('SKU-A', ean_a, '501'), ('SKU-B', ean_b, '502')]:
+                pid = self.products[code]
+                db.add(ProductIdentifier(product_id=pid, identifier_type=IdentifierType.ean, value=ean))
+                db.add(ShopProduct(shop_id=shop_id, product_id=pid, external_code=code,
+                                   external_product_id='201', external_variant_id=native_id, is_variant=True,
+                                   parent_code='MODEL'))
+            db.add(AtomerAvailabilityRun(id='snapshot-current', request_hash='snapshot', warehouse_id=self.warehouse_id,
+                trigger='daily', status='exported', source_fetched_at=fixture.NOW - timedelta(hours=1),
+                document={'source': source}))
+
+        codes = [('LEGACY-A', '1'), ('LEGACY-B', '1')]
+        names = {code: 'Fixture manufacturer | Variant' for code, _ in codes}
+        run = await self.prepare(codes, names=names)
+        async with self.transaction() as db:
+            page = await service.page(db, UUID(run['id']), 0, 50, 'scope')
+            linked, other = page['items']
+            self.assertEqual((linked['sku'], linked['status']), ('SKU-A', 'ready'))
+            self.assertEqual((other['sku'], other['reason']), (None, 'identity_missing'))
+            self.assertEqual(await db.scalar(select(func.count()).select_from(StockMovement)), 0)
+            snapshot = await db.get(AtomerAvailabilityRun, 'snapshot-current')
+            snapshot.document = {'source': source + [dict(code='OTHER-VARIANT', parent_code='MODEL', ean=ean_a)]}
+        duplicate = await self.prepare(codes, names=names)
+        self.assertEqual(duplicate['counts']['blocked'], 2)
+        outcome = await self.adopt(run)
+        self.assertEqual([(item['status'], item['error']) for item in outcome['items']],
+                         [('rejected', 'atomer_inventory_row_changed')])
+        async with self.transaction() as db:
+            snapshot = await db.get(AtomerAvailabilityRun, 'snapshot-current')
+            snapshot.document = {'source': source}
+            snapshot.source_fetched_at = fixture.NOW - timedelta(hours=25)
+            self.assertEqual(await db.scalar(select(func.count()).select_from(StockMovement)), 0)
+        stale = await self.prepare(codes, names=names)
+        self.assertEqual(stale['counts']['blocked'], 2)
 
     async def test_export_brand_and_exact_catalogue_link_recover_unclassified_cards_only(self):
         async with self.transaction() as db:
