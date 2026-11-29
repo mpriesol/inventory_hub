@@ -145,6 +145,39 @@ class InvoiceArchiveDatabaseTests(InvoiceDatabaseCase):
                                            {"id": first["id"]}), D("0.11"))
         self.assertEqual(await self.scalar("SELECT count(*) FROM invoice_payments"), 0)
 
+    async def test_structured_pdf_enrichment_and_regenerated_original_preserve_document_and_lines(self):
+        source = self.source(source_kind='upload', source_key='sha256:original')
+        source['lines'][0]['unit'] = None  # Original PDF archive projection before migration 062.
+        first = await self.ingest(source)
+        line_id = await self.scalar('SELECT id FROM uploaded_invoice_lines')
+        facts = {'parties': {'buyer': {'name': 'Synthetic company'}}, 'payment': {'variable_symbol': '001'}}
+        richer = {**source, 'metadata': {**source['metadata'], 'document_facts': facts}, 'lines': [
+            {**source['lines'][0], 'unit': 'pr', 'discount_percent': '25.00', 'unit_price_before_discount': '0.0400',
+             'source_facts': {'line_type': 'goods'}}]}
+        await self.ingest(richer)
+        # Exact replay through the supplier index must retain both the new
+        # facts and the existing line's matched product and database identity.
+        index = {**richer, 'source_kind': 'supplier', 'source_key': source['metadata']['invoice_number']}
+        adopted = await self.ingest(index)
+        regenerated = {**richer, 'source_key': 'sha256:regenerated', 'files': [
+            {'filename': 'emailed-copy.pdf', 'content': b'%PDF-1.4\nRegenerated source document\n%%EOF'}]}
+        second = await self.ingest(regenerated)
+        self.assertEqual((adopted['id'], second['id'], second['lines_count'], second['files_count']),
+                         (first['id'], first['id'], 1, 2))
+        async with self.sessions() as db:
+            detail = await routes.get_invoice_detail(first['id'], db)
+        self.assertEqual(detail['document_facts'], facts)
+        self.assertEqual([item['is_primary'] for item in detail['original_files']], [True, False])
+        self.assertEqual({item['sha256'] for item in detail['original_files']},
+                         {hashlib.sha256(item['content']).hexdigest() for item in source['files']+regenerated['files']})
+        line = detail['lines'][0]
+        self.assertEqual((line['id'], line['unit_price_before_discount'], line['discount_percent'], line['unit'],
+                          line['line_type'], line['matched_product_id']), (line_id, 0.04, 25, 'pr', 'goods', self.product_id))
+        with self.assertRaises(archive.InvoiceArchiveError):
+            await self.ingest({**regenerated, 'metadata': {**richer['metadata'], 'document_facts': {'order_number': 'different'}}})
+        self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_files'), 2)
+        await self.assert_no_inventory_effects()
+
     async def test_accountant_bundle_keeps_original_versions_and_current_source_settlement(self):
         source = self.source()
         first = await self.ingest(source)
@@ -616,11 +649,32 @@ class InvoiceUploadDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_files'), 0)
         await self.assert_no_inventory_effects()
 
+    async def test_historical_upload_preserves_unknown_settlement_and_explicit_payments_on_replay(self):
+        response = await self.upload(historical_import='true')
+        self.assertEqual(response.status_code, 200, response.text)
+        identifier = response.json()['id']
+        detail = (await self.client.get(f'/invoices/{identifier}')).json()['finance']
+        self.assertEqual((detail['status'], detail['outstanding_amount'], detail['is_overdue']), ('unknown', None, False))
+        replay = await self.upload(legacy=True)
+        self.assertEqual(replay.json()['id'], identifier)
+        self.assertFalse(await self.scalar('SELECT payment_assumed_unpaid FROM uploaded_invoices'))
+        async with self.sessions() as db:
+            await db.execute(text("""INSERT INTO invoice_payments(invoice_id,kind,amount,currency,actor)
+                VALUES(:id,'payment',0.05,'EUR','synthetic')"""), {'id': identifier})
+            await db.commit()
+        replay = await self.client.post('/suppliers/sk-profi-bike/upload-invoice',
+            files={'file': ('regenerated-name.pdf', self.content)}, data={'historical_import': 'true'})
+        self.assertEqual(replay.status_code, 200, replay.text)
+        detail = (await self.client.get(f'/invoices/{identifier}')).json()['finance']
+        self.assertEqual((detail['status'], detail['paid_amount']), ('partial', '0.05'))
+        self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_payments'), 1)
+        await self.assert_no_inventory_effects()
+
     async def test_canonical_then_legacy_reuses_original_identity_and_verified_receiving_csv(self):
         first = await self.upload()
         self.assertEqual(first.status_code, 200, first.text)
         saved = first.json()
-        self.assertEqual(saved['archive'], {'status': 'completed', 'id': saved['id']})
+        self.assertEqual(saved['archive'], {'status': 'completed', 'id': saved['id'], 'replayed': False})
         self.assertEqual(saved['processing']['status'], 'complete')
         self.assertTrue(saved['processing']['receiving_ready'])
         index_path = self.index_path()
@@ -778,6 +832,29 @@ class InvoiceUploadDatabaseTests(InvoiceDatabaseCase):
             with self.assertRaises(receiving_source.ReceivingSourceError):
                 receiving_source.load_source(self.data_root, 'northfinder', invoice.number, csv_path,
                                              receiving_db._parse_invoice_csv)
+        await self.assert_no_inventory_effects()
+
+    async def test_reparse_original_credit_archives_signed_lines_without_receiving_source(self):
+        from dataclasses import replace
+        invoice = nf.parse_invoice_pages(invoice_pages())
+        first = invoice.lines[0]
+        credit = replace(invoice, document_type='credit_note', source_facts={'referenced_invoice_numbers': ['MISSING']},
+                         net=-first.net, gross=-first.gross, vat=first.net-first.gross,
+                         lines=(replace(first, qty=-first.qty, price=-first.price, net=-first.net, gross=-first.gross),))
+        with patch.object(nf, 'parse_invoice_pdf', side_effect=nf.InvoiceParseError('No credit parser')):
+            initial = await self.upload(supplier='northfinder')
+        with patch.object(nf, 'parse_invoice_pdf', return_value=credit):
+            parsed = await self.upload(supplier='northfinder')
+            replay = await self.upload(supplier='northfinder')
+        self.assertEqual((initial.status_code, parsed.status_code, replay.status_code), (200, 200, 200))
+        self.assertEqual(parsed.json()['id'], initial.json()['id'])
+        self.assertEqual(replay.json()['processing'], {'status': 'complete', 'parsed_lines': 1, 'stored_lines': 1,
+                                                       'receiving_ready': False, 'issues': [], 'missing_fields': []})
+        self.assertEqual(parsed.json()['document_type'], 'credit_note')
+        self.assertEqual(await self.scalar('SELECT processing_status FROM uploaded_invoices'), 'processed_without_stock')
+        self.assertEqual(await self.scalar('SELECT total_price FROM uploaded_invoice_lines'), -first.net)
+        self.assertFalse(self.index_path('northfinder').exists())
+        self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_payments'), 0)
         await self.assert_no_inventory_effects()
 
     async def test_northfinder_pdf_completion_keeps_legacy_invoice_id_bytes_and_notes(self):

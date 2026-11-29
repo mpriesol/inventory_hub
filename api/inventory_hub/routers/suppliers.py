@@ -14,9 +14,9 @@ import hashlib
 import requests as _requests_module
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Annotated, Dict, Any, List, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile, File, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile, File, Form, Query, Request
 from inventory_hub.access import admin_access, operator_access
 from inventory_hub.database import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -679,12 +679,13 @@ async def upload_invoice(
     file: UploadFile = File(...),
     invoice_number: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_session),
+    historical_import: Annotated[bool, Form()] = False,
 ):
     """Compatibility URL, identical ingestion and privacy to canonical upload."""
     from inventory_hub.routers.invoices_unified import upload_invoice as canonical_upload
     return await canonical_upload(supplier_code=supplier, file=file, invoice_number=invoice_number,
         invoice_date=None, due_date=None, vat_included=True, service_issuer=None, service_total=None,
-        service_currency=None, db=db)
+        service_currency=None, historical_import=historical_import, db=db)
 
 
 from inventory_hub.routers.invoices_unified import InvoiceRoute

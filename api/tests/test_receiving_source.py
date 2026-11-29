@@ -55,6 +55,20 @@ class ReceivingSourceTests(TestCase):
             with self.subTest(column=column), self.assertRaises(source.ReceivingSourceError):
                 self.parse(f"SCM;QTY;PRICE;{column}\nA;1;100;{value}\n")
 
+    def test_credit_note_cannot_prepare_files_or_verify_a_preexisting_receipt_csv(self):
+        credit = SimpleNamespace(document_type='credit_note')
+        with self.assertRaises(skp.InvoiceParseError):
+            skp.save_receiving_invoice(b'credit', self.root, 'northfinder', parser=lambda _: credit)
+        self.assertFalse((self.root / 'suppliers').exists())
+        folder = 'suppliers/northfinder/invoices/'
+        self.write(folder + 'pdf/credit.pdf', b'credit')
+        path = self.write(folder + 'csv/credit.csv', 'SCM;QTY;PRICE\nA;1;10\n')
+        entry = {'number': 'credit', 'raw_path': 'invoices/pdf/credit.pdf', 'csv_path': 'invoices/csv/credit.csv'}
+        self.write(folder + 'index.latest.json', json.dumps([entry]))
+        with patch.object(source.invoice_pdf, 'parse_invoice_pdf', return_value=credit), self.assertRaises(source.ReceivingSourceError) as caught:
+            source.load_source(self.root, 'northfinder', 'credit', path, receiving._parse_invoice_csv)
+        self.assertEqual(caught.exception.code, 'invoice_credit_note_no_receiving')
+
     def test_zookee_original_proves_eur_net_and_csv_changes_are_blocked(self):
         saved = skp.save_receiving_invoice(pdf(isdoc()), self.root, "zookee", parser=zookee_invoice.parse_invoice_pdf)
         path = self.root / saved["csv_path"]

@@ -10,6 +10,8 @@ Sumy sa počítajú cez `Decimal`. Nové finančné API vracia desatinné reťaz
 
 Dobropis má vo finančnom prehľade záporný účinok bez ohľadu na to, či ho vystaviteľ zapísal kladnými alebo zápornými sumami. Pôvodné hodnoty zostávajú zachované. Vyrovnanie dobropisu zapisuje zápornú uhradenú sumu; vrátenie tohto vyrovnania má opačné znamienko. Zostatok je vedený samostatne pre každý doklad. Hub automaticky nezapočítava dobropis proti inej faktúre.
 
+Pri nákupnom dobropise detail zobrazí čísla pôvodných faktúr uvedené na doklade. Odkaz sa sprístupní, keď sa v databáze nájde práve jedna nákupná faktúra toho istého dodávateľa a vystaviteľa s príslušným číslom. Chýbajúca alebo nejednoznačná faktúra ostáva v detaile označená. Nové načítanie detailu zohľadní aj dodatočne nahraté faktúry. Dobropis je spracovaný bez skladu. Prípadné fyzické vrátenie tovaru a vyrovnanie pohľadávok sa evidujú osobitne.
+
 Prehľady, mesačný graf a rozdelenie podľa splatnosti oddeľujú jednotlivé meny a nákupné/predajné doklady. Bez výslovného kurzu sa nič neprepočítava. Spoločná skalárna suma je `null`, ak výber obsahuje viac mien alebo neznámu menu. `unknown_amount_count` a `unknown_outstanding_count` označujú neúplné finančné údaje; súčet príslušnej skupiny je vtedy neznámy. Dobropisy znižujú čistý súčet v danej mene, nemenia však stav úhrady inej faktúry.
 
 ## Záznamy platieb

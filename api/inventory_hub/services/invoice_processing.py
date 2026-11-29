@@ -95,6 +95,8 @@ def _snapshot(row, receipts):
 
 def _blockers(row, snapshot, action):
     if action in ('process_without_stock', 'reopen'):
+        if row.get('document_type') == 'credit_note' and row['direction'] == 'purchase':
+            return ['invoice_credit_note_no_receiving']
         if row.get('is_service_invoice'):
             return ['invoice_processing_service_fixed']
         if row['direction'] != 'purchase':
@@ -243,7 +245,7 @@ async def assert_receiving_allowed(db, supplier_id, invoice_number, session_id=N
         {'supplier': supplier_id, 'number': invoice_number})
     if source_action == 'archive':
         raise InvoiceProcessingError('invoice_source_archived')
-    rows = (await db.execute(text('''SELECT ui.id,ui.archived_at,ui.processing_status
+    rows = (await db.execute(text('''SELECT ui.id,ui.archived_at,ui.processing_status,ui.document_type
         FROM uploaded_invoices ui WHERE ui.direction='purchase' AND ui.supplier_id=:supplier
           AND (ui.receiving_session_id=CAST(:session AS bigint) OR ui.invoice_number=:number OR ui.source_key=:number
             OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(ui.source_data->'index_candidates')='array'
@@ -252,6 +254,8 @@ async def assert_receiving_allowed(db, supplier_id, invoice_number, session_id=N
         ORDER BY ui.id FOR UPDATE'''), {'supplier': supplier_id, 'session': session_id, 'number': invoice_number})).mappings().all()
     if any(row['archived_at'] is not None for row in rows):
         raise InvoiceProcessingError('invoice_archived')
+    if any(row['document_type'] == 'credit_note' for row in rows):
+        raise InvoiceProcessingError('invoice_credit_note_no_receiving')
     if any(row['processing_status'] == 'processed_without_stock' for row in rows):
         raise InvoiceProcessingError('invoice_processed_without_stock')
 

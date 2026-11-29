@@ -87,6 +87,56 @@ class NorthfinderPdfTests(unittest.TestCase):
             with self.assertRaises(adapter.InvoiceParseError):
                 adapter.parse_invoice_pages([first, invalid])
 
+    def test_signed_credit_has_all_references_and_no_receiving_projection(self):
+        goods = '990001-101-101  Fixture product  -1 pr  32,90  0,0%  - 32,90  23%  - 32,90  - 40,47 EUR'
+        page = _page(goods, 1, 1, totals=('- 32,90', '- 7,57', '- 40,47')).replace(
+            'FAKTÚRA VYSTAVENÁ č. - INVOICE no.:', 'DOBROPIS č.').replace(
+            HEADER, 'Dobropis k faktúre č.: 9900101\n' + HEADER).replace(
+            'Zaúčtovanie / Posting', 'Zaúčtovanie / Posting\n1  Dobropis k fa 9900102, 9900101')
+        invoice = adapter.parse_invoice_pages([page])
+        self.assertEqual(invoice.document_type, 'credit_note')
+        self.assertEqual(invoice.referenced_invoice_numbers, ('9900101', '9900102'))
+        self.assertEqual(invoice.receiving_lines, ())
+        line, = invoice.lines
+        self.assertEqual((line.qty, line.price, line.net, line.unit), (D('-1'), D('-32.90'), D('-32.90'), 'pr'))
+        self.assertEqual(line.unit_price_before_discount, D('32.90'))
+        for invalid in (page.replace('-1 pr', '1 pr'), page.replace('DOBROPIS č.', 'FAKTÚRA VYSTAVENÁ č.'),
+                        page.replace(' - 32,90  23%', ' 32,90  23%')):
+            with self.assertRaises(adapter.InvoiceParseError):
+                adapter.parse_invoice_pages([invalid])
+
+    def test_recognizes_continuation_only_within_description_column(self):
+        goods = FIRST + '\n' + ' ' * FIRST.index('Synthetic') + 'Model name'
+        page = _page(goods, 1, 1, totals=('36,00', '8,28', '44,28'))
+        invoice = adapter.parse_invoice_pages([page])
+        self.assertTrue(invoice.lines[0].title.endswith(' M Model name'))
+        self.assertEqual(invoice.lines[0].discount_percent, D('10.0'))
+        self.assertIsNone(invoice.lines[0].unit)
+        for invalid in (page.replace('Model name', '0,00 EUR'), page.replace('Model name', 'M' * 90)):
+            with self.assertRaises(adapter.InvoiceParseError):
+                adapter.parse_invoice_pages([invalid])
+
+    def test_recognizes_extended_rounding_only_if_discount_and_printed_total_agree(self):
+        goods = '990001-101-102  Fixture  2 ks  10,70  5%  10,17  23%  20,33  25,01 EUR'
+        page = _page(goods, 1, 1, totals=('20,33', '4,68', '25,01'))
+        line, = adapter.parse_invoice_pages([page]).receiving_lines
+        self.assertEqual((line.price, line.net), (D('10.17'), D('20.33')))
+        for invalid in (page.replace('5%', '4%'), page.replace('10,17', '10,18')):
+            with self.assertRaises(adapter.InvoiceParseError):
+                adapter.parse_invoice_pages([invalid])
+
+    def test_unsigned_discount_printed_net_is_preserved_and_deducted_only_from_finance(self):
+        deduction = 'ART00930  Zľava - Discount  1 ks  8,00  0,0%  8,00  23%  8,00  - 9,84 EUR'
+        page = _page(FIRST + '\n' + deduction, 1, 1, totals=('28,00', '6,44', '34,44'))
+        invoice = adapter.parse_invoice_pages([page])
+        discount = invoice.lines[-1]
+        self.assertEqual((discount.price, discount.net, discount.source_facts['printed_line_total_without_vat']),
+                         (D('8.00'), D('-8.00'), '8.00'))
+        self.assertEqual([line.price for line in invoice.receiving_lines], [D('18.00')])
+        for invalid in (page.replace('ART00930', 'ART00784'), page.replace('- 9,84', '9,84')):
+            with self.assertRaises(adapter.InvoiceParseError):
+                adapter.parse_invoice_pages([invalid])
+
     def test_invoice_rounding_by_tax_rate_is_supported(self):
         goods = '\n'.join(f'990001-101-{i}  Fixture  1  0,02  0%  0,02  23%  0,02  0,02 EUR' for i in range(2))
         parsed = adapter.parse_invoice_pages([_page(goods, 1, 1, totals=('0,04', '0,01', '0,05'))])
@@ -101,6 +151,17 @@ class NorthfinderPdfTests(unittest.TestCase):
         for index, pages in enumerate(bad):
             with self.subTest(case=index), self.assertRaises(adapter.InvoiceParseError):
                 adapter.parse_invoice_pages(pages)
+
+    def test_checks_printed_goods_quantity_and_vat_breakdown(self):
+        page = _page(FIRST + '\n' + SECOND + '\n' + CHARGES, 1, 1, totals=('57,99', '13,34', '71,33'))
+        page = page.replace('Celkom / Total:  3', 'Celkom / Total:  3  71,33 EUR  71,33 EUR')
+        page = page.replace('CELKOM / TOTAL', 'základná 23%  57,99  13,34  71,33\nCELKOM / TOTAL')
+        parsed = adapter.parse_invoice_pages([page])
+        self.assertEqual(len(parsed.lines), 4)
+        for invalid in (page.replace('Total:  3', 'Total:  4'), page.replace('základná 23%', 'základná 20%'),
+                        page.replace('57,99  13,34  71,33\nCELKOM', '57,99  13,33  71,32\nCELKOM')):
+            with self.assertRaises(adapter.InvoiceParseError):
+                adapter.parse_invoice_pages([invalid])
 
     def test_existing_pdf_receiving_source_survives_b2b_refresh(self):
         invoice = adapter.parse_invoice_pages(invoice_pages())

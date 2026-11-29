@@ -45,8 +45,18 @@ def _digest(value):
 
 def source_hash(metadata, lines):
     """Source payment observations and resolved local links are not invoice facts."""
-    header = metadata.model_dump(mode='json', exclude={'source_payment_status', 'source_paid_amount', 'source_paid_at', 'source_paid_date'})
-    rows = [row.model_dump(mode='json', exclude={'matched_product_id', 'matched_supplier_product_id', 'match_evidence'}) for row in lines]
+    header = metadata.model_dump(mode='json', exclude={'source_payment_status', 'source_paid_amount', 'source_paid_at',
+                                                       'source_paid_date', 'document_facts'})
+    if metadata.document_facts:
+        header['document_facts'] = metadata.document_facts
+    # Keep already-deployed hashes for sources which never supplied these fields.
+    rows = []
+    for row in lines:
+        values = row.model_dump(mode='json', exclude={'matched_product_id', 'matched_supplier_product_id', 'match_evidence'})
+        for key in ('unit_price_before_discount', 'discount_percent', 'source_facts'):
+            if values[key] is None or values[key] == {}:
+                del values[key]
+        rows.append(values)
     return _digest([header, rows])
 
 
@@ -140,7 +150,7 @@ async def _resolved_lines(db, lines, supplier_id):
     return result
 
 
-async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=None):
+async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=None, *, verified_pdf_hash=None):
     if supplier_id is None:
         return None
     paths = [path for item in files for path in (item['original_path'], item['file_path']) if path]
@@ -159,7 +169,12 @@ async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=
     for row in rows:
         try:
             path = stored_document_path(settings.INVENTORY_DATA_ROOT, row['file_path'])
-            if hashlib.sha256(_bytes(path)).hexdigest() in incoming:
+            original_hash = hashlib.sha256(_bytes(path)).hexdigest()
+            same_facts = (verified_pdf_hash and verified_pdf_hash == row['source_hash'] and row['file_type'] == 'pdf'
+                          and row['invoice_number'] == header.invoice_number and row['document_type'] == header.document_type)
+            if original_hash in incoming or same_facts and await db.scalar(text('''SELECT EXISTS(
+                SELECT 1 FROM invoice_files WHERE invoice_id=:id AND role='original' AND sha256=:hash)'''),
+                {'id': row['id'], 'hash': original_hash}):
                 proven.append(row)
         except (HTTPException, OSError, InvoiceArchiveError):
             continue
@@ -182,6 +197,37 @@ async def source_is_archived(db, supplier_id, source_key):
     return action == 'archive'
 
 
+async def _enrich_parsed_pdf(db, row, header, lines, stored, fingerprint):
+    # Before the parser retained source details its PDF-to-archive projection
+    # had no printed unit, price before discount, or line/document details.
+    # Match that *entire* historical projection and the canonical original.
+    legacy = [line.model_copy(update={'unit': None, 'unit_price_before_discount': None, 'discount_percent': None,
+                                      'source_facts': {}}) for line in lines]
+    if (not header.document_facts or row['document_facts'] or row['file_type'] != 'pdf'
+            or row['source_hash'] != source_hash(header.model_copy(update={'document_facts': {}}), legacy)):
+        raise InvoiceArchiveError('invoice_source_changed')
+    path = stored_document_path(settings.INVENTORY_DATA_ROOT, row['file_path'])
+    primary_hash = hashlib.sha256(_bytes(path)).hexdigest()
+    if not any(item['role'] == 'original' and item['sha256'] == primary_hash for item in stored):
+        raise InvoiceArchiveError('invoice_source_changed')
+    count = await db.scalar(text('SELECT count(*) FROM uploaded_invoice_lines WHERE invoice_id=:id'), {'id': row['id']})
+    if count != len(lines):
+        raise InvoiceArchiveError('invoice_archive_existing_lines')
+    for line in lines:
+        enriched = await db.scalar(text('''UPDATE uploaded_invoice_lines SET unit=:unit,
+            discount_percent=:discount_percent,unit_price_before_discount=:unit_price_before_discount,
+            raw_data=COALESCE(raw_data,'{}'::jsonb) || CAST(:details AS jsonb)
+            WHERE invoice_id=:id AND line_number=:line_number AND (unit IS NULL OR unit=:unit)
+              AND (discount_percent IS NULL OR discount_percent=:discount_percent)
+              AND (unit_price_before_discount IS NULL OR unit_price_before_discount=:unit_price_before_discount)
+            RETURNING id'''), {**line.model_dump(), 'id': row['id'],
+                'details': _json(line.model_dump(include={'unit','unit_price_before_discount','discount_percent','source_facts'}))})
+        if enriched is None:
+            raise InvoiceArchiveError('invoice_archive_existing_lines')
+    await db.execute(text('''UPDATE uploaded_invoices SET document_facts=CAST(:details AS jsonb),source_hash=:hash
+        WHERE id=:id'''), {'details': _json(header.document_facts), 'hash': fingerprint, 'id': row['id']})
+
+
 async def _complete_unparsed_pdf(db, row, header, stored, fingerprint, source_key, actor):
     """Fill missing facts only on the same original, before any receiving."""
     old_number = row['invoice_number']
@@ -189,9 +235,10 @@ async def _complete_unparsed_pdf(db, row, header, stored, fingerprint, source_ke
     filename_stem = Path(row['original_filename']).stem
     supplier_original = row['source_kind'] == 'supplier'
     allowed_keys = (None, header.invoice_number, filename_stem) if supplier_original else (None, source_key)
+    classifying_credit = row['document_type'] == 'invoice' and header.document_type == 'credit_note'
     if (row['archived_at'] is not None or row['processing_status'] != 'unprocessed'
             or row['receiving_session_id'] is not None or row['source_kind'] not in ('upload', 'supplier')
-            or row['document_type'] != header.document_type or row['file_type'] != 'pdf'
+            or (row['document_type'] != header.document_type and not classifying_credit) or row['file_type'] != 'pdf'
             or old_key not in allowed_keys or old_number not in (None, header.invoice_number, filename_stem)):
         raise InvoiceArchiveError('invoice_reparse_conflict')
     if supplier_original and await source_is_archived(db, row['supplier_id'], old_key):
@@ -205,6 +252,8 @@ async def _complete_unparsed_pdf(db, row, header, stored, fingerprint, source_ke
         raise InvoiceArchiveError('invoice_reparse_conflict')
     conflicts = await db.scalar(text('''SELECT
         EXISTS(SELECT 1 FROM uploaded_invoice_lines WHERE invoice_id=:id)
+        OR (CAST(:credit AS boolean) AND (EXISTS(SELECT 1 FROM invoice_payments WHERE invoice_id=:id)
+            OR CAST(:revision AS bigint) <> 0))
         OR (EXISTS(SELECT 1 FROM invoice_files WHERE invoice_id=:id AND role='original')
             AND NOT EXISTS(SELECT 1 FROM invoice_files WHERE invoice_id=:id AND role='original' AND sha256=:sha256))
         OR EXISTS(SELECT 1 FROM receiving_sessions WHERE supplier_id=:supplier
@@ -212,7 +261,8 @@ async def _complete_unparsed_pdf(db, row, header, stored, fingerprint, source_ke
         OR EXISTS(SELECT 1 FROM uploaded_invoices WHERE supplier_id=:supplier AND direction='purchase'
             AND id<>:id AND (invoice_number=:number OR source_key=:number))'''),
         {'id': row['id'], 'supplier': row['supplier_id'], 'number': header.invoice_number,
-         'old_number': old_number, 'old_key': old_key, 'sha256': stored[0]['sha256']})
+         'old_number': old_number, 'old_key': old_key, 'sha256': stored[0]['sha256'],
+         'credit': classifying_credit, 'revision': row['payment_revision']})
     if conflicts:
         raise InvoiceArchiveError('invoice_reparse_conflict')
     # Supplier reconciliation uses the printed number as its canonical key.
@@ -224,9 +274,11 @@ async def _complete_unparsed_pdf(db, row, header, stored, fingerprint, source_ke
         source_data=source_data || CAST(:audit AS jsonb), invoice_number=:invoice_number,invoice_date=:invoice_date,
         due_date=:due_date,currency=:currency,total_amount=:total_amount,total_without_vat=:total_without_vat,
         vat_amount=:vat_amount,total_with_vat=:total_with_vat,vat_included=false,is_parsed=true,
+        document_facts=CAST(:details AS jsonb),document_type=:document_type,
+        processing_status=CASE WHEN CAST(:document_type AS varchar)='credit_note' THEN 'processed_without_stock' ELSE processing_status END,
         parse_error=NULL,payment_revision=payment_revision+1,source_seen_at=NOW(),updated_at=NOW() WHERE id=:id'''),
         {**header.model_dump(), 'id': row['id'], 'key': archive_key, 'hash': fingerprint,
-         'audit': _json({'pdf_parse_completion': audit})})
+         'audit': _json({'pdf_parse_completion': audit}), 'details': _json(header.document_facts)})
     return archive_key
 
 
@@ -269,8 +321,6 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
     existing = (await db.execute(text(f'''SELECT * FROM uploaded_invoices WHERE direction=:direction
         AND source_kind=:kind AND {column}=:owner AND source_key=:key FOR UPDATE'''),
         {'direction': direction, 'kind': source_kind, 'owner': owner_id, 'key': source_key})).mappings().first()
-    if existing and existing['source_hash'] != fingerprint and (existing['is_parsed'] or not complete_unparsed_pdf):
-        raise InvoiceArchiveError('invoice_source_changed')
     if service_invoice and existing is None and header.invoice_number:
         duplicate = await db.scalar(text('''SELECT id FROM uploaded_invoices
             WHERE is_service_invoice AND issuer_key=:issuer AND invoice_number=:number'''),
@@ -282,13 +332,25 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
     stored.sort(key=lambda row: (row['role'] != 'original', row['file_type'] != 'pdf'))
     # A shop may regenerate the PDF after a payment stamp. The commercial hash
     # must still match; keep both observed originals and retain the first primary.
-    adopted = await _legacy_candidate(db, supplier_id, header, stored, source_kind, issuer) if existing is None else None
-    preserve_source = bool(adopted and source_kind == 'upload' and adopted['source_kind'] != 'upload'
-                           and adopted['source_key'] is not None)
+    verified_facts = bool(direction == 'purchase' and header.document_facts and parsed and
+                          any(item['role'] == 'original' and item['file_type'] == 'pdf' for item in stored))
+    adopted = await _legacy_candidate(db, supplier_id, header, stored, source_kind, issuer,
+                                      verified_pdf_hash=fingerprint if verified_facts else None) if existing is None else None
+    # A regenerated attachment with the same validated document belongs to the
+    # first upload even before the supplier-index worker adopts its source key.
+    preserve_source = bool(adopted and source_kind == 'upload' and adopted['source_key'] is not None
+                           and (adopted['source_kind'] != 'upload' or verified_facts and adopted['is_parsed']))
     identity = existing or adopted
     if expected_id is not None and (identity is None or identity['id'] != expected_id):
         raise InvoiceArchiveError('invoice_reparse_conflict')
     completing = bool(identity and not identity['is_parsed'] and complete_unparsed_pdf)
+    enriched = False
+    if identity and identity['source_hash'] != fingerprint and not completing:
+        if identity['is_parsed'] and verified_facts:
+            await _enrich_parsed_pdf(db, identity, header, parsed, stored, fingerprint)
+            enriched = True
+        elif existing or preserve_source and verified_facts:
+            raise InvoiceArchiveError('invoice_source_changed')
     result_key = identity['source_key'] if preserve_source else source_key
     if completing:
         if not parsed or len(stored) != 1 or stored[0]['file_type'] != 'pdf':
@@ -299,18 +361,20 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
         values = {**header.model_dump(exclude={'parse_error'}), 'supplier': supplier_id, 'shop': shop_id,
             'direction': direction, 'kind': source_kind, 'key': source_key, 'hash': fingerprint,
             'issuer_name': issuer_name, 'issuer_key': issuer, 'service_invoice': service_invoice,
-            'processing_status': 'processed_without_stock' if service_invoice else 'unprocessed',
+            'processing_status': 'processed_without_stock' if service_invoice or
+                direction == 'purchase' and header.document_type == 'credit_note' else 'unprocessed',
+            'details': _json(header.document_facts),
             'data': _json(source_data or {}), 'filename': primary.get('filename', ''),
             'stored_name': _digest([source_kind, source_key]) + '-' + (Path(primary.get('file_path', '')).name or 'metadata'),
             'path': primary.get('file_path', ''),
             'file_type': primary.get('file_type'), 'size': primary.get('size_bytes'), 'actor': actor,
             'parsed': bool(parsed), 'parse_error': header.parse_error, 'count': len(parsed)}
         identifier = await db.scalar(text('''INSERT INTO uploaded_invoices
-          (supplier_id,shop_id,direction,source_kind,source_key,source_hash,source_data,source_seen_at,
+          (supplier_id,shop_id,direction,source_kind,source_key,source_hash,source_data,source_seen_at,document_facts,
            document_type,invoice_number,invoice_date,due_date,currency,total_amount,total_without_vat,vat_amount,total_with_vat,
            issuer_name,issuer_key,is_service_invoice,processing_status,source_payment_status,source_paid_amount,source_paid_at,source_paid_date,original_filename,stored_filename,file_path,
            file_type,file_size_bytes,uploaded_by,is_parsed,parse_error,items_count,vat_rate,vat_included)
-          VALUES (:supplier,:shop,:direction,:kind,:key,:hash,CAST(:data AS jsonb),NOW(),
+          VALUES (:supplier,:shop,:direction,:kind,:key,:hash,CAST(:data AS jsonb),NOW(),CAST(:details AS jsonb),
            :document_type,:invoice_number,:invoice_date,:due_date,:currency,:total_amount,:total_without_vat,:vat_amount,:total_with_vat,
            :issuer_name,:issuer_key,:service_invoice,:processing_status,:source_payment_status,:source_paid_amount,:source_paid_at,:source_paid_date,:filename,:stored_name,:path,
            :file_type,:size,:actor,:parsed,:parse_error,:count,NULL,NULL) RETURNING id'''), values)
@@ -324,15 +388,20 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
             completion = (adopted['source_data'] or {}).get('pdf_parse_completion')
             if completion:
                 data['pdf_parse_completion'] = completion
+            selections = (adopted['source_data'] or {}).get('due_date_selections')
+            if selections:
+                data['due_date_selections'] = selections
             await db.execute(text('''UPDATE uploaded_invoices SET source_kind=:kind,source_key=:key,
-                source_hash=:hash,source_data=CAST(:data AS jsonb),document_type=:document_type,
+                source_hash=:hash,source_data=CAST(:data AS jsonb),document_facts=CAST(:details AS jsonb),document_type=:document_type,
                 invoice_number=:invoice_number,invoice_date=COALESCE(:invoice_date,invoice_date),
                 due_date=COALESCE(:due_date,due_date),currency=COALESCE(:currency,currency),
                 total_amount=COALESCE(:total_amount,total_amount),total_without_vat=COALESCE(:total_without_vat,total_without_vat),
                 vat_amount=COALESCE(:vat_amount,vat_amount),total_with_vat=COALESCE(:total_with_vat,total_with_vat),
                 is_parsed=:parsed,parse_error=:parse_error,items_count=:count WHERE id=:id'''),
                 {**header.model_dump(), 'id': identifier, 'kind': source_kind, 'key': source_key,
-                 'hash': fingerprint, 'data': _json(data), 'parsed': bool(parsed), 'count': len(parsed)})
+                 'hash': fingerprint, 'data': _json(data), 'details': _json(header.document_facts),
+                 'due_date': adopted['due_date'] if selections else header.due_date,
+                 'parsed': bool(parsed), 'count': len(parsed)})
     # Refresh observations independently of document facts and the manual ledger.
     if not preserve_source and not completing:
         await db.execute(text('''UPDATE uploaded_invoices SET source_seen_at=NOW(),
@@ -352,7 +421,7 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
         {'id': identifier})) if adopted else 0
     # Promote a parsed upload to its supplier source key only with the same
     # original bytes (proved above), source facts and exact number of rows.
-    retain_adopted_lines = bool(adopted_lines and adopted['source_hash'] == fingerprint
+    retain_adopted_lines = bool(adopted_lines and (enriched or adopted['source_hash'] == fingerprint)
                                and adopted_lines == len(parsed))
     if completing or existing is None and not preserve_source:
         if adopted_lines and not retain_adopted_lines:
@@ -360,9 +429,9 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
         for line in ([] if retain_adopted_lines else await _resolved_lines(db, parsed, supplier_id)):
             await db.execute(text('''INSERT INTO uploaded_invoice_lines
                 (invoice_id,line_number,source_line_key,ean,barcode_values,supplier_sku,product_name,quantity,unit,
-                 unit_price,total_price,vat_rate,unit_price_with_vat,total_price_with_vat,matched_product_id,matched_supplier_product_id,raw_data)
+                 unit_price,unit_price_before_discount,discount_percent,total_price,vat_rate,unit_price_with_vat,total_price_with_vat,matched_product_id,matched_supplier_product_id,raw_data)
                 VALUES(:invoice,:line_number,:source_line_key,:ean,CAST(:barcode_values AS text[]),:supplier_sku,:product_name,:quantity,:unit,
-                 :unit_price,:total_price,:vat_rate,:unit_price_with_vat,:total_price_with_vat,:matched_product_id,:matched_supplier_product_id,CAST(:raw_data AS jsonb))'''),
+                 :unit_price,:unit_price_before_discount,:discount_percent,:total_price,:vat_rate,:unit_price_with_vat,:total_price_with_vat,:matched_product_id,:matched_supplier_product_id,CAST(:raw_data AS jsonb))'''),
                 {**line, 'invoice': identifier, 'raw_data': _json({key: value for key, value in line.items() if key not in
                     ('matched_product_id', 'matched_supplier_product_id', 'barcode_values')})})
     if completing:
@@ -461,6 +530,16 @@ def _parsed_pdf(supplier, content):
     lines = [{'line_number': row.number, 'supplier_sku': row.sku or None, 'product_name': row.title,
         'quantity': row.qty, 'unit_price': row.price, 'ean': row.ean or None, 'vat_rate': row.vat,
         'total_price': row.net, 'total_price_with_vat': row.gross} for row in parsed.lines]
+    if getattr(parsed, 'source_facts', None):
+        metadata['document_facts'] = parsed.source_facts
+    if getattr(parsed, 'document_type', 'invoice') != 'invoice':
+        metadata['document_type'] = parsed.document_type
+    for values, row in zip(lines, parsed.lines):
+        for key in ('unit', 'unit_price_before_discount', 'discount_percent', 'source_facts'):
+            if (value := getattr(row, key, None)) is not None:
+                values[key] = value
+        if (line_type := getattr(row, 'line_type', None)) is not None:
+            values['source_facts'] = {**values.get('source_facts', {}), 'line_type': line_type}
     if supplier == 'vavrys':
         metadata.update(issuer_name=parsed.issuer, issuer_document_key=parsed.key)
     return metadata, lines

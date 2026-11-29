@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next';
 
 const sourceCodes = new Set([
-  'receiving_source_unverified', 'receiving_source_currency_unsupported',
+  'invoice_credit_note_no_receiving', 'receiving_source_unverified', 'receiving_source_currency_unsupported',
   'receiving_source_vat_unverified', 'receiving_source_changed',
   'receiving_source_duplicate', 'receiving_csv_invalid',
   'receiving_direct_csv_unsupported', 'receiving_spreadsheet_supplier_unsupported',

@@ -18,18 +18,20 @@ from inventory_hub.routers import invoices_unified as routes
 from inventory_hub.services import invoice_archive as archive
 from inventory_hub.services import invoice_calendar, invoice_finance as finance
 from inventory_hub.services import invoice_processing as service
+from inventory_hub.services.invoice_issuers import related_purchase_invoices
 
 
 @unittest.skipUnless(TEST_URL, DATABASE_REQUIRED)
 class InvoiceProcessingDatabaseTests(InvoiceDatabaseCase):
-    async def invoice(self, *, direction='purchase', paid=None, source_data=None):
+    async def invoice(self, *, direction='purchase', paid=None, source_data=None, number=None,
+                      document_type='invoice', issuer_name=None, supplier_id=None):
         source = dict(direction=direction, source_kind='supplier' if direction == 'purchase' else 'shop',
             source_key=uuid4().hex,
-            metadata=dict(invoice_number='DOC-' + uuid4().hex, invoice_date='2026-01-01',
+            metadata=dict(invoice_number=number or 'DOC-' + uuid4().hex, document_type=document_type, invoice_date='2026-01-01',
                           due_date='2026-01-15', currency='EUR', total_with_vat='100.00', source_paid_amount=paid),
             files=[dict(filename='original.pdf', content=b'%PDF-1.4\nSynthetic original\n%%EOF', role='original', file_type='pdf')],
-            source_data=source_data or {})
-        source['supplier_id' if direction == 'purchase' else 'shop_id'] = self.supplier_id if direction == 'purchase' else self.shop_id
+            source_data=source_data or {}, issuer_name=issuer_name)
+        source['supplier_id' if direction == 'purchase' else 'shop_id'] = (supplier_id or self.supplier_id) if direction == 'purchase' else self.shop_id
         async with self.sessions() as db:
             result = await archive.ingest_invoice(db, **source)
             await db.commit()
@@ -132,6 +134,34 @@ class InvoiceProcessingDatabaseTests(InvoiceDatabaseCase):
                 await self.apply(target, changed)
             self.assertEqual(error.exception.code, 'invoice_processing_request_conflict')
         self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_processing_operations'), 2)
+
+    async def test_supplier_credit_remains_financial_and_references_only_exact_owner_documents(self):
+        credit_id, credit = await self.invoice(document_type='credit_note', issuer_name='Fixture SK')
+        credit_no = credit['metadata']['invoice_number']
+        await self.expect_preview_error('invoice_credit_note_no_receiving', credit_id, 'reopen')
+        await self.expect_preview_error('invoice_credit_note_no_receiving', credit_id, 'process_without_stock')
+        async with self.sessions() as db:
+            with self.assertRaises(service.InvoiceProcessingError) as error:
+                await service.assert_receiving_allowed(db, self.supplier_id, credit_no)
+            self.assertEqual(error.exception.code, 'invoice_credit_note_no_receiving')
+            await service.assert_receiving_allowed(db, self.other_supplier_id, credit_no)
+            row = (await db.execute(text("SELECT * FROM uploaded_invoices WHERE id=:id"), {'id': credit_id})).mappings().one()
+
+        numbers = ['ORIG-A', 'ORIG-B', 'ORIG-C', credit_no]
+        await self.invoice(number=numbers[0], issuer_name='Fixture CZ')
+        await self.invoice(number=numbers[0], issuer_name='Fixture SK', supplier_id=self.other_supplier_id)
+        original, _ = await self.invoice(number=numbers[1], issuer_name='Fixture SK')
+        for _ in range(2):
+            await self.invoice(number=numbers[2], issuer_name='Fixture SK')
+        async with self.sessions() as db:
+            refs = await related_purchase_invoices(db, row, numbers)
+        self.assertEqual([(item['invoice_number'], item['status'], item['invoice_id']) for item in refs], [
+            (numbers[0], 'missing', None), (numbers[1], 'matched', original),
+            (numbers[2], 'ambiguous', None), (credit_no, 'missing', None)])
+        late, _ = await self.invoice(number=numbers[0], issuer_name='Fixture SK')
+        async with self.sessions() as db:
+            self.assertEqual((await related_purchase_invoices(db, row, numbers))[0]['invoice_id'], late)
+        await self.assert_no_inventory_effects()
 
     async def test_concurrent_same_request_is_once_and_distinct_requests_have_one_cas_winner(self):
         identifier, _ = await self.invoice()

@@ -133,7 +133,12 @@ global.fetch = async (path, init = {}) => {
     if (uploadNumberRequired && !body.get('invoice_number')) return failure(422,'invoice_number_required_for_receiving');
     const file = body.get('file'), supplier = body.get('supplier_code');
     if (!supplier && file.name === 'two.pdf') return failure(422, 'invoice_supplier_required');
-    uploadedFiles.push({ file, supplier, invoice_number:body.get('invoice_number') });
+    uploadedFiles.push({ file, supplier, invoice_number:body.get('invoice_number'), historical:body.get('historical_import') });
+    if (file.name === 'alternate.pdf') return reply({ id: 96, invoice_number: 'FA-96', supplier_code: 'fixture-vendor',
+      archive: { id: 96, status: 'completed', replayed: true },
+      processing: { status: 'complete', receiving_ready: false, alternate_print: true, comparison: { status: 'due_date_conflict' } } });
+    if (file.name === 'credit.pdf') return reply({ id: 96, invoice_number: 'CN-96', supplier_code: 'fixture-vendor', document_type: 'credit_note',
+      archive: { id: 96, status: 'completed', replayed: true }, processing: { status: 'complete', parsed_lines: 1, stored_lines: 1, receiving_ready: false, issues: [], missing_fields: [] } });
     return reply({ id:19+uploadedFiles.length, invoice_number:body.get('invoice_number'),
       supplier_code:supplier || (file.name === 'three.pdf' ? 'fixture-vendor' : 'northfinder'),
       processing:{status:'partial',parsed_lines:0,stored_lines:0,receiving_ready:false,issues:['invoice_parser_unavailable'],missing_fields:['invoice_number']} });
@@ -141,6 +146,13 @@ global.fetch = async (path, init = {}) => {
   if (url.pathname === '/api/suppliers/northfinder/invoices/refresh') {
     assert.equal(init.method, 'POST');
     return reply({ ok: false, downloaded: 0, skipped: 0, failed: 0, errors: ['Cloudflare Turnstile'], archive: { status: 'completed' } });
+  }
+  if (url.pathname === '/api/invoices/96/files/2/use-due-date') {
+    const doc = invoices.get(96);
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(body, { expected_due_date: doc.due_date });
+    doc.due_date = doc.original_files[1].comparison.incoming_due_date;
+    return reply({ due_date: doc.due_date });
   }
   if (url.pathname === '/api/invoices/15/reparse-northfinder-pdf') {
     assert.equal(init.method, 'POST');
@@ -315,6 +327,9 @@ global.fetch = async (path, init = {}) => {
   assert(element('invoice-upload-error')); assert(required('invoice-upload-save').disabled);
   assert.equal(uploadedFiles.length, 1, 'Invalid dropped formats never reach the upload API');
   assert(required('invoice-upload-file').multiple);
+  assert.equal(uploadedFiles[0].historical, null, 'Ordinary uploads keep the existing payment policy');
+  assert(!required('invoice-upload-historical').checked);
+  await click('invoice-upload-historical');
   await dropFiles([new File(['1'], 'one.pdf'), new File(['2'], 'two.pdf'), new File(['3'], 'three.pdf')]);
   assert.equal(document.querySelectorAll('[data-testid^="invoice-upload-entry"]').length, 3);
   await click('invoice-upload-save');
@@ -328,6 +343,7 @@ global.fetch = async (path, init = {}) => {
   assert.deepEqual(uploadedFiles.slice(1).map(row => [row.file.name, row.supplier]),
     [['one.pdf', null], ['three.pdf', null], ['two.pdf', 'fixture-vendor']], 'Only the corrected file is retried');
   assert.equal(document.querySelectorAll('[data-testid^="invoice-upload-result"]').length, 3);
+  assert(uploadedFiles.slice(1).every(file => file.historical === 'true'), 'Historical setting applies to each file including the corrected retry');
   await dropFiles([new File([], 'empty.pdf')]); assert(required('invoice-upload-error').textContent.includes('nonempty'));
   const oversized = new File(['synthetic'], 'large.pdf'); Object.defineProperty(oversized, 'size', { value: 50 * 1024 * 1024 + 1 });
   await dropFiles([oversized]); assert(required('invoice-upload-save').disabled);
@@ -355,6 +371,15 @@ global.fetch = async (path, init = {}) => {
   assert.equal(uploadedFiles.length,previousUploads+1);assert.equal(uploadedFiles.at(-1).invoice_number,'NF-TEST-77');
   assert.equal(uploadedFiles.at(-1).file.name,'delivery.xlsx');
   assert(element('invoice-upload-result')); uploadNumberRequired=false;
+  await dropFiles([new File(['fixture'], 'credit.pdf')]); await click('invoice-upload-save');
+  assert(required('invoice-upload-result').textContent.includes(i18n.t('invoiceUpload.creditRecorded')));
+  assert(required('invoice-upload-result').textContent.includes(i18n.t('invoiceUpload.existingDocument')));
+  assert(!required('invoice-upload-result').textContent.includes(i18n.t('invoiceUpload.notReady')));
+  await dropFiles([new File(['fixture'], 'alternate.pdf')]); await click('invoice-upload-save');
+  assert(required('invoice-upload-result').textContent.includes(i18n.t('invoiceUpload.alternateSaved')));
+  assert(required('invoice-upload-result').textContent.includes(i18n.t('invoiceUpload.reviewDueDate')));
+  assert.equal(required('invoice-upload-result').querySelector('a')?.getAttribute('href'), '/invoices/96');
+  assert(!required('invoice-upload-result').textContent.includes(i18n.t('invoiceUpload.notReady')));
   await click('invoice-upload-close');
   await click('invoice-calendar-toggle');
   await click('invoice-direction-sale'); assert(element('invoice-row-13')); assert(!element('invoice-upload-open'));
@@ -560,6 +585,30 @@ global.fetch = async (path, init = {}) => {
   await click('invoice-reparse-pdf');
   assert(document.body.textContent.includes(i18n.t('invoiceArchive.reparseReady')));
   assert(!element('invoice-reparse-pdf'));
+  invoices.set(96, makeInvoice(96, { document_type: 'credit_note', receiving_session_id: null, receiving_invoice_number: null,
+    finance: finance({ gross_amount: '-12.00', outstanding_amount: '-12.00' }),
+    original_files: [{ id: 1, filename: 'main.pdf', is_primary: true, file_type: 'pdf' },
+      { id: 2, filename: 'other.pdf', is_primary: false, file_type: 'pdf',
+        comparison: { status: 'due_date_conflict', original_due_date: '2025-09-04', incoming_due_date: '2025-09-08' } }],
+    related_invoices: [{ invoice_number: 'FA-10', invoice_id: 10, status: 'matched' }, { invoice_number: 'A-999', invoice_id: null, status: 'missing' }],
+    document_facts: { order_number: 'ORDER-A', payment: { amount_prepaid: '0.00', amount_due: '-12.00' } } }));
+  await render('/invoices/96');
+  assert.equal([...document.querySelectorAll('a')].find(link => link.textContent === 'FA-10')?.getAttribute('href'), '/invoices/10');
+  assert(document.body.textContent.includes(i18n.t('invoiceArchive.documentFacts.referenceStatus.missing')));
+  assert(![...document.querySelectorAll('a')].some(link => link.textContent.includes('A-999')));
+  assert.match(required('invoice-date-conflict-2').textContent, /04\/09\/2025.*08\/09\/2025/);
+  await click('invoice-date-use-2');
+  assert(!calls.some(call => call.path.endsWith('/use-due-date')), 'Choosing a date only opens the confirmation');
+  await click('invoice-date-confirm-2');
+  assert.equal(invoices.get(96).due_date, '2025-09-08');
+  assert(!element('invoice-date-use-2'));
+  assert(required('invoice-date-conflict-2').textContent.includes('04/09/2025'), 'Both printed source dates remain visible after applying one');
+  assert(required('invoice-source-facts').textContent.includes('ORDER-A'));
+  assert(required('invoice-source-facts').textContent.includes('0.00 EUR'));
+  assert(!element('invoice-receiving-link'));
+  await click('invoice-payment-open');
+  assert.equal(required('invoice-payment-kind').value, 'payment', 'Settling a credit uses the API payment direction');
+  assert.equal(required('invoice-payment-amount').value, '12.00');
   assert(!calls.some(call => call.path.includes('/invoices/index')), 'All displayed invoices use the canonical archive');
   await act(async () => root.unmount());
   console.log('invoice UI: suppliers, financial overview, original uploads/exports, payment recovery, reasoned processing/archive, exact UUID retries, archived filters and receipt safeguards passed');

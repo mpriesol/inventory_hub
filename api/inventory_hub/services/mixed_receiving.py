@@ -276,6 +276,8 @@ async def _candidates(db, code, *, exclude_scan=None):
         candidate['blocked'] = bool(session and (receiving_operations.archived(session) or session.status == ReceivingStatus.cancelled)
                                     or any(row['archived_at'] or row['processing_status'] == 'processed_without_stock' for row in linked))
         candidate['blocked_reason'] = None
+        if any(row['document_type'] == 'credit_note' for row in linked):
+            candidate['blocked'], candidate['blocked_reason'] = True, 'invoice_credit_note_no_receiving'
         # Archival belongs to one exact reconciliation source, never all of its
         # document aliases (a distinct active source may share such an alias).
         source_key = candidate['invoice_no']
