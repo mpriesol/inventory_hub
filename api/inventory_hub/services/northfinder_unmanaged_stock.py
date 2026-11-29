@@ -94,12 +94,19 @@ def _empty_variant(identity, parent, detail, short, evidence):
         raise source.SourceError('product_publication_remote_changed', 409)
     if leaf_label and (parent_label or '').casefold() == 'skladom' and leaf_label.casefold() != 'skladom':
         raise source.SourceError('supplier_availability_parent_skladom', 409)
-    basket = detail.get('can_add_to_basket_yn', short.get('can_add_to_basket_yn'))
-    if type(basket) is not bool or ('can_add_to_basket_yn' in short and short['can_add_to_basket_yn'] is not basket):
+    key = 'can_add_to_basket_yn'
+    basket = detail.get(key, short.get(key))
+    parent_basket = parent.get(key)
+    corroborated = key in short and key in detail and short[key] is detail[key]
+    inherited = basket is None and corroborated and type(parent_basket) is bool
+    if (type(basket) is not bool and not inherited) or (key in short and short[key] is not basket):
         raise source.SourceError('supplier_availability_remote_visibility_unknown', 422)
+    proof = {'parent_stock': None, 'parent_availability': parent_label, key: parent_basket if inherited else basket}
+    if corroborated and type(parent_basket) is bool:
+        proof['parent_basket'] = parent_basket
     return {'identity': identity, 'options': None, 'leaf': {
         'code': identity['code'], 'stock': None, 'availability': leaf_label or parent_label, 'can_add_to_basket_yn': basket},
-        'unmanaged_stock': {'parent_stock': None, 'parent_availability': parent_label, 'can_add_to_basket_yn': basket},
+        'unmanaged_stock': proof,
         'stock_observation': evidence}
 
 

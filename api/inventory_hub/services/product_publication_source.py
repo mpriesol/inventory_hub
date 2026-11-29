@@ -153,7 +153,7 @@ def money(value):
         raise source.SourceError('product_publication_price_unknown', 422) from None
 
 
-def field_values(remote, fields, options):
+def field_values(remote, fields, options, *, track_parent_basket=False):
     leaf = remote['leaf']
     values = {}
     if 'availability' in fields:
@@ -161,13 +161,20 @@ def field_values(remote, fields, options):
             proof = remote['unmanaged_stock']
             values.update(availability=leaf['availability'], remote_stock=None,
                           parent_stock=proof['parent_stock'], parent_availability=proof['parent_availability'],
-                          can_add_to_basket_yn=proof['can_add_to_basket_yn'])
+                          can_add_to_basket_yn=leaf['can_add_to_basket_yn'])
+            if track_parent_basket:
+                if type(proof.get('parent_basket')) is not bool:
+                    raise source.SourceError('supplier_availability_remote_visibility_unknown', 422)
+                values['parent_basket'] = proof['parent_basket']
+                values['effective_basket'] = proof['can_add_to_basket_yn']
         else:
             if not isinstance(leaf.get('availability'), str):
                 raise source.SourceError('supplier_availability_publication_remote_unknown', 422)
             values.update(availability=leaf['availability'], remote_stock=source._quantity(leaf.get('stock')))
     for field in ('archived_yn', 'can_add_to_basket_yn'):
         if field in fields:
+            if field == 'can_add_to_basket_yn' and 'effective_basket' in values:
+                continue
             if type(leaf.get(field)) is not bool:
                 raise source.SourceError('supplier_availability_remote_visibility_unknown', 422)
             values[field] = leaf[field]
@@ -276,7 +283,9 @@ def _availability_batch(items):
         leaf = {'code': identity['code'], 'availability': label}
         flag = 'archived_yn' if identity['variant_code'] is None else 'can_add_to_basket_yn'
         if flag in item:
-            if type(item[flag]) is not bool:
+            restoring = (flag == 'can_add_to_basket_yn' and item[flag] is None
+                         and item.get('restore_inherited_basket') is True)
+            if type(item[flag]) is not bool and not restoring:
                 raise source.SourceError('supplier_availability_invalid_batch', 422)
             leaf[flag] = item[flag]
         if identity['variant_code'] is None:

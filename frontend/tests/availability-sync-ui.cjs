@@ -107,12 +107,13 @@ global.fetch = async (path, init = {}) => {
     assert.equal(url.searchParams.get('state'), 'rejected');
     const error = url.searchParams.get('error'), offset = Number(url.searchParams.get('offset'));
     const invalid = error === 'stock_publication_invalid_quantity';
-    assert(invalid || error === 'stock_publication_stock_unknown');
+    const ordering = error === 'supplier_availability_remote_visibility_unknown';
+    assert(invalid || ordering || error === 'stock_publication_stock_unknown');
     assert.equal(url.searchParams.get('limit'), '100');
     const changes = { 3: { recheck_eligible: false }, 4: { is_variant: null }, 5: { failure_stage: 'after_write' },
       6: { known_prewrite_failure: false }, 7: { retry_at: '2026-11-02T10:30:00Z' } };
     const rows = invalid ? Array.from({length: 101}, (_, i) => recheckRow(i + 1, error,
-      changes[i + 1] || (i >= 7 && i < 100 ? { is_variant: false } : {}))) : [recheckRow(200, error)];
+      changes[i + 1] || (i >= 7 && i < 100 ? { is_variant: false } : {}))) : [recheckRow(ordering ? 201 : 200, error)];
     return reply({ supplier: 'northfinder', shop_code: 'biketrek', enabled: true, allow_unmanaged_stock: allowUnmanagedRecheck,
       outcome_scope: 'latest_recorded_supplier_shop', settings_revision: 7, total: rows.length, offset, limit: 100,
       items: rows.slice(offset, offset + 100) });
@@ -559,6 +560,9 @@ const writes = () => calls.filter(call => call.method !== 'GET');
   recheckMode = 'ok'; await click('supplier-recheck-row-200'); await click('supplier-recheck-submit');
   assert.deepEqual(rechecks().map(call => call.body.product_ids), [[2], [200], [200]]);
   assert(required('supplier-recheck-row-200').disabled);
+  await input('supplier-recheck-reason','supplier_availability_remote_visibility_unknown');
+  await click('supplier-recheck-row-201'); await click('supplier-recheck-submit');
+  assert.deepEqual(rechecks().at(-1).body.product_ids, [201]);
   await act(async () => { root.unmount(); await tick(); });
   console.log('availability-sync-ui: supplier validation, CAS, inheritance, central authority, manual jobs, recovery, credentials and stale responses passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

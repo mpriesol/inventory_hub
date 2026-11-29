@@ -4,6 +4,7 @@
     "reason": "Dôvod odmietnutia",
     "stock_publication_invalid_quantity": "Neplatné skladové množstvo",
     "stock_publication_stock_unknown": "Neznáme skladové množstvo",
+    "supplier_availability_remote_visibility_unknown": "Neoverená objednateľnosť variantu",
     "load": "Načítať odmietnuté varianty",
     "readError": "Stav sa nepodarilo načítať. Skúste ho načítať znova.",
     "changed": "Od označenia sa zmenil stav alebo nastavenie publikovania. Skontrolujte aktuálny zoznam.",

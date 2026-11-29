@@ -91,13 +91,19 @@ async def _read_document(selected, document):
 
 def _matches(remote, document, expected):
     selected = _transport(document)
-    observed = selected.field_values(remote, document['fields'], remote['options'])
+    observed = _observed_values(selected, remote, document)
     if remote['options'] != document['options']:
         return False
     if document.get('workflow') == 'atomer_content':
         from inventory_hub.services.atomer_content import protected_changes
         return selected.compare_values(observed, expected) and not protected_changes(remote, document)
     return observed == expected
+
+
+def _observed_values(selected, remote, document):
+    if document.get('workflow') == 'supplier_availability' and 'parent_basket' in document['before']:
+        return selected.field_values(remote, document['fields'], remote['options'], track_parent_basket=True)
+    return selected.field_values(remote, document['fields'], remote['options'])
 
 
 async def _lock(db, product_id, shop_id):
@@ -272,7 +278,7 @@ async def resolve(db, identifier, request):
     await db.rollback()
     try:
         remote = await _read_document(selected, document)
-        observed = selected.field_values(remote, document['fields'], document['options'])
+        observed = _observed_values(selected, remote, document)
     except transport.source.SourceError as exc:
         raise ERROR(exc.code, exc.status) from None
     await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': editor.IDENTITY_WRITE_LOCK})

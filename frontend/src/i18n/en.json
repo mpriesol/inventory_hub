@@ -4,6 +4,7 @@
     "reason": "Rejection reason",
     "stock_publication_invalid_quantity": "Invalid stock quantity",
     "stock_publication_stock_unknown": "Unknown stock quantity",
+    "supplier_availability_remote_visibility_unknown": "Unverified variant orderability",
     "load": "Load rejected variants",
     "readError": "Could not load the current status. Try loading it again.",
     "changed": "The outcome or publication settings changed after selection. Review the current list.",

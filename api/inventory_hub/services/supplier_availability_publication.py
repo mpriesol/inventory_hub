@@ -196,7 +196,8 @@ async def request_recheck(db, supplier, payload):
                 func.nullif(record.document['identity']['variant_code'].astext, '').is_not(None),
                 or_(record.document['failure_stage'].astext.is_(None),
                     record.document['failure_stage'].astext.in_(('local_validation', 'preview_read', 'before_write'))),
-                record.document['error'].astext.in_(('stock_publication_invalid_quantity', 'stock_publication_stock_unknown')))),
+                record.document['error'].astext.in_(('stock_publication_invalid_quantity', 'stock_publication_stock_unknown',
+                                                    'supplier_availability_remote_visibility_unknown')))),
             ~exists(select(unsettled.id).where(unsettled.product_id == Delivery.product_id,
                 unsettled.shop_id == Delivery.shop_id, unsettled.state.in_(('sending', 'uncertain')))))
     async with db.begin_nested():
@@ -351,6 +352,18 @@ def visibility_patch(remote, archive, previous, fingerprint):
     if not archive and not managed:
         return {}, None
     current = leaf.get(field)
+    proof = remote.get('unmanaged_stock', {})
+    if managed and previous.get('inherited_basket') and current is not False:
+        # Someone changed the explicit closure we owned. Its receipt no longer grants a restoration.
+        previous, managed = None, False
+        if not archive:
+            return {}, None
+    if variant and current is None and type(proof.get('parent_basket')) is bool:
+        if not archive or not proof['parent_basket']:
+            return {}, None
+        return {field: False}, {'identity': identity, 'fingerprint': fingerprint, 'before': None, 'inherited_basket': True}
+    if managed and previous.get('inherited_basket') and not archive and type(proof.get('parent_basket')) is not bool:
+        raise transport.source.SourceError('supplier_availability_remote_visibility_unknown', 422)
     if type(current) is not bool:
         raise transport.source.SourceError('supplier_availability_remote_visibility_unknown', 422)
     closed = not variant
@@ -730,9 +743,15 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
         fields = ['availability', *flags]
         leaf = {'code': identity['code'], 'availability': desired, **flags}
         payload = leaf if identity['variant_code'] is None else {'code': identity['parent_code'], 'variants': [leaf]}
-        before = transport.field_values(remote, fields, None)
+        track_parent_basket = unmanaged and (remote['leaf']['can_add_to_basket_yn'] is None
+            or ('can_add_to_basket_yn' in flags and flags['can_add_to_basket_yn'] is None))
+        before = transport.field_values(remote, fields, None, track_parent_basket=track_parent_basket)
         desired_values = {'availability': desired, **flags}
-        document.update(identity=remote['identity'], fields=fields, before=before, after={**before, **desired_values},
+        after = {**before, **desired_values}
+        if track_parent_basket and 'can_add_to_basket_yn' in flags:
+            raw = flags['can_add_to_basket_yn']
+            after['effective_basket'] = before['parent_basket'] if raw is None else raw
+        document.update(identity=remote['identity'], fields=fields, before=before, after=after,
                         desired_values=desired_values, payload={'products': [payload]}, error=None, visibility_restore=restore)
         record = await publication._get(db, identifier, lock=True)
         record.document = document
@@ -844,7 +863,7 @@ async def send_batch(db, identifiers):
                     raise remote
                 if remote is None:
                     raise transport.source.SourceError('stock_publication_source_missing', 409)
-                if (transport.field_values(remote, document['fields'], None) != document['before']
+                if (publication._observed_values(transport, remote, document) != document['before']
                         or publication_label(remote, document, labels_by_supplier.get(document['supplier'], {}))
                         != document['after']['availability']):
                     raise transport.source.SourceError('product_publication_remote_changed', 409)
@@ -852,7 +871,9 @@ async def send_batch(db, identifiers):
             except transport.source.SourceError as failure:
                 outcomes[identifier] = ('rejected', failure.code, None, 'before_write')
         if pending:
-            items = [{'identity': d['identity'], **{field: d['after'][field] for field in d['fields']}}
+            items = [{'identity': d['identity'], **{field: d['after'][field] for field in d['fields']},
+                      'restore_inherited_basket': 'parent_basket' in d['before']
+                      and 'can_add_to_basket_yn' in d['fields'] and d['after']['can_add_to_basket_yn'] is None}
                      for d in pending.values()]
             write_started = True
             if len(items) == 1:
@@ -868,7 +889,7 @@ async def send_batch(db, identifiers):
                         raise remote
                     if remote is None:
                         raise transport.source.SourceError('stock_publication_source_missing', 409)
-                    value = transport.field_values(remote, document['fields'], None)
+                    value = publication._observed_values(transport, remote, document)
                     outcomes[identifier] = (('completed', None, value, None) if value == document['after'] else
                         ('uncertain', 'product_publication_readback_mismatch', value, 'after_write'))
                 except transport.source.SourceError as failure:
