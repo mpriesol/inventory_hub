@@ -4,10 +4,11 @@ No stock field is sent. A supplier observation is never an own-stock balance.
 Every attempt is audited; sending/uncertain intents fence the original target.
 """
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
-from sqlalchemy import select, exists, func, String, text, case, literal, or_, update
+from sqlalchemy import select, exists, func, String, text, case, literal, or_, tuple_, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.orm import aliased
 
@@ -94,7 +95,7 @@ def _context(policy, cfg, fingerprint, supplier):
     """SQL value compared before any remote read; feed timestamps/counts excluded."""
     values = {'supplier': Supplier.code, 'supplier_sku': SupplierProduct.supplier_sku,
         'available': _effective_available(SupplierAvailabilityObservation, SupplierAvailabilitySettings),
-        'policy': literal(editor._digest(policy), type_=String),
+        'policy': literal(editor._digest({k: v for k, v in policy.items() if k != 'allow_unmanaged_stock'}), type_=String),
         'labels': literal(editor._digest((cfg.get('adapter_settings') or {}).get('availability') or {}), type_=String),
         'connection': literal(fingerprint, type_=String)}
     missing = case((_missing(SupplierAvailabilityObservation, SupplierAvailabilitySettings), _json_object({
@@ -178,9 +179,30 @@ async def request_recheck(db, supplier, payload):
     shop_id = await db.scalar(select(Shop.id).where(Shop.code == policy['shop_code'], Shop.is_active.is_(True)))
     # Only exact supplier/target states may be rechecked. In-flight intents cannot
     # be released by this endpoint, even if their supplier setting is changed.
-    result = await db.execute(update(Delivery).where(Delivery.product_id.in_(payload.product_ids),
+    statement = update(Delivery).where(Delivery.product_id.in_(payload.product_ids),
         Delivery.shop_id == shop_id, Delivery.desired['supplier'].astext == supplier,
-        Delivery.state.in_(('completed', 'rejected', 'resolved'))).values(retry_at=editor.now()))
+        Delivery.state.in_(('completed', 'rejected', 'resolved')))
+    if payload.expected_publication_ids is not None:
+        if (supplier != 'northfinder' or policy['shop_code'] != 'biketrek' or policy['brands'] != ['NORTHFINDER']
+                or not policy.get('allow_unmanaged_stock')):
+            raise availability.AvailabilityError('supplier_availability_publication_preview_changed', 409)
+        record = ProductEditorPublication
+        unsettled = aliased(ProductEditorPublication)
+        expected = list(zip(payload.product_ids, payload.expected_publication_ids, strict=True))
+        statement = statement.where(Delivery.state == 'rejected', Delivery.retry_at.is_(None),
+            tuple_(Delivery.product_id, Delivery.publication_id).in_(expected),
+            exists(select(record.id).where(record.id == Delivery.publication_id, record.state == 'rejected',
+                record.document['workflow'].astext == WORKFLOW,
+                func.nullif(record.document['identity']['variant_code'].astext, '').is_not(None),
+                or_(record.document['failure_stage'].astext.is_(None),
+                    record.document['failure_stage'].astext.in_(('local_validation', 'preview_read', 'before_write'))),
+                record.document['error'].astext.in_(('stock_publication_invalid_quantity', 'stock_publication_stock_unknown')))),
+            ~exists(select(unsettled.id).where(unsettled.product_id == Delivery.product_id,
+                unsettled.shop_id == Delivery.shop_id, unsettled.state.in_(('sending', 'uncertain')))))
+    async with db.begin_nested():
+        result = await db.execute(statement.values(retry_at=editor.now()))
+        if payload.expected_publication_ids is not None and result.rowcount != len(payload.product_ids):
+            raise availability.AvailabilityError('supplier_availability_publication_preview_changed', 409)
     return {'supplier': supplier, 'shop_code': policy['shop_code'], 'queued': result.rowcount}
 
 
@@ -240,7 +262,9 @@ async def publication_status(db, supplier, offset=0, limit=50, state=None, error
         failure_stage = document.get('failure_stage')
         if failure_stage not in ('local_validation', 'preview_read', 'before_write', 'after_write'):
             failure_stage = None
+        identity = document.get('identity') or {}
         items.append({'product_id': row['product_id'], 'sku': row['sku'], 'publication_id': row['id'],
+            'is_variant': bool(identity.get('variant_code')) if 'variant_code' in identity else None,
             'state': row['state'], 'error': availability._safe_error(document.get('error')),
             'failure_stage': failure_stage, 'created_at': row['created_at'],
             'updated_at': row['updated_at'], 'retry_at': row['retry_at'],
@@ -248,7 +272,7 @@ async def publication_status(db, supplier, offset=0, limit=50, state=None, error
                 and row['delivery_publication_id'] == row['id'] and settings is not None and policy.get('enabled') is True,
             'known_prewrite_failure': row['state'] == 'rejected'})
     return {'supplier': supplier, 'shop_code': policy['shop_code'], 'enabled': policy.get('enabled') is True,
-        'outcome_scope': 'latest_recorded_supplier_shop',
+        'allow_unmanaged_stock': policy.get('allow_unmanaged_stock') is True, 'outcome_scope': 'latest_recorded_supplier_shop',
         'settings_revision': settings.revision if settings else None, 'counts': counts,
         'errors': [{'state': outcome, 'error': availability._safe_error(code), 'count': amount}
                    for outcome, code, amount in grouped], 'total': total, 'offset': offset, 'limit': limit, 'items': items,
@@ -289,13 +313,13 @@ def _selected_source(configured):
         .limit(1).correlate(Product, Shop).scalar_subquery())
 
 
-def desired_label(remote_stock, available, labels, current_label=None, missing_label=None):
+def desired_label(remote_stock, available, labels, current_label=None, missing_label=None, *, unmanaged=False):
     # Preserve own stock priority using the existing shop's exact quantity;
     # this mode deliberately does not assume Hub authority over that quantity.
-    stock = transport.source._quantity(remote_stock)
+    stock = None if unmanaged else transport.source._quantity(remote_stock)
     if str(current_label or '').strip().casefold() == 'skladom':
         return current_label
-    if int(stock) > 0:
+    if stock is not None and int(stock) > 0:
         return 'SKLADOM'
     if missing_label is not None:
         return missing_label
@@ -337,6 +361,33 @@ def visibility_patch(remote, archive, previous, fingerprint):
     return {field: previous['before']}, None
 
 
+def unmanaged_feed_band(observed):
+    if not observed.get('fresh') or not observed.get('expires_at'):
+        return None
+    try:
+        quantity = Decimal(str(observed.get('quantity')))
+    except InvalidOperation:
+        return None
+    if not quantity.is_finite():
+        return None
+    rule, kind = observed.get('stock_rule'), observed.get('quantity_kind')
+    if observed.get('suggested_visibility') is True and observed.get('available') is True:
+        if rule == 'single' and kind == 'exact' and quantity == 1:
+            return 'single'
+        if rule is None and kind in ('minimum', 'exact') and quantity >= 2:
+            return 'many'
+    if (observed.get('suggested_visibility') is False and observed.get('available') is False
+            and rule == 'zero' and kind == 'exact' and quantity == 0):
+        return 'zero'
+    return None
+
+
+def require_unmanaged_feed(document):
+    expiry = document.get('unmanaged_feed_expires_at')
+    if not document.get('unmanaged_feed_band') or not expiry or datetime.fromisoformat(expiry) <= editor.now():
+        raise transport.source.SourceError('supplier_availability_unmanaged_feed_unverified', 409)
+
+
 def publication_label(remote, document, labels):
     current = None if document.get('release_local_stock_label') else remote['leaf'].get('availability')
     missing = document.get('missing_policy')
@@ -347,7 +398,14 @@ def publication_label(remote, document, labels):
     elif fallback is None and rule:
         fallback = labels.get('unavailable') if rule == 'zero' else None
         fallback = fallback or labels.get('unknown', 'overíme')
-    return desired_label(remote['leaf'].get('stock'), document['supplier_available'], labels, current, fallback)
+    unmanaged = 'unmanaged_stock' in remote
+    if unmanaged:
+        if not document.get('allow_unmanaged_stock'):
+            raise transport.source.SourceError('stock_publication_stock_unknown', 409)
+        if document.get('local_stock') is not True and str(current or '').strip().casefold() != 'skladom':
+            require_unmanaged_feed(document)
+    return desired_label(remote['leaf'].get('stock'), document['supplier_available'], labels, current, fallback,
+                         unmanaged=unmanaged)
 
 
 async def eligible_source(db, product_id, supplier, brands, sku=None):
@@ -390,6 +448,8 @@ async def validate(db, document, product_id):
             raise editor.EditorError('supplier_availability_publication_stale')
     effective = observed['available'] if observed['fresh'] else None
     if effective is not document['supplier_available'] or observed.get('stock_rule') != document.get('stock_rule'):
+        raise editor.EditorError('supplier_availability_publication_stale')
+    if document.get('allow_unmanaged_stock') and unmanaged_feed_band(observed) != document.get('unmanaged_feed_band'):
         raise editor.EditorError('supplier_availability_publication_stale')
     observed_policy = missing_policy(observed)
     if observed_policy != document.get('missing_policy'):
@@ -552,7 +612,9 @@ async def cycle():
                 await db.rollback()
                 remotes, remote_error = {}, None
                 try:
-                    remotes = await read_batch(policy['shop_code'], [{'identity': context[5]} for context in contexts], fingerprint)
+                    allow_unmanaged = unmanaged_enabled(supplier, policy)
+                    remotes = await read_batch(policy['shop_code'], [{'identity': context[5], 'supplier': supplier,
+                        'allow_unmanaged_stock': allow_unmanaged} for context in contexts], fingerprint)
                 except transport.source.SourceError as failure:
                     remote_error = failure
                 identifiers = []
@@ -579,12 +641,17 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
         'identity': identity, 'fingerprint': fingerprint, 'options': None,
         'expires_at': (editor.now() + timedelta(minutes=5)).isoformat(), 'before': {}, 'after': {}, 'payload': {},
         'error': 'supplier_availability_preparing'}
+    if unmanaged_enabled(supplier, policy):
+        document['allow_unmanaged_stock'] = True
     if desired_context is not None:
         document['delivery_context'] = desired_context
     if supplier == 'northfinder':
         document['local_stock'] = await db.scalar(select(_confirmed_local_stock(product_id, shop_id)))
     observation = await availability.source_observation(db, supplier, sku)
     document['supplier_available'] = observation['available'] if observation['fresh'] else None
+    if document.get('allow_unmanaged_stock'):
+        document['unmanaged_feed_band'] = unmanaged_feed_band(observation)
+        document['unmanaged_feed_expires_at'] = observation.get('expires_at')
     if observation.get('stock_rule'):
         document['stock_rule'] = observation['stock_rule']
     missing = missing_policy(observation)
@@ -623,18 +690,25 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
             raise remote_error
         if isinstance(remote, transport.source.SourceError):
             raise remote
-        remote = remote or await transport.read_remote(policy['shop_code'], identity, fingerprint)
+        if remote is None:
+            remote = await read_document(document) if document.get('allow_unmanaged_stock') else (
+                await transport.read_remote(policy['shop_code'], identity, fingerprint))
         actual_id = remote['identity']['variant_id'] if identity['variant_code'] else remote['identity']['product_id']
         if not shop['mapping']['external_id'] or str(actual_id) != str(shop['mapping']['external_id']):
             raise editor.EditorError('product_publication_identity_changed')
+        unmanaged = 'unmanaged_stock' in remote
         if supplier == 'northfinder':
             binding = {'identity': remote['identity'], 'fingerprint': fingerprint}
+            parent_in_stock = False
+            if unmanaged:
+                binding['unmanaged_stock'] = True
+                parent_in_stock = str(remote['unmanaged_stock'].get('parent_availability') or '').strip().casefold() == 'skladom'
             currently_in_stock = str(remote['leaf'].get('availability') or '').strip().casefold() == 'skladom'
-            owns_current = owned_label == binding and currently_in_stock
+            owns_current = owned_label == binding and currently_in_stock and not parent_in_stock
             if owns_current and document['local_stock'] is False:
                 document['release_local_stock_label'] = True
             elif owns_current or (document['local_stock'] is True and not currently_in_stock and
-                    int(transport.source._quantity(remote['leaf'].get('stock'))) == 0):
+                    (unmanaged or int(transport.source._quantity(remote['leaf'].get('stock'))) == 0)):
                 document['local_stock_label'] = binding
         desired = publication_label(remote, document, (cfg.get('adapter_settings') or {}).get('availability') or {})
         if desired is None:
@@ -644,7 +718,12 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
                                      or bool(missing and missing['visibility'] == 'archive'))
         # Do not reopen a previously closed Northfinder leaf on stale, missing
         # or Boolean-only evidence. Keep its original restoration proof.
-        if supplier == 'northfinder' and not archive and not protected and observation.get('suggested_visibility') is not True:
+        if unmanaged and ((protected and document.get('local_stock') is not True)
+                          or (archive and observation.get('stock_rule') != 'zero')):
+            # Preserve pre-existing SKLADOM/basket. A confirmed physical receipt may restore only
+            # a previous closure with this publisher's exact native identity and connection.
+            flags = {}
+        elif supplier == 'northfinder' and not archive and not protected and observation.get('suggested_visibility') is not True:
             flags = {}
         else:
             flags, restore = visibility_patch(remote, archive, restore, fingerprint)
@@ -676,8 +755,27 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
     return identifier
 
 
+def unmanaged_enabled(supplier, policy):
+    return (supplier == 'northfinder' and policy.get('shop_code') == 'biketrek'
+            and policy.get('allow_unmanaged_stock') is True)
+
+
 async def read_batch(shop, documents, fingerprint):
-    return await transport.read_availability_many(shop, [document['identity'] for document in documents], fingerprint)
+    targets = [document['identity'] for document in documents]
+    if shop == 'biketrek' and all(d.get('supplier') == 'northfinder' and d.get('allow_unmanaged_stock') is True
+                                  for d in documents):
+        return await transport.read_availability_many(shop, targets, fingerprint, allow_unmanaged_stock=True)
+    return await transport.read_availability_many(shop, targets, fingerprint)
+
+
+async def read_document(document):
+    records = await read_batch(document['shop_code'], [document], document['fingerprint'])
+    remote = records.get(document['identity']['code'])
+    if isinstance(remote, transport.source.SourceError):
+        raise remote
+    if remote is None:
+        raise transport.source.SourceError('stock_publication_source_missing', 409)
+    return remote
 
 
 async def send_batch(db, identifiers):

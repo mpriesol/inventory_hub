@@ -12,8 +12,8 @@ from uuid import uuid4
 
 from sqlalchemy import select
 from inventory_hub import config_io
-from inventory_hub.db_models import Supplier, SupplierProduct, Product, ProductIdentifier, IdentifierType, SupplierFeed, SupplierFeedRun, FeedRunStatus
-from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct, StockBalance
+from inventory_hub.db_models import MovementType, Supplier, SupplierProduct, Product, ProductIdentifier, IdentifierType, SupplierFeed, SupplierFeedRun, FeedRunStatus
+from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct, StockBalance, StockMovement
 from inventory_hub.order_stock_models import OrderStockPolicy
 from inventory_hub.product_editor_models import ProductEditorPublication
 from inventory_hub.supplier_availability_models import SupplierAvailabilitySettings, SupplierAvailabilityObservation
@@ -191,6 +191,311 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await service.cycle())
             self.assertEqual(self.remote['leaf']['availability'], 'do 5 dní')
             self.assertFalse(await service.cycle())
+
+    async def unmanaged_fixture(self, *, opt_in=True, basket=True):
+        await self.seed_northfinder()
+        path = config_io.supplier_path('northfinder')
+        config = json.loads(path.read_text())
+        config['adapter_settings']['availability_publication'].update(
+            brands=['NORTHFINDER'], allow_unmanaged_stock=opt_in)
+        config['adapter_settings']['availability'].update(unavailable='overíme')
+        path.write_text(json.dumps(config))
+        async with self.transaction() as db:
+            offer = await db.scalar(select(SupplierProduct).where(SupplierProduct.supplier_id == self.supplier_id))
+            offer.brand = 'NORTHFINDER'
+        self.remote['leaf'].update(stock=None, availability='overíme', can_add_to_basket_yn=basket)
+        self.remote['unmanaged_stock'] = {'parent_stock': None, 'parent_availability': None, 'can_add_to_basket_yn': basket}
+
+        async def read(shop, targets, _fingerprint, *, allow_unmanaged_stock=False):
+            self.assertEqual([target['code'] for target in targets], ['BIKE-2'])
+            result = copy.deepcopy(self.remote)
+            if result['leaf']['stock'] is None and not (allow_unmanaged_stock and shop == 'biketrek'):
+                result = source.source.SourceError('stock_publication_stock_unknown', 422)
+            elif result['leaf']['stock'] is not None:
+                result.pop('unmanaged_stock', None)
+            return {'BIKE-2': result}
+
+        async def write(shop, identity, _fingerprint, payload):
+            self.assertEqual(shop, 'biketrek')
+            self.assertEqual(identity, self.remote['identity'])
+            parent, = payload['products']
+            self.assertEqual(set(parent), {'code', 'variants'})
+            self.assertEqual(parent['code'], self.remote['identity']['parent_code'])
+            leaf, = parent['variants']
+            self.assertEqual(leaf['code'], 'BIKE-2')
+            self.assertLessEqual(set(leaf), {'code', 'availability', 'can_add_to_basket_yn'})
+            self.remote['leaf'].update(leaf)
+            self.remote['unmanaged_stock']['can_add_to_basket_yn'] = self.remote['leaf']['can_add_to_basket_yn']
+
+        self.writer.side_effect = write
+        self.stack.enter_context(patch.object(service, 'get_session_context', self.transaction))
+        return self.stack.enter_context(patch.object(source, 'read_availability_many', AsyncMock(side_effect=read)))
+
+    async def unmanaged_recheck(self, publication_ids=None):
+        from inventory_hub.supplier_availability_types import SupplierAvailabilityRecheckInput
+        async with self.transaction() as db:
+            revision = (await db.get(SupplierAvailabilitySettings, self.supplier_id)).revision
+            result = await service.request_recheck(db, 'northfinder', SupplierAvailabilityRecheckInput(
+                expected_revision=revision, product_ids=[self.products['BIKE-2']], expected_publication_ids=publication_ids))
+        self.assertEqual(result['queued'], 1)
+
+    async def test_unmanaged_variant_needs_reviewed_opt_in_and_rechecks_only_the_exact_leaf(self):
+        from test_stock_sync_batch import page
+        real_reader = source.read_availability_many
+        reader = await self.unmanaged_fixture(opt_in=False, basket=False)
+        # Exercise the real same-parent native parser for preview, preflight and read-back.
+        # Only HTTP is replaced, with the same per-variant state updated by the recorded PUT.
+        def request(_client, method, path, *, params):
+            self.assertEqual(method, 'get')
+            identity = self.remote['identity']
+            response = page([identity])
+            row = response['variants'][0]
+            row.update(self.remote['leaf'])
+            if path == 'products/variants':
+                return response
+            self.assertEqual(path, 'products')
+            response['products'] = [{'code': identity['parent_code'], 'product_id': identity['product_id'],
+                                     'stock': '', 'availability': None, 'variants': response.pop('variants')}]
+            return response
+        self.stack.enter_context(patch.object(source.source, '_client'))
+        self.stack.enter_context(patch.object(source.source, '_request', side_effect=request))
+        reader.side_effect = real_reader
+        self.assertTrue(await service.cycle())
+        self.writer.assert_not_awaited()
+        self.assertFalse(any(call.kwargs.get('allow_unmanaged_stock') for call in reader.await_args_list))
+        async with self.sessions() as db:
+            delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+            self.assertEqual(delivery.state, 'rejected')
+            publication_id = delivery.publication_id
+        from inventory_hub.services import supplier_publication_profile as profile
+        from inventory_hub.supplier_availability_types import SupplierPublicationProfileInput
+        async with self.transaction() as db:
+            preview = await profile.preview(db, 'northfinder', 'biketrek', ['NORTHFINDER'])
+            self.assertFalse(preview['allow_unmanaged_stock'])
+            accepted = await profile.configure(db, 'northfinder', SupplierPublicationProfileInput(
+                enabled=True, confirmed=True, expected_preview=preview['preview_token'],
+                shop_code='biketrek', brands=['NORTHFINDER'], allow_unmanaged_stock=True))
+            self.assertTrue(accepted['allow_unmanaged_stock'])
+        with self.assertRaises(service.availability.AvailabilityError) as superseded:
+            await self.unmanaged_recheck([str(uuid4())])
+        self.assertEqual(superseded.exception.code, 'supplier_availability_publication_preview_changed')
+        await self.unmanaged_recheck([publication_id])
+        reader.reset_mock()
+        self.assertTrue(await service.cycle())
+        self.writer.assert_awaited_once()
+        self.assertTrue(all(call.kwargs.get('allow_unmanaged_stock') is True for call in reader.await_args_list))
+        self.assertGreaterEqual(reader.await_count, 3, 'Preview, immediately before send and read-back use the verified native evidence')
+        self.assertEqual(self.remote['leaf'], {'code': 'BIKE-2', 'stock': None, 'availability': 'do 5 dní',
+                                             'can_add_to_basket_yn': False})
+        self.assertFalse(await service.cycle(), 'The acknowledged label is not sent twice')
+        async with self.sessions() as db:
+            delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+            self.assertEqual((delivery.state, delivery.confirmed_label), ('completed', 'do 5 dní'))
+
+    async def test_unmanaged_approval_cannot_target_another_shop_or_another_supplier(self):
+        from inventory_hub.services import supplier_publication_profile as profile
+        from inventory_hub.supplier_availability_types import SupplierPublicationProfileInput
+        await self.unmanaged_fixture(opt_in=False)
+        path = config_io.supplier_path('northfinder')
+        config = json.loads(path.read_text())
+        async with self.transaction() as db:
+            db.add(Supplier(code='different-supplier', name='Different synthetic supplier'))
+        other_path = config_io.supplier_path('different-supplier')
+        other_path.parent.mkdir()
+        for supplier_code, shop, current_path in [('northfinder', 'xtrek', path), ('different-supplier', 'biketrek', other_path)]:
+            with self.subTest(shop=shop, supplier=supplier_code):
+                config['adapter_settings']['availability_publication']['shop_code'] = shop
+                current_path.write_text(json.dumps(config))
+                saved = current_path.read_bytes()
+                async with self.transaction() as db:
+                    preview = await profile.preview(db, supplier_code, shop, ['NORTHFINDER'])
+                    with self.assertRaises(profile.AvailabilityError) as denied:
+                        await profile.configure(db, supplier_code, SupplierPublicationProfileInput(
+                            enabled=True, confirmed=True, allow_unmanaged_stock=True, expected_preview=preview['preview_token'],
+                            shop_code=shop, brands=['NORTHFINDER']))
+                    self.assertEqual(denied.exception.code, 'supplier_availability_publication_scope_conflict')
+                self.assertEqual(current_path.read_bytes(), saved)
+        self.writer.assert_not_awaited()
+
+    async def test_unmanaged_variant_fresh_supplier_zero_closes_basket_and_only_its_own_change_is_restored(self):
+        await self.unmanaged_fixture()
+        async with self.transaction() as db:
+            fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+            fact.quantity, fact.available = 0, False
+        self.assertTrue(await service.cycle())
+        self.assertEqual(self.remote['leaf']['availability'], 'overíme')
+        self.assertIs(self.remote['leaf']['can_add_to_basket_yn'], False)
+        self.assertIsNone(self.remote['leaf']['stock'])
+        async with self.transaction() as db:
+            fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+            fact.quantity, fact.available = 1, True
+        self.assertTrue(await service.cycle())
+        self.assertEqual(self.remote['leaf']['availability'], 'overíme')
+        self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
+        async with self.transaction() as db:
+            fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+            fact.quantity, fact.quantity_kind = 2, 'minimum'
+        self.assertTrue(await service.cycle())
+        self.assertEqual(self.remote['leaf']['availability'], 'do 5 dní')
+        self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
+        self.assertEqual(self.writer.await_count, 3)
+        self.assertIsNone(self.remote['leaf']['stock'])
+
+    async def test_unmanaged_variant_without_a_current_quantity_preserves_shop_label_and_checkout(self):
+        reader = await self.unmanaged_fixture()
+        cases = (
+            ('expired', 'Na objednávku', True),
+            ('missing_item', None, False),
+            ('boolean_positive', 'Ručný štítok', False),
+            ('boolean_negative', None, True),
+            ('minimum_one', None, False),
+            ('no_observation', 'Pôvodný štítok', True),
+        )
+        for case, original_label, original_basket in cases:
+            with self.subTest(case=case):
+                self.remote['leaf'].update(availability=original_label, can_add_to_basket_yn=original_basket)
+                self.remote['unmanaged_stock']['can_add_to_basket_yn'] = original_basket
+                async with self.transaction() as db:
+                    fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+                    now = service.editor.now()
+                    fact.observed_at, fact.expires_at, fact.raw = now, now + timedelta(hours=6), {}
+                    if case == 'expired':
+                        fact.quantity, fact.quantity_kind, fact.available = 3, 'exact', True
+                        fact.observed_at, fact.expires_at = now - timedelta(days=2), now - timedelta(seconds=1)
+                    elif case == 'missing_item':
+                        fact.quantity, fact.quantity_kind, fact.available = None, 'unknown', None
+                        fact.raw = {'source': service.availability.ABSENCE_SOURCE}
+                    elif case == 'minimum_one':
+                        fact.quantity, fact.quantity_kind, fact.available = 1, 'minimum', True
+                    elif case == 'no_observation':
+                        await db.delete(fact)
+                    else:
+                        fact.quantity, fact.quantity_kind = None, 'boolean'
+                        fact.available = case == 'boolean_positive'
+                if case != 'expired':
+                    await self.unmanaged_recheck()
+                reader.reset_mock()
+                self.writer.reset_mock()
+                await service.cycle()
+                self.writer.assert_not_awaited()
+                if case != 'no_observation':
+                    self.assertTrue(reader.await_count, 'The worker checked this real remote target')
+                self.assertIsNone(self.remote['leaf']['stock'])
+                self.assertEqual(self.remote['leaf']['availability'], original_label)
+                self.assertIs(self.remote['leaf']['can_add_to_basket_yn'], original_basket)
+
+    async def test_unmanaged_remote_skladom_and_confirmed_local_pieces_win_over_supplier(self):
+        await self.unmanaged_fixture()
+        self.remote['leaf']['availability'] = 'SKLADOM'
+        async with self.transaction() as db:
+            fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+            fact.quantity, fact.available = 0, False
+        self.assertTrue(await service.cycle())
+        self.writer.assert_not_awaited()
+        self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
+        async with self.transaction() as db:
+            db.add(OrderStockPolicy(shop_id=self.shops['biketrek'], warehouse_id=self.warehouse_id,
+                                    starts_at=service.editor.now(), status_hash='a' * 64, statuses=[], status_actions={}))
+            fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+            fact.observed_at = service.editor.now() - timedelta(days=2)
+            fact.expires_at = service.editor.now() - timedelta(seconds=1)
+        self.remote['leaf']['availability'] = 'overíme'
+        self.assertTrue(await service.cycle())
+        self.writer.assert_awaited_once()
+        self.assertEqual(self.remote['leaf']['availability'], 'SKLADOM')
+        self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
+        self.assertIsNone(self.remote['leaf']['stock'])
+
+    async def unmanaged_local_fixture(self, *, basket):
+        await self.unmanaged_fixture(basket=basket)
+        async with self.transaction() as db:
+            db.add(OrderStockPolicy(shop_id=self.shops['biketrek'], warehouse_id=self.warehouse_id,
+                                    starts_at=service.editor.now(), status_hash='b' * 64, statuses=[], status_actions={}))
+            balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == self.products['BIKE-2'],
+                                                                 StockBalance.warehouse_id == self.warehouse_id))
+            # All original confirmed pieces are already reserved; the next receipt will free exactly one.
+            balance.qty_reserved = balance.qty_on_hand
+            fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+            fact.available, fact.quantity = False, 0
+
+    async def record_fixture_stock_movement(self, amount):
+        async with self.transaction() as db:
+            balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == self.products['BIKE-2'],
+                                                                 StockBalance.warehouse_id == self.warehouse_id))
+            balance.qty_on_hand += amount
+            balance.total_value += balance.avg_cost * amount
+            db.add(StockMovement(idempotency_key=uuid4().hex, product_id=balance.product_id,
+                warehouse_id=balance.warehouse_id, movement_type=MovementType.RECEIVING_IN if amount > 0 else MovementType.SALE_OUT,
+                quantity=amount, balance_after=balance.qty_on_hand, unit_cost=balance.avg_cost, avg_cost_after=balance.avg_cost))
+
+    async def test_own_receipt_reopens_only_our_basket_and_sale_releases_only_our_skladom_with_fresh_feed(self):
+        await self.unmanaged_local_fixture(basket=True)
+        self.assertTrue(await service.cycle())
+        self.assertFalse(self.remote['leaf']['can_add_to_basket_yn'], 'The Hub closed checkout on proven supplier zero')
+        await self.record_fixture_stock_movement(1)
+        self.assertTrue(await service.cycle())
+        self.assertEqual(self.remote['leaf']['availability'], 'SKLADOM')
+        self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
+        self.assertIsNone(self.remote['leaf']['stock'])
+        async with self.transaction() as db:
+            delivered = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+            self.assertEqual(delivered.confirmed['local_stock_label']['identity'], self.remote['identity'])
+            fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+            fact.observed_at, fact.expires_at = service.editor.now() - timedelta(days=2), service.editor.now() - timedelta(seconds=1)
+        await self.record_fixture_stock_movement(-1)
+        self.writer.reset_mock()
+        self.assertTrue(await service.cycle())
+        self.writer.assert_not_awaited()
+        self.assertEqual(self.remote['leaf']['availability'], 'SKLADOM', 'A stale observation cannot release the stock label')
+        async with self.transaction() as db:
+            fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+            fact.observed_at, fact.expires_at = service.editor.now(), service.editor.now() + timedelta(hours=8)
+            fact.available, fact.quantity = True, 2
+        self.assertTrue(await service.cycle())
+        self.writer.assert_awaited_once()
+        self.assertEqual(self.remote['leaf']['availability'], 'do 5 dní')
+        self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
+        self.assertIsNone(self.remote['leaf']['stock'])
+        self.assertFalse(await service.cycle())
+
+    async def test_unmanaged_physical_receipt_keeps_manually_closed_checkout_and_parent_skladom(self):
+        await self.unmanaged_local_fixture(basket=False)
+        self.assertTrue(await service.cycle())
+        self.writer.assert_not_awaited()
+        await self.record_fixture_stock_movement(1)
+        self.assertTrue(await service.cycle())
+        self.assertEqual(self.remote['leaf']['availability'], 'SKLADOM')
+        self.assertFalse(self.remote['leaf']['can_add_to_basket_yn'])
+        self.remote['unmanaged_stock']['parent_availability'] = 'SKLADOM'
+        await self.record_fixture_stock_movement(-1)
+        self.writer.reset_mock()
+        self.assertTrue(await service.cycle())
+        self.writer.assert_not_awaited()
+        self.assertFalse(self.remote['leaf']['can_add_to_basket_yn'])
+        self.assertIsNone(self.remote['leaf']['stock'])
+
+    async def test_native_quantity_change_after_unmanaged_preview_prevents_the_pending_supplier_write(self):
+        reader = await self.unmanaged_fixture()
+        original_read = reader.side_effect
+
+        async def changed_before_send(*args, **kwargs):
+            if reader.await_count == 2:
+                self.remote['leaf']['stock'] = '3'
+            return await original_read(*args, **kwargs)
+
+        reader.side_effect = changed_before_send
+        self.assertTrue(await service.cycle())
+        self.writer.assert_not_awaited()
+        self.assertEqual(self.remote['leaf']['stock'], '3')
+        async with self.sessions() as db:
+            delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+            record = await db.get(ProductEditorPublication, delivery.publication_id)
+            self.assertEqual((delivery.state, record.document['failure_stage']), ('rejected', 'before_write'))
+        await self.unmanaged_recheck()
+        self.assertTrue(await service.cycle())
+        self.assertEqual(self.remote['leaf']['availability'], 'SKLADOM')
+        self.assertEqual(self.remote['leaf']['stock'], '3')
+        self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
 
     async def test_northfinder_thresholds_recheck_one_leaf_and_restore_only_its_owned_flag(self):
         await self.seed_northfinder()
@@ -981,4 +1286,47 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(profiles.AvailabilityError) as conflict:
             await change(disabled, True)
         self.assertEqual(conflict.exception.code, 'supplier_availability_stock_authority')
+        self.writer.assert_not_awaited()
+
+    async def test_unmanaged_profile_scope_preservation_and_read_only_one_card(self):
+        from inventory_hub.services import supplier_publication_profile as profile
+        from inventory_hub.supplier_availability_types import SupplierPublicationProfileInput
+
+        async with self.engine.begin() as connection:
+            raw = await connection.get_raw_connection()
+            for file in ('010_stock_publication.sql', '026_stock_delta.sql'):
+                await raw.driver_connection.execute((self.sql_root / file).read_text())
+        reader = await self.unmanaged_fixture(opt_in=False)
+        async with self.transaction() as db:
+            initial = await profile.preview(db, 'northfinder', 'biketrek', ['NORTHFINDER'])
+            self.assertFalse(initial['allow_unmanaged_stock'])
+            data = dict(shop_code='biketrek', brands=['NORTHFINDER'], confirmed=True, enabled=True)
+            changed = await profile.configure(db, 'northfinder', SupplierPublicationProfileInput(**data,
+                allow_unmanaged_stock=True, expected_preview=initial['preview_token']))
+            self.assertTrue(changed['enabled'] and changed['allow_unmanaged_stock'])
+            self.assertNotEqual(initial['preview_token'], changed['preview_token'])
+            preserved = await profile.configure(db, 'northfinder', SupplierPublicationProfileInput(**data,
+                expected_preview=changed['preview_token']))
+            self.assertTrue(preserved['allow_unmanaged_stock'])
+            with self.assertRaisesRegex(profile.AvailabilityError, 'preview_changed'):
+                await profile.configure(db, 'northfinder', SupplierPublicationProfileInput(**data,
+                    allow_unmanaged_stock=False, expected_preview=initial['preview_token']))
+        async with self.transaction() as db:
+            with self.assertRaisesRegex(profile.AvailabilityError, 'mapping_missing'):
+                await profile.stock_evidence(db, 'northfinder', self.products['BIKE-10'])
+            reader.assert_not_awaited()
+            proof = await profile.stock_evidence(db, 'northfinder', self.products['BIKE-2'])
+            self.assertEqual(proof['identity'], self.remote['identity'])
+            self.assertFalse(proof['external_write_enabled'])
+            self.assertTrue(proof['unmanaged'])
+            self.assertIsNone(proof['stock'])
+        error = source.source.SourceError('stock_publication_stock_unknown', 409)
+        error.stock_observation = {'variant': 'null', 'parent_availability': 'string', 'other': 'invalid',
+                                   'variant_detail': 'private supplier payload'}
+        reader.side_effect = None
+        reader.return_value = {'BIKE-2': error}
+        async with self.transaction() as db:
+            proof = await profile.stock_evidence(db, 'northfinder', self.products['BIKE-2'])
+            self.assertEqual(proof['error'], 'stock_publication_stock_unknown')
+            self.assertEqual(proof['stock_observation'], {'variant': 'null', 'parent_availability': 'string'})
         self.writer.assert_not_awaited()

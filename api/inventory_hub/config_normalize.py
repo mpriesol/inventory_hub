@@ -115,14 +115,19 @@ def _deep_set(d: Dict[str, Any], path: list[str], value):
         cur = cur[k]
     cur[path[-1]] = value
 
-def normalize_availability_publication(publication):
-    if (not isinstance(publication, dict) or set(publication) != {"enabled", "shop_code", "brands"}
+def normalize_availability_publication(publication, *, stock_option=True):
+    if (not isinstance(publication, dict) or (set(publication) - ({"allow_unmanaged_stock"} if stock_option else set())) != {"enabled", "shop_code", "brands"}
             or type(publication["enabled"]) is not bool or not isinstance(publication["shop_code"], str)
             or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,49}", publication["shop_code"])
             or not isinstance(publication["brands"], list) or not 1 <= len(publication["brands"]) <= 50
             or any(not isinstance(b, str) or not b.strip() or len(b) > 100 for b in publication["brands"])):
         raise ValueError("Invalid supplier availability_publication: expected enabled, shop_code and explicit brands")
-    return {**publication, "brands": sorted({brand.strip().upper() for brand in publication["brands"]})}
+    brands = sorted({brand.strip().upper() for brand in publication["brands"]})
+    unmanaged = publication.get("allow_unmanaged_stock", False)
+    if type(unmanaged) is not bool or unmanaged and (publication["shop_code"] != "biketrek" or brands != ["NORTHFINDER"]):
+        raise ValueError("Unmanaged stock is supported only by the Northfinder BIKETREK availability profile")
+    return {"enabled": publication["enabled"], "shop_code": publication["shop_code"], "brands": brands,
+            **({"allow_unmanaged_stock": True} if unmanaged else {})}
 
 
 def normalize_supplier_config(raw_in: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -134,7 +139,7 @@ def normalize_supplier_config(raw_in: Optional[Dict[str, Any]]) -> Dict[str, Any
     for key in ("availability_publication", "catalog_image_fallback"):
         policy = (raw.get("adapter_settings") or {}).get(key)
         if policy is not None:
-            raw["adapter_settings"][key] = normalize_availability_publication(policy)
+            raw["adapter_settings"][key] = normalize_availability_publication(policy, stock_option=key == "availability_publication")
     out = deepcopy(KANON_DEFAULT)
 
     # ---- FEEDS ----

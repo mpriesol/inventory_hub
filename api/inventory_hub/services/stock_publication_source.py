@@ -115,9 +115,8 @@ def _one(payload, key):
     return rows[0]
 
 
-def _observation(payload, target):
+def _identity(row, target):
     variant = target["variant_code"] is not None
-    row = _one(payload, "variants" if variant else "products")
     if (row.get("code") != target["code"] or not _identifier(row.get("product_id"))
             or (variant and (row.get("product_code") != target["parent_code"] or not _identifier(row.get("variant_id"))))):
         raise SourceError("stock_publication_identity_changed", 409)
@@ -128,7 +127,12 @@ def _observation(payload, target):
                 "product_id": row["product_id"], "variant_id": row["variant_id"] if variant else None}
     if any(target[key] != identity[key] for key in ("product_id", "variant_id") if key in target):
         raise SourceError("stock_publication_identity_changed", 409)
-    return {"identity": identity, "quantity": _quantity(row.get("stock"))}
+    return identity
+
+
+def _observation(payload, target):
+    row = _one(payload, "variants" if target["variant_code"] is not None else "products")
+    return {"identity": _identity(row, target), "quantity": _quantity(row.get("stock"))}
 
 
 def _unique_object(pairs):

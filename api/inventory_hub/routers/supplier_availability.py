@@ -71,6 +71,13 @@ async def configure_publication(supplier: SupplierCode, payload: SupplierPublica
     return await _call(supplier_publication_profile.configure(db, supplier, payload))
 
 
+@router.get("/{supplier}/publication/stock-evidence/{product_id}")
+async def publication_stock_evidence(supplier: SupplierCode, product_id: Annotated[int, Path(gt=0)],
+                                     db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.supplier_publication_profile import stock_evidence
+    return await _call(stock_evidence(db, supplier, product_id))
+
+
 @router.post("/{supplier}/publication/recheck", status_code=202)
 async def recheck(supplier: SupplierCode, payload: SupplierAvailabilityRecheckInput, db: AsyncSession = Depends(get_session)):
     from inventory_hub.services.supplier_availability_publication import request_recheck
