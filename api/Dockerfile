@@ -85,6 +85,7 @@ COPY infra/db-init/062_invoice_document_facts.sql /app/inventory_hub/migrations/
 COPY infra/db-init/063_stock_sync_supplier_scope.sql /app/inventory_hub/migrations/063_stock_sync_supplier_scope.sql
 COPY infra/db-init/064_atomer_feed_access.sql /app/inventory_hub/migrations/064_atomer_feed_access.sql
 COPY infra/db-init/065_order_collection_window_evidence.sql /app/inventory_hub/migrations/065_order_collection_window_evidence.sql
+COPY infra/db-init/066_atomer_order_exports.sql /app/inventory_hub/migrations/066_atomer_order_exports.sql
 COPY api/pl_pdf_invoice_extractor.py /app/pl_pdf_invoice_extractor.py
 
 EXPOSE 8000

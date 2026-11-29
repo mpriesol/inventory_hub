@@ -61,14 +61,68 @@ function detail(run, params) {
 function ready(id, receiving = null) { return { id, status: 'ready', revision: 2, trigger: receiving ? 'receiving' : 'manual', receiving_batch_id: receiving,
   created_at: '2026-11-16T15:00:00Z', source_fetched_at: '2026-11-16T15:00:01Z', source_sha256: 'a'.repeat(64), completed_at: null, error: null,
   summary: { total: 3, changed: 2, exportable: 2, blocked: 0, unmatched: 1, ...(receiving ? { quantity_exportable: 1, quantity_blocked: 1 } : {}) }, download_available: false, coverage: { kind: 'buyers_only', hidden_rows: 2, missing_parents: 0 }, warnings: [] }; }
-let downloads = 0;
+let downloads = 0, orderDownloads = 0, loseOrderResponse = false;
+const orderCalls = [], orderRuns = [];
+const orderSettings = { enabled:false, revision:0, next_run_at:null, checkpoint_at:null, paused_reason:null, credentials_configured:false, latest_run:null };
+function orderEndpoint(path, body, method) {
+  orderCalls.push({path, body, method});
+  if (path.endsWith('/credentials')) {
+    assert.equal(method, 'PUT'); assert.deepEqual(body, {username:'fixture',password:'private-test-input'});
+    orderSettings.credentials_configured = true; return response({configured:true});
+  }
+  if (path.endsWith('/settings')) {
+    if (method === 'PUT') {
+      assert.equal(body.expected_revision, orderSettings.revision);
+      orderSettings.enabled = body.enabled; orderSettings.revision++; orderSettings.paused_reason = null;
+    }
+    return response(orderSettings);
+  }
+  if (path.endsWith('/original')) {
+    assert.equal(method,'GET');
+    return {ok:true,blob:async()=>new Blob(['<orders/>'], {type:'application/xml'})};
+  }
+  const resource = new URL(path, dom.window.location.href);
+  if (resource.pathname.endsWith('/comparison')) {
+    const after = orderRuns.find(row => row.id === resource.pathname.split('/').at(-2));
+    assert.equal(after.trigger,'after_import'); assert(after.receipt_run_id);
+    return response({after_run_id:after.id,before_run_id:orderRuns.find(row=>row.trigger==='before_import').id,
+      receipt_run_id:after.receipt_run_id,offset:0,limit:50,total:2,counts:{status_changed:1,not_observed_after:1},items:[
+        {kind:'status_changed',order_number:'TEST-1',code:null,ean:null,before_quantity:null,after_quantity:null,before_state:'Nová',after_state:'Storno',reason:null},
+        {kind:'not_observed_after',order_number:'TEST-3',code:null,ean:null,before_quantity:null,after_quantity:null,before_state:null,after_state:null,reason:null}]});
+  }
+  if (resource.pathname.endsWith('/items')) {
+    const run = orderRuns.find(row => row.id === resource.pathname.split('/').at(-2));
+    const filtered = resource.searchParams.get('code');
+    const all = [{order_number:'TEST-1',state:'Vyexpedovaná',line_ref:1,code:'AA-M',ean:'1234567890128',quantity:'2',issues:[]},
+      {order_number:'TEST-2',state:'Storno',line_ref:1,code:'AA-L',ean:null,quantity:null,issues:['quantity_invalid']}];
+    const items=filtered ? all.filter(row => row.code===filtered) : all;
+    return response({run_id:run.id,source_sha256:'a'.repeat(64),offset:0,limit:50,source_total:all.length,matched_total:items.length,
+      issue_count:1,complete:false,items});
+  }
+  assert(resource.pathname.endsWith('/runs'));
+  if (method === 'GET') {
+    const scope = resource.searchParams.get('receipt_run_id');
+    return response({items:scope ? orderRuns.filter(row=>row.receipt_run_id === scope) : orderRuns});
+  }
+  if (loseOrderResponse === 'before') { loseOrderResponse = false; throw new TypeError('Synthetic request did not arrive'); }
+  let run = orderRuns.find(row => row.id === body.request_id);
+  if (!run) {
+    run = {id:body.request_id, status:'completed', trigger:body.trigger, window:body.window, receipt_run_id:body.receipt_run_id || null,
+      date_from:'2026-11-15',date_to:'2026-11-16',timezone:'Europe/Bratislava',created_at:'2026-11-16T14:00:00Z',
+      order_count:2,download_available:true,error:null};
+    orderRuns.unshift(run);
+  }
+  if (loseOrderResponse) { loseOrderResponse = false; throw new TypeError('Synthetic lost response'); }
+  return response(run);
+}
 global.URL.createObjectURL = () => 'blob:synthetic-download'; global.URL.revokeObjectURL = () => {};
-dom.window.HTMLAnchorElement.prototype.click = function () { if (this.download) downloads++; };
+dom.window.HTMLAnchorElement.prototype.click = function () { if (this.download.endsWith('.xml')) orderDownloads++; else if (this.download) downloads++; };
 global.fetch = async (path, init = {}) => {
   const body = init.body && typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
   const headers = new Headers(init.headers);
   assert.equal(init.credentials, 'same-origin'); assert.equal(init.cache, 'no-store'); assert.equal(init.redirect, 'error');
   assert.equal(headers.get('X-Hub-Request'), '1');
+  if (path.startsWith('/api/atomer-order-exports/')) return orderEndpoint(path, body, init.method || 'GET');
   assert(path.startsWith('/api/atomer-availability/'), 'Only the local Atomer export API may be called');
   calls.push({ path, body, method: init.method || 'GET' });
   const url = new URL(path, dom.window.location.href);
@@ -153,7 +207,31 @@ async function input(id, value) { await act(async () => { const target = require
 
 (async () => {
   await render('locked'); assert.equal(calls.length, 0, 'Locked page does not read private data');
+  assert.equal(orderCalls.length, 0);
   await act(async () => { unlockHub('synthetic-atomer-token'); await tick(); });
+  assert(required('atomer-order-today').disabled);
+  assert.equal(required('atomer-order-secret').type, 'password');
+  const toggleOrderSettings = async () => act(async () => { required('atomer-order-settings').open=true; await tick(); });
+  await toggleOrderSettings();
+  await input('atomer-order-user','fixture'); await input('atomer-order-secret','private-test-input'); await click('atomer-order-save');
+  assert.equal(required('atomer-order-secret').value,''); assert.equal(required('atomer-order-user').value,'');
+  assert(!JSON.stringify([dom.window.localStorage,dom.window.sessionStorage]).includes('private-test-input'));
+  assert.equal(orderCalls.filter(row=>row.method === 'POST').length,0,'Saving access does not start orders or change stock');
+  await click('atomer-order-schedule'); assert(orderSettings.enabled);
+  await click('atomer-order-today'); assert.equal(orderRuns[0].window,'today');
+  loseOrderResponse='before'; await click('atomer-order-changes');
+  assert(required('atomer-order-retry')); const uncertainOrder=orderCalls.at(-1).body; assert.equal(uncertainOrder.window,'since_checkpoint');
+  await render('recover-order-request'); assert(required('atomer-order-retry'), 'Reload keeps the rejected or unconfirmed request UUID');
+  await click('atomer-order-retry'); assert.deepEqual(orderCalls.at(-1).body,uncertainOrder);
+  assert.equal(orderRuns.length,2);
+  loseOrderResponse='after'; await click('atomer-order-today');
+  const queueCount = orderCalls.filter(call=>call.method==='POST').length;
+  await click('atomer-order-refresh'); assert(!find('atomer-order-retry'));
+  assert.equal(orderCalls.filter(call=>call.method==='POST').length,queueCount,'Recovery finds the completed run without issuing another export');
+  await click('atomer-order-download-' + orderRuns[0].id); assert.equal(orderDownloads,1);
+  orderSettings.paused_reason='authentication_failed'; await click('atomer-order-refresh');
+  assert(required('atomer-order-today').disabled); await click('atomer-order-resume'); assert(orderSettings.enabled);
+  assert(!required('atomer-order-today').disabled);
   assert.equal(required('atomer-feed-url').value, '', 'Saved feed credentials are not fetched into the form');
   const toggleSettings = async open => {
     await act(async () => {
@@ -195,6 +273,11 @@ async function input(id, value) { await act(async () => { const target = require
   await click('atomer-recover-run');
   assert.equal(calls.filter(call => call.method === 'POST' && call.path.endsWith('/runs')).length, 1, 'Recovery reads the stored run without resubmitting');
   assert(required('atomer-coverage').textContent.includes('skrytých'));
+  assert.equal(orderRuns.filter(row=>row.receipt_run_id).length,0,'Rendering a receipt does not POST an order export');
+  await click('atomer-order-before');
+  assert.equal(orderRuns[0].receipt_run_id,original.body.request_id);
+  assert.equal(orderRuns[0].trigger,'before_import'); assert.equal(orderRuns[0].window,'since_checkpoint');
+  assert.equal(required('receipt-orders-reconciled').checked,false,'A fetched order report is not evidence of stock reconciliation');
   const guide = required('receipt-orders-reconciled').closest('fieldset').querySelector('details');
   assert.equal(guide.querySelector('a').href, 'https://www.atomer.com/admin/index.php?modul=eshop-objednavky');
   assert(guide.textContent.includes('exportovať do XML') && guide.textContent.includes('vynechajte variant'));
@@ -203,6 +286,11 @@ async function input(id, value) { await act(async () => { const target = require
   assert(required('atomer-receipt-quantities').disabled);
   await click('receipt-orders-reconciled'); await click('atomer-receipt-quantities');
   assert.equal(downloads, 1);
+  assert(!orderRuns.some(row=>row.trigger === 'after_import'),'Downloading a quantity CSV does not claim it was imported');
+  await click('atomer-order-after'); assert.equal(orderRuns[0].trigger,'after_import'); assert.equal(orderRuns[0].receipt_run_id,original.body.request_id);
+  await click('atomer-order-compare-' + orderRuns[0].id);
+  assert(required('atomer-order-comparison').textContent.includes('TEST-3')); assert(required('atomer-order-comparison').textContent.includes('Storno'));
+  assert.equal(required('receipt-orders-reconciled').checked,false);
   assert(required('atomer-receipt-quantities').disabled, 'A second download requires renewed reconciliation');
   const tableRows = [...document.querySelectorAll('.atomer-table tbody tr')];
   assert(tableRows.findIndex(row => row.dataset.testid === 'atomer-row-PARENT') < tableRows.findIndex(row => row.dataset.testid === 'atomer-row-VARIANT-M'));
@@ -330,6 +418,15 @@ async function input(id, value) { await act(async () => { const target = require
   assert.equal(manual.rows[0].qty_available, null, 'Availability editing does not invent a confirmed zero quantity');
   await act(async () => { setHubUser({ id: 20, username: 'operator', display_name: 'Operator', role: 'operator', active: true }); await tick(); });
   assert(required('atomer-feed-url').disabled); assert(!find('atomer-feed-access'), 'An operator cannot issue or rotate feed credentials');
+  assert(!find('atomer-order-settings')); assert(!document.querySelector('[data-testid^="atomer-order-download-"]'));
+  assert(!required('atomer-order-changes').disabled,'An operator can obtain order counts and trigger checks');
+  assert(!orderCalls.some(call => call.path.includes('/items?')), 'No order lines are read before an operator explicitly opens the review');
+  await click('atomer-order-items-' + orderRuns[0].id);
+  assert(required('atomer-order-items').textContent.includes('TEST-1'));
+  assert(required('atomer-order-items').textContent.includes('Storno'));
+  await input('atomer-order-filter', 'AA-M'); await click('atomer-order-search');
+  assert(orderCalls.at(-1).path.includes('code=AA-M'));
+  assert(required('atomer-order-items').textContent.includes('TEST-1')); assert(!required('atomer-order-items').textContent.includes('TEST-2'));
   const late = {}; delayedRead = late; await render('late-response');
   await act(async () => { setHubUser(null); await tick(); late.resolve(); await tick(); });
   assert(required('atomer-unlock')); assert(!find('atomer-preview')); assert(!find('atomer-feed-url'));

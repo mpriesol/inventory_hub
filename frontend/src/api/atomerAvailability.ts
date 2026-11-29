@@ -118,7 +118,7 @@ export const exportAtomerAvailabilityRun = async (id: string, body: AtomerAvaila
 };
 
 /** Downloads stay inside the existing same-origin authenticated transport. */
-async function downloadCsv(path: string, filename: string, options?: RequestInit): Promise<void> {
+export async function downloadAtomerFile(path: string, filename: string, options?: RequestInit): Promise<void> {
   const revision = accessRevision();
   const response = await fetch(path, hubFetchInit(path, options, hubAccessToken()));
   if (!response.ok) {
@@ -134,11 +134,11 @@ async function downloadCsv(path: string, filename: string, options?: RequestInit
 }
 
 export function downloadAtomerAvailabilityRun(id: string) {
-  return downloadCsv(`${base}/runs/${encodeURIComponent(id)}/download`, `atomer-availability-${id}.csv`);
+  return downloadAtomerFile(`${base}/runs/${encodeURIComponent(id)}/download`, `atomer-availability-${id}.csv`);
 }
 
 export function downloadAtomerReceiptQuantities(id: string, expectedRevision: number, ordersReconciled: boolean, salesPaused: boolean, signal: AbortSignal) {
-  return downloadCsv(`${base}/runs/${encodeURIComponent(id)}/receipt-quantities`, `atomer-pocet-kusov-${id}.csv`, {
+  return downloadAtomerFile(`${base}/runs/${encodeURIComponent(id)}/receipt-quantities`, `atomer-pocet-kusov-${id}.csv`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
     body: JSON.stringify({ expected_revision: expectedRevision, orders_reconciled: ordersReconciled, sales_paused: salesPaused }),
   });

@@ -301,7 +301,12 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
                     unit_cost="10", cost_status="known", confirmed_without_invoice=True))
                 await mixed_receiving.finalize(db, batch_id, BatchFinalize(request_id=uuid4(),
                     preview_hash=scan["summary"]["preview_hash"], confirmed=True))
-                run_id = (await service.enqueue(db, RunInput(request_id=uuid4(), receiving_batch_id=batch_id)))["id"]
+                request = RunInput(request_id=uuid4(), receiving_batch_id=batch_id)
+                with patch("inventory_hub.services.atomer_order_exports.enqueue_for_receipt_if_enabled") as check:
+                    run_id = (await service.enqueue(db, request, actor="user:8"))["id"]
+                    replay = await service.enqueue(db, request, actor="user:8")
+                    self.assertEqual(replay["id"], run_id)
+                    check.assert_awaited_once_with(db, receipt_run_id=run_id, actor="user:8")
                 run = await db.get(Run, run_id)
                 await service.prepare(db, run, {"export_url": buyers(
                     {"PRODUCT_ID": "PARENT-001"},

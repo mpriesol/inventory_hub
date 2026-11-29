@@ -91,6 +91,7 @@ async def lifespan(app: FastAPI):
     fifo_cost_worker = None
     invoice_archive_worker = None
     atomer_availability_worker = None
+    atomer_order_export_worker = None
     if settings.USE_POSTGRES:
         if settings.ATOMER_CATALOG_WORKER_ENABLED:
             from inventory_hub.services.atomer_catalog_engine import run as migrate_atomer_catalog
@@ -119,6 +120,8 @@ async def lifespan(app: FastAPI):
         invoice_archive_worker = asyncio.create_task(archive_invoices(), name="invoice-archive")
         from inventory_hub.services.atomer_availability_worker import run as prepare_atomer_availability
         atomer_availability_worker = asyncio.create_task(prepare_atomer_availability(), name="atomer-availability")
+        from inventory_hub.services.atomer_order_export_worker import run as export_atomer_orders
+        atomer_order_export_worker = asyncio.create_task(export_atomer_orders(), name="atomer-order-exports")
     yield
     if worker:
         worker.cancel()
@@ -137,7 +140,8 @@ async def lifespan(app: FastAPI):
         with suppress(asyncio.CancelledError):
             await publication_worker
     for background_worker in (catalog_worker, source_card_worker, supplier_availability_worker, supplier_catalog_worker,
-                              stock_sync_worker, fifo_cost_worker, invoice_archive_worker, webhook_worker, atomer_availability_worker):
+                              stock_sync_worker, fifo_cost_worker, invoice_archive_worker, webhook_worker, atomer_availability_worker,
+                              atomer_order_export_worker):
         if background_worker:
             background_worker.cancel()
             with suppress(asyncio.CancelledError):
@@ -262,6 +266,8 @@ if settings.USE_POSTGRES:
     from inventory_hub.routers.atomer_availability import router as atomer_availability_router, feed_router as atomer_feed_router
     app.include_router(atomer_availability_router)
     app.include_router(atomer_feed_router)
+    from inventory_hub.routers.atomer_order_exports import router as atomer_order_export_router
+    app.include_router(atomer_order_export_router)
     from inventory_hub.routers.settings_catalogs import router as settings_catalogs_router
     app.include_router(settings_catalogs_router)
     from inventory_hub.routers.order_audit import router as order_audit_router
