@@ -328,11 +328,17 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.remote['leaf']['stock'])
         async with self.transaction() as db:
             fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
-            fact.quantity, fact.available = 3, True
+            fact.quantity, fact.available = 1, True
+        self.assertTrue(await service.cycle())
+        self.assertEqual(self.remote['leaf']['availability'], 'overíme')
+        self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
+        async with self.transaction() as db:
+            fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+            fact.quantity, fact.quantity_kind = 2, 'minimum'
         self.assertTrue(await service.cycle())
         self.assertEqual(self.remote['leaf']['availability'], 'do 5 dní')
         self.assertTrue(self.remote['leaf']['can_add_to_basket_yn'])
-        self.assertEqual(self.writer.await_count, 2)
+        self.assertEqual(self.writer.await_count, 3)
         self.assertIsNone(self.remote['leaf']['stock'])
 
     async def test_unmanaged_variant_without_a_current_quantity_preserves_shop_label_and_checkout(self):
