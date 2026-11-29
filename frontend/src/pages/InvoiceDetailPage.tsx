@@ -12,6 +12,7 @@ import { invoiceDate, invoiceError, invoiceMoney, InvoicePaymentBadge } from './
 import { todayDate } from '../utils/format';
 import { InvoiceProcessingPanel } from '../components/InvoiceProcessingPanel';
 import { InvoiceProductLines } from '../components/InvoiceProductLines';
+import { AtomerBillingCredit } from '../components/AtomerBillingPanel';
 import './invoiceArchive.css';
 
 type PendingPayment = { invoice_id: number; actor: string; payment_id?: number; body: InvoicePaymentRequest | InvoiceReversalRequest };
@@ -282,7 +283,7 @@ export function InvoiceDetailPage() {
     {loading ? <div className="empty" role="status">{t('common.loading')}</div> : invoice && edit && <>
       <div className="split"><section className="panel"><header><h2>{t('invoiceArchive.invoiceInfo')}</h2>{!editing && <button disabled={locked} data-testid="invoice-edit-open" onClick={() => { setEdit(editValues(invoice)); setEditing(true); }}><Edit size={15} />{t('common.edit')}</button>}</header>
         {editing ? <form onSubmit={saveMetadata}><fieldset disabled={locked}><div className="fields">
-          {(['invoice_number', 'invoice_date', 'due_date'] as const).map(key => <label key={key}>{t(`invoiceArchive.${key}`)}<input data-testid={`invoice-edit-${key}`} disabled={sourceReadOnly && key !== 'due_date'} type={key.endsWith('date') ? 'date' : 'text'} value={edit[key]} onChange={event => setEdit({ ...edit, [key]: event.target.value })} /></label>)}
+          {(['invoice_number', 'invoice_date', 'due_date'] as const).map(key => <label key={key}>{t(`invoiceArchive.${key}`)}<input data-testid={`invoice-edit-${key}`} disabled={!!facts?.issued_by_hub || sourceReadOnly && key !== 'due_date'} type={key.endsWith('date') ? 'date' : 'text'} value={edit[key]} onChange={event => setEdit({ ...edit, [key]: event.target.value })} /></label>)}
           <label>{t('invoiceArchive.currency')}<input data-testid="invoice-edit-currency" disabled={amountLocked} pattern="[A-Z]{3}" maxLength={3} value={edit.currency} onChange={event => setEdit({ ...edit, currency: event.target.value.toUpperCase() })} /></label>
           <label>{t('invoiceArchive.sourceAmount')}<input data-testid="invoice-edit-total" inputMode="decimal" pattern="-?[0-9]+([.,][0-9]{1,2})?" disabled={amountLocked} value={edit.total_amount} onChange={event => setEdit({ ...edit, total_amount: event.target.value })} /></label>
           <label>{t('invoiceArchive.vatRate')}<input inputMode="decimal" disabled={amountLocked} value={edit.vat_rate} onChange={event => setEdit({ ...edit, vat_rate: event.target.value })} /></label>
@@ -322,6 +323,10 @@ export function InvoiceDetailPage() {
           </Link>
         </li>)}</ul> : !invoice.processing?.receipts.length && !!invoice.receiving_session_id && invoice.receiving_invoice_number && invoice.supplier_code && <Link data-testid="invoice-receiving-link" to={`/receiving/${encodeURIComponent(invoice.receiving_invoice_number)}?supplier=${encodeURIComponent(invoice.supplier_code)}&session=${encodeURIComponent(invoice.receiving_session_id)}`}>{t('invoiceArchive.openReceiving')}</Link>}
       </section>}</div></div>
+      {facts?.correction && <p>{t('salesBilling.originalInvoice')}{' '}
+        <Link to={`/invoices/${facts.correction.invoice_id}`}>{facts.correction.number}</Link></p>}
+      {facts?.issued_by_hub && invoice.document_type === 'invoice' && (!hubUser() || hubUser()?.role === 'admin') &&
+        <AtomerBillingCredit key={`${access}:${invoice.id}`} invoice={invoice.id} />}
       <InvoiceProcessingPanel key={invoice.id} invoice={invoice} disabled={busy || !!pending || conflict || editing}
         onLockChange={setProcessingLocked} onChange={async result => {
           setInvoice(old => old ? { ...old, processing_revision: result.processing_revision,

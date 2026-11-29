@@ -6,6 +6,8 @@ The Hub archives documents issued by suppliers and by BIKETREK/xTrek. It does no
 
 `uploaded_invoices` is the canonical archive header, retaining existing IDs and manual uploads. Migration 033 adds purchase/sale direction, supplier or shop ownership, source identity, original source data and payment observations. Purchase documents belong to one supplier; sales documents belong to one shop. The unique source key is scoped to that owner. Equal invoice numbers from different suppliers or shops are separate documents.
 
+The xTrek billing profile stores supported Hub-issued sales documents in the same archive. Its issue record links the order, issued number and immutable original. The standard issued-document detail and accountant ZIP include those documents. [Fakturácia xTrek](atomer-sales-billing.md).
+
 ```mermaid
 erDiagram
     SUPPLIERS ||--o{ UPLOADED_INVOICES : purchase

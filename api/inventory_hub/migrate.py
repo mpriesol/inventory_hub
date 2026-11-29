@@ -73,6 +73,7 @@ MIGRATIONS = (
     "atomer_order_exports_migrate",      # 066; private export storage, collection disabled
     "atomer_inventory_migrate",          # 067; reviewed invoicing warehouse snapshots
     "atomer_warehouse_migrate",          # 068; opt-in native warehouse movement journal
+    "sales_billing_migrate",             # 069; controlled Hub issuance
 )
 
 

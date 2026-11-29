@@ -55,6 +55,7 @@ from inventory_hub.routers.invoice_export import router as invoice_export_router
 from inventory_hub.routers.invoice_calendar import router as invoice_calendar_router
 from inventory_hub.routers.product_trace import router as product_trace_router
 from inventory_hub.routers.shop_invoice_sync import router as shop_invoice_sync_router
+from inventory_hub.routers.sales_billing import router as sales_billing_router
 
 
 
@@ -230,6 +231,7 @@ app.include_router(invoices_unified_router)
 app.include_router(invoice_export_router)
 app.include_router(product_trace_router)
 app.include_router(shop_invoice_sync_router)
+app.include_router(sales_billing_router)
 
 # Receiving: Use PostgreSQL-backed router if enabled, otherwise legacy JSON
 if settings.USE_POSTGRES:

@@ -81,6 +81,7 @@ let processingPreviewMode = 'valid', processingAckMode = 'valid', paymentAckMode
 let paymentCounter = 100;
 const calls = [], operations = new Map(), attempts = new Map(), downloads = [], uploadedFiles = [];
 const processingOperations = new Map(), processingAttempts = new Map();
+const billingOperations = new Map();
 global.URL.createObjectURL = blob => { assert(blob instanceof Blob); return 'blob:https://hub.example.test/synthetic-download'; };
 global.URL.revokeObjectURL = () => {};
 dom.window.HTMLAnchorElement.prototype.click = function() { if (this.download) downloads.push({ href: this.href, filename: this.download }); };
@@ -120,6 +121,18 @@ global.fetch = async (path, init = {}) => {
   const body = init.body && typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
   calls.push({ path, method: init.method || 'GET', body: clone(body || null) });
   const url = new URL(path, dom.window.location.href);
+  if (url.pathname === '/api/atomer-billing/settings') return reply({ revision: 2, enabled: true, source_configured: true });
+  if (url.pathname === '/api/atomer-billing/preview') return reply({ ...body, preview_hash: 'a'.repeat(64),
+    issued_on: '2026-11-29', currency: 'EUR', gross: '12.30', buyer: { lines: ['Fixture consumer'] },
+    lines: [{ position: 1, description: 'Fixture billing line', quantity: '1', net: '10.00', gross: '12.30', rate: '23' }] });
+  if (url.pathname === '/api/atomer-billing/issue') {
+    assert.equal(body.order_number, '90242'); assert.equal(body.delivered_and_advance_checked, true);
+    billingOperations.set(body.request_id, { invoice_id: 95, number: 'TEST-2026-000017' });
+    throw new TypeError('Synthetic lost response after issue');
+  }
+  if (url.pathname.startsWith('/api/atomer-billing/operations/')) {
+    return reply(billingOperations.get(url.pathname.split('/').at(-1)));
+  }
   if (url.pathname === '/api/suppliers') return reply([{ code: 'fixture-vendor', name: 'Fixture vendor' },
     { code: 'northfinder', name: 'Northfinder', download_strategy: 'northfinder-web', is_active: true }]);
   if (url.pathname === '/api/invoices/supplier-options') return reply([{ code: 'retired-vendor', name: 'Archived inactive vendor' }]);
@@ -406,6 +419,15 @@ global.fetch = async (path, init = {}) => {
   await click('invoice-upload-close');
   await click('invoice-calendar-toggle');
   await click('invoice-direction-sale'); assert(element('invoice-row-13')); assert(!element('invoice-upload-open'));
+  await click('atomer-billing-open');
+  await input('billing-order_number', '90242'); await input('billing-delivered_on', '2026-11-29'); await input('billing-due_on', '2026-11-29');
+  await click('billing-preview');
+  assert(required('billing-issue').disabled, 'Issuance requires an explicit confirmation');
+  await click('billing-confirm'); await click('billing-issue');
+  assert(element('billing-recover'), 'Interrupted issue can be recovered');
+  await click('billing-recover');
+  assert(document.querySelector('a[href="/invoices/95"]'));
+  assert.equal(calls.filter(call => call.path === '/api/atomer-billing/issue').length, 1);
   assert(!element('invoice-calendar-toggle')); assert(!element('calendar-main-grid'), 'Shop invoices do not display the due calendar');
   await click('invoice-sync-open'); await input('sync-shop', 'biketrek'); await input('sync-date_from', '2026-10-01'); await input('sync-date_to', '2026-10-22'); await click('invoice-sync-start');
   assert.equal(calls.filter(call => call.path.includes('/sync/shop/')).length, 1);
@@ -591,7 +613,8 @@ global.fetch = async (path, init = {}) => {
     paymentAckMode = 'valid'; await click('invoice-payment-recover');
     assert(!element('invoice-payment-pending')); assert.equal(operations.size, count + 1);
   }
-  assert(!calls.some(call => /\/issue|\/billing|\/stock\/|\/payment$/.test(call.path)), 'Archive never issues documents or uses status-only payment shortcuts');
+  assert.deepEqual(calls.filter(call => /\/issue|\/billing|\/stock\/|\/payment$/.test(call.path)).map(call => call.path),
+    ['/api/atomer-billing/issue'], 'Only the confirmed Atomer operation issues a document');
   const batch = 'c2eba07d-4f31-4c6f-8c17-9ec20ec6057f';
   await render(`/receiving/invoices?supplier=northfinder&batch=${batch}`);
   assert.equal(router.state.location.pathname, '/invoices');

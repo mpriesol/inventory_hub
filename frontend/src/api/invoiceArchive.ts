@@ -49,6 +49,8 @@ export interface ArchivedInvoiceLine {
   line_type?: string | null; source_facts?: Record<string, unknown>;
 }
 export interface InvoiceDocumentFacts {
+  issued_by_hub?: boolean;
+  correction?: { invoice_id: number; number: string; issued_on: string; reason: string };
   order_number?: string; delivery_date?: string; delivery_method?: string;
   referenced_invoice_numbers?: string[];
   document_discount_percent?: InvoiceAmount;
