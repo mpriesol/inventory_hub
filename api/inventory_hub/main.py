@@ -268,6 +268,8 @@ if settings.USE_POSTGRES:
     app.include_router(atomer_feed_router)
     from inventory_hub.routers.atomer_order_exports import router as atomer_order_export_router
     app.include_router(atomer_order_export_router)
+    from inventory_hub.routers.atomer_inventory import router as atomer_inventory_router
+    app.include_router(atomer_inventory_router)
     from inventory_hub.routers.settings_catalogs import router as settings_catalogs_router
     app.include_router(settings_catalogs_router)
     from inventory_hub.routers.order_audit import router as order_audit_router

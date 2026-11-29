@@ -9,6 +9,7 @@ import { createAtomerAvailabilityRun, downloadAtomerAvailabilityRun, downloadAto
   type AtomerAvailabilityOverride, type AtomerAvailabilityRun, type AtomerAvailabilityQuery, type AtomerAvailabilityEdit, type AtomerAvailabilitySelection, type AtomerAvailabilityChanges } from '../api/atomerAvailability';
 import { Button } from '../components/ui/Button.new';
 import { AtomerOrderExportsPanel } from '../components/AtomerOrderExportsPanel';
+import { AtomerInventoryPanel } from '../components/AtomerInventoryPanel';
 import { AtomerFeedAccessPanel } from '../components/AtomerFeedAccessPanel';
 import { AtomerAvailabilityEditor } from './AtomerAvailabilityEditor';
 import { StockCardLink } from '../components/product/StockCardLink';
@@ -259,6 +260,7 @@ export function AtomerAvailabilityPage() {
         {!options && !busy && <Button variant="secondary" onClick={refresh}>{t('atomerAvailability.refresh')}</Button>}
         {busy && <p role="status">{t('atomerAvailability.loading')}</p>}
       </section>
+      {!batch && section === 'preview' && <AtomerInventoryPanel key={access} admin={canConfigure} />}
       {!orderPanelAtReceipt && orderPanel}
       {run && <section className="atomer-panel" hidden={section !== 'preview'} data-testid="atomer-preview">
         <div className="atomer-heading"><h2>{t(run.status === 'exported' ? 'atomerAvailability.csvDetail' : 'atomerAvailability.editablePreview')}</h2><span className="atomer-status" data-testid="atomer-run-status">{t(`atomerAvailability.runStatus.${run.status === 'ready' && active(run) ? 'exporting' : run.status}`)}</span></div>

@@ -44,7 +44,7 @@ async def initial_zero_count(db, product, warehouse, balance, snapshot, counted)
     return counted == fifo.ZERO and not snapshot["tracking_confirmed"]
 
 
-async def preview(db, payload):
+async def preview(db, payload, *, commit=True):
     raw = payload.model_dump(mode="json")
     # Preserve hashes of previews made before evidence provenance was explicit.
     if raw.get("evidence_kind") == "physical_count":
@@ -59,7 +59,8 @@ async def preview(db, payload):
         if old.request_hash != request_hash:
             raise fifo.FifoError("fifo_request_conflict")
         result = dto(old)
-        await db.commit()
+        if commit:
+            await db.commit()
         return result
     product, warehouse, balance = await fifo._product_scope(db, sku=payload.sku,
         warehouse_code=payload.warehouse_code, lock=True)
@@ -94,11 +95,12 @@ async def preview(db, payload):
     db.add(batch)
     await db.flush()
     result = dto(batch)
-    await db.commit()
+    if commit:
+        await db.commit()
     return result
 
 
-async def apply(db, identifier, payload):
+async def apply(db, identifier, payload, *, commit=True):
     original = await db.get(StockAdjustment, str(identifier))
     if original is None:
         raise fifo.FifoError("adjustment_not_found", 404)
@@ -153,7 +155,8 @@ async def apply(db, identifier, payload):
             "completed_at": fifo.now().isoformat()}
         batch.status, batch.completed_at, batch.result = "completed", fifo.now(), result
         await db.flush()
-        await db.commit()
+        if commit:
+            await db.commit()
         return result
     movement = StockMovement(idempotency_key=f"stock-adjustment:{batch.id}", product_id=product.id,
         warehouse_id=warehouse.id, movement_type=MovementType.ADJUSTMENT_IN if delta > 0 else MovementType.ADJUSTMENT_OUT,
@@ -187,7 +190,8 @@ async def apply(db, identifier, payload):
               "valuation": await fifo.valuation(db, balance), "completed_at": fifo.now().isoformat()}
     batch.status, batch.completed_at, batch.result = "completed", fifo.now(), result
     await db.flush()
-    await db.commit()
+    if commit:
+        await db.commit()
     return result
 
 
