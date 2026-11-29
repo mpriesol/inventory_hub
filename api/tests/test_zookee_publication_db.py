@@ -239,10 +239,11 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 expected_revision=revision, product_ids=[self.products['BIKE-2']], expected_publication_ids=publication_ids))
         self.assertEqual(result['queued'], 1)
 
-    async def test_unmanaged_variant_needs_reviewed_opt_in_and_rechecks_only_the_exact_leaf(self):
+    async def native_unmanaged_fixture(self, *, basket=None, parent=None, opt_in=True):
         from test_stock_sync_batch import page
         real_reader = source.read_availability_many
-        reader = await self.unmanaged_fixture(opt_in=False, basket=False)
+        reader = await self.unmanaged_fixture(opt_in=opt_in, basket=basket)
+        self.native_parent = {'stock': '', 'availability': None, **(parent or {})}
         # Exercise the real same-parent native parser for preview, preflight and read-back.
         # Only HTTP is replaced, with the same per-variant state updated by the recorded PUT.
         def request(_client, method, path, *, params):
@@ -255,11 +256,15 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 return response
             self.assertEqual(path, 'products')
             response['products'] = [{'code': identity['parent_code'], 'product_id': identity['product_id'],
-                                     'stock': '', 'availability': None, 'variants': response.pop('variants')}]
+                                     **self.native_parent, 'variants': response.pop('variants')}]
             return response
         self.stack.enter_context(patch.object(source.source, '_client'))
         self.stack.enter_context(patch.object(source.source, '_request', side_effect=request))
         reader.side_effect = real_reader
+        return reader
+
+    async def test_unmanaged_variant_needs_reviewed_opt_in_and_rechecks_only_the_exact_leaf(self):
+        reader = await self.native_unmanaged_fixture(opt_in=False, basket=False)
         self.assertTrue(await service.cycle())
         self.writer.assert_not_awaited()
         self.assertFalse(any(call.kwargs.get('allow_unmanaged_stock') for call in reader.await_args_list))
@@ -427,6 +432,164 @@ class SupplierPublicationDatabaseTests(unittest.IsolatedAsyncioTestCase):
             db.add(StockMovement(idempotency_key=uuid4().hex, product_id=balance.product_id,
                 warehouse_id=balance.warehouse_id, movement_type=MovementType.RECEIVING_IN if amount > 0 else MovementType.SALE_OUT,
                 quantity=amount, balance_after=balance.qty_on_hand, unit_cost=balance.avg_cost, avg_cost_after=balance.avg_cost))
+
+    async def set_inherited_supplier_quantity(self, quantity):
+        async with self.transaction() as db:
+            fact = await db.get(SupplierAvailabilityObservation, (self.supplier_id, self.sku))
+            fact.available, fact.quantity = quantity > 0, quantity
+
+    async def test_inherited_basket_is_closed_then_restored_to_null_with_verified_parent(self):
+        await self.native_unmanaged_fixture(parent={'can_add_to_basket_yn': True})
+        await self.set_inherited_supplier_quantity(0)
+        self.assertTrue(await service.cycle())
+        self.writer.assert_awaited_once()
+        self.assertIs(self.writer.await_args.args[-1]['products'][0]['variants'][0]['can_add_to_basket_yn'], False)
+        async with self.sessions() as db:
+            delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+            record = await db.get(ProductEditorPublication, delivery.publication_id)
+            self.assertEqual(record.state, 'completed')
+            self.assertIsNone(record.document['before']['can_add_to_basket_yn'])
+            self.assertIs(record.document['before']['effective_basket'], True)
+            self.assertIs(record.document['before']['parent_basket'], True)
+            self.assertIs(record.document['after']['can_add_to_basket_yn'], False)
+            self.assertIs(record.document['after']['effective_basket'], False)
+            self.assertIsNone(delivery.confirmed['visibility_restore']['before'])
+        self.assertFalse(await service.cycle())
+        await self.set_inherited_supplier_quantity(2)
+        self.assertTrue(await service.cycle())
+        restored = self.writer.await_args.args[-1]['products'][0]['variants'][0]
+        self.assertIn('can_add_to_basket_yn', restored)
+        self.assertIsNone(restored['can_add_to_basket_yn'], 'A true override would silently replace parent inheritance')
+        self.assertIsNone(self.remote['leaf']['can_add_to_basket_yn'])
+        self.assertEqual(self.remote['leaf']['availability'], 'do 5 dní')
+        self.assertFalse(await service.cycle())
+        self.assertEqual(self.writer.await_count, 2)
+        async with self.sessions() as db:
+            delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+            record = await db.get(ProductEditorPublication, delivery.publication_id)
+            self.assertEqual(record.state, 'completed')
+            self.assertIsNone(record.document['observed']['can_add_to_basket_yn'])
+            self.assertIs(record.document['observed']['effective_basket'], True)
+            self.assertNotIn('visibility_restore', delivery.confirmed)
+
+    async def test_inherited_restoration_needs_raw_null_even_when_effective_basket_is_identical(self):
+        from inventory_hub.product_editor_types import PublicationResolveRequest
+        await self.native_unmanaged_fixture(parent={'can_add_to_basket_yn': True})
+        await self.set_inherited_supplier_quantity(0)
+        self.assertTrue(await service.cycle())
+        await self.set_inherited_supplier_quantity(2)
+        write = self.writer.side_effect
+        async def unconfirmed_clear(*args):
+            await write(*args)
+            leaf = args[-1]['products'][0]['variants'][0]
+            self.assertIn('can_add_to_basket_yn', leaf)
+            self.assertIsNone(leaf['can_add_to_basket_yn'])
+            # The provider currently reports an explicit true. It permits checkout but does not inherit future parent changes.
+            self.remote['leaf']['can_add_to_basket_yn'] = True
+        self.writer.side_effect = unconfirmed_clear
+        self.assertTrue(await service.cycle())
+        self.assertEqual(self.writer.await_count, 2)
+        async with self.sessions() as db:
+            delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+            record = await db.get(ProductEditorPublication, delivery.publication_id)
+            self.assertEqual((record.state, record.document['failure_stage']), ('uncertain', 'after_write'))
+            self.assertIs(record.document['after']['effective_basket'], True)
+            self.assertIsNone(record.document['after']['can_add_to_basket_yn'])
+            self.assertIs(record.document['observed']['can_add_to_basket_yn'], True)
+            publication_id = record.id
+        self.assertFalse(await service.cycle(), 'An unconfirmed clear may not be sent again')
+        # Only after the original request settles and the provider returns null can recovery certify inheritance.
+        self.remote['leaf']['can_add_to_basket_yn'] = None
+        async with self.sessions() as db:
+            checked = await publication.resolve(db, publication_id, PublicationResolveRequest(
+                confirmed=True, original_request_settled=True, note='Synthetic final native read-back'))
+        self.assertEqual(checked['state'], 'completed')
+        self.assertFalse(await service.cycle())
+        self.assertEqual(self.writer.await_count, 2)
+        async with self.sessions() as db:
+            delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+            self.assertEqual(delivery.state, 'completed')
+            self.assertNotIn('visibility_restore', delivery.confirmed)
+
+    async def test_inherited_false_parent_and_preexisting_skladom_remain_untouched(self):
+        await self.native_unmanaged_fixture(parent={'can_add_to_basket_yn': False})
+        await self.set_inherited_supplier_quantity(0)
+        self.remote['leaf']['availability'] = 'SKLADOM'
+        self.assertTrue(await service.cycle())
+        self.writer.assert_not_awaited()
+        self.assertIsNone(self.remote['leaf']['can_add_to_basket_yn'])
+        self.remote['leaf']['availability'] = 'Pôvodná dostupnosť'
+        await self.unmanaged_recheck()
+        self.assertTrue(await service.cycle())
+        self.writer.assert_awaited_once()
+        leaf = self.writer.await_args.args[-1]['products'][0]['variants'][0]
+        self.assertEqual(leaf, {'code':'BIKE-2', 'availability':'overíme'})
+        self.assertIsNone(self.remote['leaf']['can_add_to_basket_yn'])
+        await self.set_inherited_supplier_quantity(3)
+        self.assertTrue(await service.cycle())
+        self.assertNotIn('can_add_to_basket_yn', self.writer.await_args.args[-1]['products'][0]['variants'][0])
+        self.assertIsNone(self.remote['leaf']['can_add_to_basket_yn'])
+
+    async def test_inherited_restoration_does_not_overwrite_a_new_explicit_shop_choice(self):
+        await self.native_unmanaged_fixture(parent={'can_add_to_basket_yn': True})
+        await self.set_inherited_supplier_quantity(0)
+        self.assertTrue(await service.cycle())
+        self.assertIs(self.remote['leaf']['can_add_to_basket_yn'], False)
+        # An operator changed the variant while it was closed. The former closure no longer matches.
+        self.remote['leaf']['can_add_to_basket_yn'] = True
+        await self.set_inherited_supplier_quantity(3)
+        self.assertTrue(await service.cycle())
+        changed = self.writer.await_args.args[-1]['products'][0]['variants'][0]
+        self.assertEqual(changed, {'code':'BIKE-2', 'availability':'do 5 dní'})
+        self.assertIs(self.remote['leaf']['can_add_to_basket_yn'], True)
+        self.assertFalse(await service.cycle())
+        async with self.sessions() as db:
+            delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+            self.assertNotIn('visibility_restore', delivery.confirmed)
+
+    async def test_inherited_parent_basket_change_after_preview_stops_the_exact_write(self):
+        reader = await self.native_unmanaged_fixture(parent={'can_add_to_basket_yn': True})
+        await self.set_inherited_supplier_quantity(0)
+        transport_read = reader.side_effect
+        async def parent_change_before_write(*args, **kwargs):
+            if reader.await_count == 2:
+                self.native_parent['can_add_to_basket_yn'] = False
+            return await transport_read(*args, **kwargs)
+        reader.side_effect = parent_change_before_write
+        self.assertTrue(await service.cycle())
+        self.writer.assert_not_awaited()
+        self.assertIsNone(self.remote['leaf']['can_add_to_basket_yn'])
+        async with self.sessions() as db:
+            delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+            record = await db.get(ProductEditorPublication, delivery.publication_id)
+            self.assertEqual((record.state, record.document['failure_stage']), ('rejected', 'before_write'))
+            self.assertEqual(record.document['error'], 'product_publication_remote_changed')
+
+    async def test_recheck_needs_matching_failed_attempt_and_still_requires_actual_parent_basket(self):
+        await self.native_unmanaged_fixture(parent={'can_add_to_basket_yn': None})
+        await self.set_inherited_supplier_quantity(0)
+        self.assertTrue(await service.cycle())
+        self.writer.assert_not_awaited()
+        async def rejected_attempt():
+            async with self.sessions() as db:
+                delivery = await db.get(SupplierAvailabilityDelivery, (self.products['BIKE-2'], self.shops['biketrek']))
+                record = await db.get(ProductEditorPublication, delivery.publication_id)
+                self.assertEqual((record.state, record.document['error']), ('rejected', 'supplier_availability_remote_visibility_unknown'))
+                return record.id
+        old = await rejected_attempt()
+        await self.unmanaged_recheck([old])
+        self.assertTrue(await service.cycle())
+        self.writer.assert_not_awaited()
+        current = await rejected_attempt()
+        self.assertNotEqual(old, current)
+        self.native_parent['can_add_to_basket_yn'] = True
+        with self.assertRaises(service.availability.AvailabilityError) as stale:
+            await self.unmanaged_recheck([old])
+        self.assertEqual(stale.exception.code, 'supplier_availability_publication_preview_changed')
+        await self.unmanaged_recheck([current])
+        self.assertTrue(await service.cycle())
+        self.writer.assert_awaited_once()
+        self.assertFalse(await service.cycle())
 
     async def test_own_receipt_reopens_only_our_basket_and_sale_releases_only_our_skladom_with_fresh_feed(self):
         await self.unmanaged_local_fixture(basket=True)

@@ -132,3 +132,5 @@ Pravidlo je predvolene vypnuté. Platí iba pre overenú väzbu konkrétneho var
 Po uložení môžeš v tej istej karte načítať odmietnuté varianty, skontrolovať SKU, označiť konkrétne riadky a zaradiť ich na novú kontrolu. Jedna požiadavka unesie najviac 100 vybraných riadkov. Zmena nastavenia sama neodošle celý katalóg znova. Po neistej odpovedi obnov zoznam.
 
 Pri predaji posledného vlastného kusa môže Hub uvoľniť štítok SKLADOM, ktorý na tomto variante sám nastavil po príjme. Potrebuje potvrdenú vlastnú nulu a čerstvý údaj dodávateľa. Predtým nastavený SKLADOM na variante alebo na rodičovi má naďalej prednosť. Ak Hub vypol objednávanie pri nulovej dostupnosti dodávateľa, po potvrdenom vlastnom príjme môže obnoviť pôvodný stav košíka.
+
+Ak variant dedí objednateľnosť z rodiča, Hub pri potvrdenej nule dodávateľa vypne iba variant, ktorý sa dá objednať. Po návrate zásoby obnoví pôvodné dedenie, pokiaľ má záznam o vlastnom vypnutí. Pri objednávaní už vypnutom rodičom zachová dedenie. Odmietnuté varianty možno v prehľade vybrať podľa dôvodu **Neoverená objednateľnosť variantu**.

@@ -141,5 +141,7 @@ async def stock_evidence(db, supplier_code, product_id):
             'error': None,
             'unmanaged': bool(unmanaged), 'stock': leaf['stock'], 'availability': leaf['availability'],
             'can_add_to_basket_yn': leaf.get('can_add_to_basket_yn'),
+            'effective_basket': unmanaged.get('can_add_to_basket_yn', leaf.get('can_add_to_basket_yn')),
+            'parent_basket': unmanaged.get('parent_basket'),
             'parent_availability': unmanaged.get('parent_availability'),
             'stock_observation': _stock_states(remote.get('stock_observation'))}

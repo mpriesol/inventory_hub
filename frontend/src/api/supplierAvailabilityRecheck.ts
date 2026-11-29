@@ -1,6 +1,7 @@
 import { hubRequest } from './access';
 
-export const RECHECK_ERRORS = ['stock_publication_invalid_quantity', 'stock_publication_stock_unknown'] as const;
+export const RECHECK_ERRORS = ['stock_publication_invalid_quantity', 'stock_publication_stock_unknown',
+  'supplier_availability_remote_visibility_unknown'] as const;
 export type RecheckError = typeof RECHECK_ERRORS[number];
 export const RECHECK_LIMIT = 100;
 

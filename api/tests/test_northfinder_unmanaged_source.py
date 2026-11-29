@@ -62,6 +62,43 @@ class ScopedReaderTests(unittest.TestCase):
         self.assertEqual(result['NF-V2'].code,'stock_publication_source_missing')
         self.assertEqual(len(self.calls),1)
 
+    def test_explicit_inheritance_needs_a_boolean_parent_and_both_matching_variant_reads(self):
+        key = 'can_add_to_basket_yn'
+        self.short[0][key] = self.parent['variants'][0][key] = None
+        for parent_value in (True, False):
+            self.parent[key] = parent_value
+            remote = self.read()['NF-V1']
+            self.assertIsNone(remote['leaf'][key])
+            snapshot = transport.field_values(remote, ['availability', key], None, track_parent_basket=True)
+            self.assertIsNone(snapshot[key])
+            self.assertIs(snapshot['parent_basket'], parent_value)
+            self.assertIs(snapshot['effective_basket'], parent_value)
+        for parent_value in (None, '', 0, 'true'):
+            self.parent[key] = parent_value
+            self.assertEqual(self.read()['NF-V1'].code, 'supplier_availability_remote_visibility_unknown')
+        self.parent[key] = True
+        del self.short[0][key]
+        self.assertEqual(self.read()['NF-V1'].code, 'supplier_availability_remote_visibility_unknown')
+        self.short[0][key] = None
+        del self.parent['variants'][0][key]
+        self.assertEqual(self.read()['NF-V1'].code, 'supplier_availability_remote_visibility_unknown')
+
+    def test_grouped_restore_uses_json_null_only_with_a_variant_restoration_receipt(self):
+        key = 'can_add_to_basket_yn'
+        items = [dict(identity=self.targets[0], availability='do 5 dní', restore_inherited_basket=True,
+                      can_add_to_basket_yn=None), dict(identity=self.targets[1], availability='overíme')]
+        payload, _ = transport._availability_batch(items)
+        self.assertEqual(payload, {'products': [{'code': 'NF-P', 'variants': [
+            {'code': 'NF-V1', 'availability': 'do 5 dní', key: None}, {'code': 'NF-V2', 'availability': 'overíme'}]}]})
+        del items[0]['restore_inherited_basket']
+        with self.assertRaises(transport.source.SourceError):
+            transport._availability_batch(items)
+        invalid_simple = {'identity': {'code': 'S', 'parent_code': 'S', 'variant_code': None, 'product_id': 29,
+                                       'variant_id': None}, 'availability': 'overíme', 'archived_yn': None,
+                          'restore_inherited_basket': True}
+        with self.assertRaises(transport.source.SourceError):
+            transport._availability_batch([invalid_simple])
+
     def test_two_missing_stock_keys_are_not_evidence(self):
         del self.short[0]['stock']
         del self.parent['variants'][0]['stock']
