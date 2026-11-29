@@ -36,3 +36,11 @@ CREATE TABLE IF NOT EXISTS atomer_warehouse_events (
 );
 CREATE INDEX IF NOT EXISTS ix_atomer_warehouse_event_queue
     ON atomer_warehouse_events (supplier_id, remote_warehouse_id, direction, status, source_id);
+
+DO $$ BEGIN
+    IF to_regprocedure('hub_retired_reference_guard()') IS NOT NULL THEN
+        CREATE OR REPLACE TRIGGER trg_retired_reference_product_id
+            BEFORE INSERT OR UPDATE OR DELETE ON atomer_warehouse_events
+            FOR EACH ROW EXECUTE FUNCTION hub_retired_reference_guard('product_id');
+    END IF;
+END $$;

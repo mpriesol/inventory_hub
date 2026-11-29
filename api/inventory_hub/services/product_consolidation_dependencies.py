@@ -98,6 +98,8 @@ def _open_condition(table, columns):
         return 't.active'
     if table == 'stock_sync_settings':
         return 't.enabled OR t.authorized'
+    if table == 'atomer_warehouse_sync':
+        return 't.enabled OR t.prepared_at IS NOT NULL'
     for name in ('status', 'state'):
         if name in columns:
             terminal = ','.join("'" + value + "'" for value in SETTLED)
