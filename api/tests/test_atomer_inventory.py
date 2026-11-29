@@ -173,12 +173,13 @@ class AtomerInventoryDatabaseTests(unittest.IsolatedAsyncioTestCase):
             shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'xtrek'))
             other_brand = Product(sku='OTHER-BRAND', name='Already classified', brand='Other manufacturer')
             no_link = Product(sku='NO-LINK', name='Only a name in the export')
-            db.add_all([other_brand, no_link])
+            wrong_owner = Product(sku='OTHER-OWNER', name='Conflicting catalogue owner')
+            db.add_all([other_brand, no_link, wrong_owner])
             await db.flush()
             db.add(StockBalance(product_id=self.products['LEGACY'], warehouse_id=self.warehouse_id,
                                 qty_on_hand=Decimal(5)))
-            for code, product_id in [('LEGACY', self.products['LEGACY']), ('ATOMER-ID', self.products['UNOPENED']),
-                                     ('OTHER-BRAND', other_brand.id), ('SKU-A', no_link.id)]:
+            for code, product_id in [('SHOP-LEGACY', self.products['LEGACY']), ('ATOMER-ID', self.products['UNOPENED']),
+                                     ('OTHER-BRAND', other_brand.id), ('SKU-A', wrong_owner.id)]:
                 db.add(ShopProduct(shop_id=shop_id, product_id=product_id, external_code=code, external_product_id=code))
         codes = ['LEGACY', 'ATOMER-ID', 'OTHER-BRAND', 'NO-LINK', 'SKU-A']
         plain = await self.prepare([('LEGACY', '1')], names={'LEGACY': 'Fixture manufacturer-like | Product'})
