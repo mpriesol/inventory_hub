@@ -277,6 +277,8 @@ def save_receiving_invoice(content: bytes, data_root: Path, supplier: str, overr
     """Upload only: canonical CSV/index, never a receiving session or stock movement."""
     parse = parser or parse_invoice_pdf
     invoice = parse(content)
+    if getattr(invoice, 'document_type', 'invoice') == 'credit_note':
+        raise InvoiceParseError("Dobropis nemôže byť podkladom na príjem tovaru.")
     if override and override.strip() not in (invoice.number, invoice.key):
         raise InvoiceParseError("Zadané číslo faktúry nesúhlasí s číslom v PDF.")
     root = data_root / "suppliers" / supplier / "invoices"

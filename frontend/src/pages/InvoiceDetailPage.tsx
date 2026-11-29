@@ -4,9 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Download, Edit, RefreshCw } from 'lucide-react';
 import { accessRevision, hubUser, subscribeAccess } from '../api/access';
 import {
-  ArchivedInvoiceDetail, InvoiceMetadataChange, InvoicePaymentMethod, invoicePaymentMethods, InvoicePaymentRequest, InvoicePaymentResult, InvoiceReversalRequest,
+  ArchivedInvoiceDetail, InvoiceOriginalFile, InvoiceMetadataChange, InvoicePaymentMethod, invoicePaymentMethods, InvoicePaymentRequest, InvoicePaymentResult, InvoiceReversalRequest,
   addInvoicePayment, downloadInvoiceArchive, downloadInvoiceFile, getArchivedInvoice,
-  getInvoicePaymentOperation, reparseNorthfinderPdf, reverseInvoicePayment, updateArchivedInvoice,
+  getInvoicePaymentOperation, reparseNorthfinderPdf, reverseInvoicePayment, updateArchivedInvoice, useInvoiceFileDueDate,
 } from '../api/invoiceArchive';
 import { invoiceDate, invoiceError, invoiceMoney, InvoicePaymentBadge } from './invoiceArchiveUi';
 import { todayDate } from '../utils/format';
@@ -60,6 +60,7 @@ export function InvoiceDetailPage() {
   const [reverseId, setReverseId] = useState<number | null>(null);
   const [reverseNote, setReverseNote] = useState('');
   const [conflict, setConflict] = useState(false);
+  const [dateChoice, setDateChoice] = useState<{ invoiceId: number; fileId: number; current: string | null; target: string } | null>(null);
   const [processingLocked, setProcessingLocked] = useState(false);
   const working = useRef(false);
   const currentId = useRef(id); currentId.current = id;
@@ -71,7 +72,7 @@ export function InvoiceDetailPage() {
     window.addEventListener('beforeunload', beforeUnload); return () => window.removeEventListener('beforeunload', beforeUnload);
   }, [dirty]);
   useEffect(() => {
-    const controller = new AbortController(); setLoading(true); setError(''); setInvoice(null); setEditing(false); setConflict(false);
+    const controller = new AbortController(); setLoading(true); setError(''); setInvoice(null); setEditing(false); setConflict(false); setDateChoice(null);
     setPaymentOpen(false); setReverseId(null); setPending(readPending(id)); request.current = readPending(id);
     if (!Number.isSafeInteger(id) || id < 1) { setError(t('invoiceArchive.notFound')); setLoading(false); return; }
     getArchivedInvoice(id, controller.signal).then(value => {
@@ -152,7 +153,8 @@ export function InvoiceDetailPage() {
       const result = await reparseNorthfinderPdf(id);
       await fresh();
       if (currentId.current !== id || startedAccess !== accessRevision()) return;
-      if (result.processing?.receiving_ready) setMessage(t('invoiceArchive.reparseReady'));
+      if (result.document_type === 'credit_note' && result.processing?.status === 'complete') setMessage(t('invoiceUpload.creditRecorded'));
+      else if (result.processing?.receiving_ready) setMessage(t('invoiceArchive.reparseReady'));
       else setError(t('invoiceArchive.reparsePartial'));
     } catch (reason) {
       if (currentId.current !== id || startedAccess !== accessRevision()) return;
@@ -162,7 +164,38 @@ export function InvoiceDetailPage() {
     } finally { working.current = false; setBusy(false); }
   };
   const locked = busy || !!pending || conflict || processingLocked || !!invoice?.archived_at;
+  async function applyFileDate() {
+    if (!dateChoice || dateChoice.invoiceId !== id || working.current || locked || editing) return;
+    const { fileId, current, target } = dateChoice;
+    const startedAccess = accessRevision();
+    const active = () => currentId.current === id && startedAccess === accessRevision();
+    working.current = true; setBusy(true); setError(''); setMessage(''); setDateChoice(null);
+    try {
+      // A lost response can follow a successful write. Read the recorded date
+      // after either outcome before offering another action.
+      try { await useInvoiceFileDueDate(id, fileId, current); } catch { /* verified below */ }
+      if (!active()) return;
+      const reloaded = await fresh();
+      if (!active()) return;
+      if (reloaded.due_date === target) setMessage(t('invoiceArchive.metadataSaved'));
+      else setError(t('invoiceArchive.documentFacts.dateNotConfirmed'));
+    } catch {
+      if (active()) { setConflict(true); setError(t('invoiceArchive.documentFacts.dateNotConfirmed')); }
+    } finally { working.current = false; setBusy(false); }
+  }
   const money = (value: string | number | null | undefined) => invoiceMoney(value, invoice?.currency, i18n.language);
+  const otherOriginals: Pick<InvoiceOriginalFile, 'id' | 'filename' | 'file_type' | 'comparison'>[] =
+    invoice?.original_files?.filter(file => !file.is_primary) ?? invoice?.files ?? [];
+  const facts = invoice?.document_facts;
+  const sourceDetails = [
+    ['orderNumber', facts?.order_number],
+    ['deliveryDate', facts?.delivery_date && invoiceDate(facts.delivery_date, i18n.language)],
+    ['paymentMethod', facts?.payment?.method],
+    ['variableSymbol', facts?.payment?.variable_symbol],
+    ['documentDiscount', facts?.document_discount_percent != null && `${String(facts.document_discount_percent).replace('.', i18n.language === 'sk' ? ',' : '.')} %`],
+    ['amountPrepaid', facts?.payment?.amount_prepaid != null && money(facts.payment.amount_prepaid)],
+    ['amountDue', facts?.payment?.amount_due != null && money(facts.payment.amount_due)],
+  ] as const;
   const finance = invoice?.finance;
   const sourceReadOnly = ['supplier', 'shop'].includes(invoice?.source_kind || '');
   const amountLocked = sourceReadOnly || !!finance?.payments.length;
@@ -181,10 +214,29 @@ export function InvoiceDetailPage() {
       {invoice && <p className="muted">{invoice.supplier_name || invoice.shop_name || invoice.shop_code || '—'} · {invoiceDate(invoice.invoice_date, i18n.language)}</p>}
     </div><div className="actions"><button data-testid="invoice-detail-refresh" disabled={busy || dirty || processingLocked} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} />{t('common.refresh')}</button>
       {invoice && <button disabled={busy} data-testid="invoice-original-download" onClick={download}><Download size={16} />{t('invoiceArchive.downloadOriginal')}</button>}</div></header>
-    {!!invoice?.files?.length && <div className="actions">{invoice.files.map(file =>
-      <button type="button" key={file.id} disabled={busy} onClick={() => {
-        void downloadInvoiceFile(id, file).catch(reason => setError(invoiceError(reason, t('invoiceArchive.downloadFailed'))));
-      }}><Download size={15} />{file.filename}</button>)}</div>}
+    {!!otherOriginals.length && <div className="stack">{otherOriginals.map(file =>
+      <div key={file.id} className={file.comparison?.status === 'due_date_conflict' ? 'notice warning' : 'actions'}>
+        <button type="button" disabled={busy} onClick={() => {
+          void downloadInvoiceFile(id, file).catch(reason => setError(invoiceError(reason, t('invoiceArchive.downloadFailed'))));
+        }}><Download size={15} />{file.filename}</button>
+        {file.comparison?.status === 'alternate_print' && <span className="muted small">{t('invoiceArchive.documentFacts.alternatePrint')}</span>}
+        {file.comparison?.status === 'due_date_conflict' && <p data-testid={`invoice-date-conflict-${file.id}`}>{t('invoiceArchive.documentFacts.conflictingDueDates', {
+          original: invoiceDate(file.comparison.original_due_date, i18n.language),
+          incoming: invoiceDate(file.comparison.incoming_due_date, i18n.language),
+          recorded: invoiceDate(invoice?.due_date, i18n.language),
+        })}</p>}
+        {invoice && file.comparison?.status === 'due_date_conflict' && !!file.comparison.incoming_due_date && file.comparison.incoming_due_date !== invoice.due_date && !invoice.archived_at &&
+          (dateChoice?.fileId === file.id && dateChoice.invoiceId === invoice.id
+            ? <div className="actions"><span>{t('invoiceArchive.documentFacts.confirmDueDate', {
+                current: invoiceDate(dateChoice.current, i18n.language), target: invoiceDate(dateChoice.target, i18n.language),
+              })}</span>
+              <button type="button" disabled={busy} onClick={() => setDateChoice(null)}>{t('common.cancel')}</button>
+              <button type="button" className="primary" disabled={locked || editing} data-testid={`invoice-date-confirm-${file.id}`} onClick={applyFileDate}>{t('common.confirm')}</button>
+            </div>
+            : <button type="button" disabled={locked || editing} data-testid={`invoice-date-use-${file.id}`}
+                onClick={() => setDateChoice({ invoiceId: invoice.id, fileId: file.id, current: invoice.due_date, target: file.comparison!.incoming_due_date! })}>
+                {t('invoiceArchive.documentFacts.useDueDate')}</button>)}
+      </div>)}</div>}
     {blocker.state === 'blocked'  && <div className="notice warning" role="alert"><p>{t('invoiceArchive.unsaved')}</p><div className="actions"><button onClick={() => blocker.reset()}>{t('invoiceArchive.keepEditing')}</button><button onClick={() => blocker.proceed()}>{t('invoiceArchive.discard')}</button></div></div>}
     {error && <div className="notice error" role="alert" data-testid="invoice-detail-error">{error}</div>}
     {message && <div className="notice success" role="status">{message}</div>}
@@ -205,20 +257,29 @@ export function InvoiceDetailPage() {
           <label className="wide">{t('invoiceArchive.notes')}<textarea rows={3} data-testid="invoice-edit-notes" value={edit.notes} onChange={event => setEdit({ ...edit, notes: event.target.value })} /></label>
         </div>{amountLocked && <p className="muted small">{t('invoiceArchive.amountLocked')}</p>}<footer><button type="button" onClick={() => setEditing(false)}>{t('common.cancel')}</button><button className="primary" data-testid="invoice-edit-save" disabled={!dirty}>{t('common.save')}</button></footer></fieldset></form>
           : <dl><dt>{t('invoiceArchive.invoice_number')}</dt><dd>{invoice.invoice_number || '—'}</dd><dt>{t('invoiceArchive.direction')}</dt><dd>{t(`invoiceArchive.directionLabels.${invoice.direction || 'purchase'}`)}{invoice.document_type && invoice.document_type !== 'invoice' && ` · ${t(`invoiceArchive.documentType.${invoice.document_type}`, { defaultValue: invoice.document_type })}`}</dd>
+            {!!invoice.related_invoices?.length && <><dt>{t('invoiceArchive.documentFacts.referencedInvoices')}</dt><dd>{invoice.related_invoices.map(ref =>
+              <div key={ref.invoice_number}>{ref.status === 'matched' && ref.invoice_id != null
+                ? <Link to={`/invoices/${ref.invoice_id}`}>{ref.invoice_number}</Link>
+                : <>{ref.invoice_number}{' · '}{t(`invoiceArchive.documentFacts.referenceStatus.${ref.status}`)}</>}
+              </div>)}</dd></>}
             <dt>{t('invoiceArchive.invoice_date')}</dt><dd>{invoiceDate(invoice.invoice_date, i18n.language)}</dd><dt>{t('invoiceArchive.due_date')}</dt><dd>{invoiceDate(invoice.due_date, i18n.language)}</dd>
             <dt>{t('invoiceArchive.currency')}</dt><dd>{invoice.currency || '—'}</dd><dt>{t('invoiceArchive.netAmount')}</dt><dd>{money(invoice.total_without_vat)}</dd><dt>{t('invoiceArchive.vatAmount')}</dt><dd>{money(invoice.vat_amount)}</dd>
             <dt>{t('invoiceArchive.total_amount')}</dt><dd><strong>{money(finance ? finance.gross_amount : invoice.total_with_vat ?? invoice.total_amount)}</strong></dd><dt>{t('invoiceArchive.notes')}</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{invoice.notes || '—'}</dd></dl>}
+        {sourceDetails.some(([, value]) => value) && <details style={{ marginTop: '1rem' }} data-testid="invoice-source-facts">
+          <summary>{t('invoiceArchive.documentFacts.title')}</summary><dl>{sourceDetails.map(([key, value]) => value
+            ? <React.Fragment key={key}><dt>{t(`invoiceArchive.documentFacts.${key}`)}</dt><dd>{value}</dd></React.Fragment> : null)}</dl>
+        </details>}
         <p className="muted small" style={{ marginTop: '1rem' }}>{invoice.original_filename} · {invoice.file_type?.toUpperCase()} · {t('invoiceArchive.created_at')}: {invoiceDate(invoice.created_at, i18n.language)}</p>
       </section><div className="stack"><section className="panel"><h2>{t('invoiceArchive.paymentStatus')}</h2><InvoicePaymentBadge invoice={invoice} /><dl style={{ marginTop: '1rem' }}><dt>{t('invoiceArchive.paidAmount')}</dt><dd>{money(finance?.paid_amount)}</dd><dt>{t('invoiceArchive.outstanding')}</dt><dd><strong>{money(finance?.outstanding_amount)}</strong></dd></dl>
         <p className="muted small">{t('invoiceArchive.manualPaymentsHelp')}</p>
         <button style={{ marginTop: '.7rem' }} className="primary" disabled={locked || editing || !finance} data-testid="invoice-payment-open" onClick={() => {
           if (!paymentOpen) {
             const amount = finance?.outstanding_amount ?? finance?.gross_amount ?? '';
-            setPayment({ kind: String(amount).startsWith('-') ? 'refund' : 'payment', amount: String(amount).replace(/^-/, ''), paid_at: todayDate(), note: '', method: '', opening_paid_amount: '' });
+            setPayment({ kind: 'payment', amount: String(amount).replace(/^-/, ''), paid_at: todayDate(), note: '', method: '', opening_paid_amount: '' });
           }
           setPaymentOpen(value => !value);
         }}>{t('invoiceArchive.managePayment')}</button>
-      </section>{invoice.direction !== 'sale' && <section className="panel"><h2>{t('invoiceArchive.receiving')}</h2><p>{t(`invoiceArchive.receivingStatus.${activeReceipt?.status || (invoice.is_service_invoice ? 'processed_without_stock' : invoice.receiving_status)}`, { defaultValue: invoice.receiving_status })}</p>
+      </section>{invoice.direction !== 'sale' && invoice.document_type !== 'credit_note' && <section className="panel"><h2>{t('invoiceArchive.receiving')}</h2><p>{t(`invoiceArchive.receivingStatus.${activeReceipt?.status || (invoice.is_service_invoice ? 'processed_without_stock' : invoice.receiving_status)}`, { defaultValue: invoice.receiving_status })}</p>
         {receipts.length > 0 && invoice.supplier_code ? <ul>{receipts.map(receipt => <li key={receipt.id}>
           <Link data-testid={receipt.id === activeReceipt?.id ? 'invoice-receiving-link' : undefined}
             to={`/receiving/${encodeURIComponent(receipt.invoice_number)}?${new URLSearchParams({ supplier: invoice.supplier_code!, session: String(receipt.id) })}`}>

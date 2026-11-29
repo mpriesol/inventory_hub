@@ -123,7 +123,7 @@ def _detect_pdf_supplier(filename, content):
 
 async def upload(db, *, supplier_code, filename, content, invoice_number=None,
                  invoice_date=None, due_date=None, vat_included=True, expected_id=None, actor='operator',
-                 service_issuer=None, service_total=None, service_currency=None):
+                 service_issuer=None, service_total=None, service_currency=None, historical_import=False):
     if not filename or Path(filename).suffix.lower() not in ALLOWED_EXTENSIONS:
         raise archive.InvoiceArchiveError('invoice_file_type_unsupported', 422)
     if not content or len(content) > archive.MAX_FILE:
@@ -179,15 +179,20 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
     await lock_supplier(db, supplier_id)
     if await archive.source_is_archived(db, supplier_id, issuer_document_key or metadata.get('invoice_number')):
         raise archive.InvoiceArchiveError('invoice_source_archived')
-    result = await archive.ingest_invoice(db, direction='purchase', source_kind='upload',
+    alternate = None
+    if verified_pdf and metadata.get('document_facts') and expected_id is None:
+        from inventory_hub.services.invoice_print_versions import attach_print
+        alternate = await attach_print(db, supplier_id, code, filename, content, metadata, lines, actor=actor)
+    result = alternate or await archive.ingest_invoice(db, direction='purchase', source_kind='upload',
         source_key=issuer_document_key or 'sha256:' + hashlib.sha256(content).hexdigest(), supplier_id=supplier_id, issuer_name=issuer,
         metadata=metadata, lines=lines, files=[{'filename': filename, 'content': content}],
         source_data={'kind': 'manual-upload'}, actor=actor, expected_id=expected_id,
         complete_unparsed_pdf=verified_pdf and code == 'northfinder')
     if not result['replayed']:
         proven_net = verified_pdf or parsed_csv is not None
-        await db.execute(text('UPDATE uploaded_invoices SET vat_included=:included, payment_assumed_unpaid=TRUE WHERE id=:id'),
-                         {'id': result['id'], 'included': False if proven_net else vat_included})
+        await db.execute(text('UPDATE uploaded_invoices SET vat_included=:included, payment_assumed_unpaid=:assume_unpaid WHERE id=:id'),
+                         {'id': result['id'], 'included': False if proven_net else vat_included,
+                          'assume_unpaid': not historical_import})
     # Preserve original/source facts regardless of preparation. Exact original
     # identity makes a retry safe; preparation failure is a partial result.
     await db.commit()
@@ -196,7 +201,7 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         issues.append(metadata['parse_error'])
     elif not lines:
         issues.append('invoice_parser_unavailable')
-    else:
+    elif not alternate and metadata.get('document_type') != 'credit_note':
         try:
             await lock_supplier(db, supplier_id)
             state = (await db.execute(text('SELECT archived_at,processing_status FROM uploaded_invoices WHERE id=:id'),
@@ -226,11 +231,13 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
     missing = [key for key in ('invoice_number', 'invoice_date', 'due_date', 'currency', 'total_with_vat')
                if metadata.get(key) is None]
     return {**result, **(prepared or {}), 'success': True, 'supplier_code': code,
+            'document_type': metadata.get('document_type', 'invoice'),
             'original_filename': filename, 'filename': (prepared or {}).get('filename', filename),
             'csv_path': (prepared or {}).get('csv_path'), 'invoice_number': metadata.get('invoice_number'),
             'size_bytes': len(content), 'items_count': len(lines), 'message': 'Invoice archived',
-            'archive': {'status': 'completed', 'id': result['id']},
-            'processing': {'status': 'partial' if issues or missing else 'complete',
+            'archive': {'status': 'completed', 'id': result['id'], 'replayed': result['replayed']},
+            'processing': {**({'alternate_print': True, 'comparison': alternate['comparison']} if alternate else {}),
+                'status': 'partial' if issues or missing else 'complete',
                 'parsed_lines': len(lines), 'stored_lines': result.get('lines_count', len(lines)),
                 'receiving_ready': prepared is not None, 'issues': issues, 'missing_fields': missing}}
 

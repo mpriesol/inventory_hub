@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from inventory_hub.database import get_session
+from inventory_hub.services.invoice_issuers import related_purchase_invoices
 from inventory_hub.services import invoice_completeness
 from inventory_hub.services import invoice_batch_payments as batch_payments
 from inventory_hub.services import invoice_finance as finance
@@ -172,6 +173,7 @@ async def upload_invoice(
     service_issuer: Annotated[str | None, Form()] = None,
     service_total: Annotated[str | None, Form()] = None,
     service_currency: Annotated[str | None, Form()] = None,
+    historical_import: Annotated[bool, Form()] = False,
     db: AsyncSession = Depends(get_session),
 ):
     """Canonical supplier upload, shared by every frontend entry point."""
@@ -182,7 +184,8 @@ async def upload_invoice(
         return await invoice_upload.upload(db, supplier_code=supplier_code,
             filename=file.filename, content=content, invoice_number=invoice_number,
             invoice_date=invoice_date, due_date=due_date, vat_included=vat_included,
-            service_issuer=service_issuer, service_total=service_total, service_currency=service_currency)
+            service_issuer=service_issuer, service_total=service_total, service_currency=service_currency,
+            historical_import=historical_import)
     except InvoiceArchiveError as error:
         await db.rollback()
         raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
@@ -534,6 +537,8 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
     lines_result = await db.execute(lines_sql, {"invoice_id": invoice_id})
     lines = []
     for line in lines_result.fetchall():
+        facts = line.raw_data.get('source_facts') if isinstance(line.raw_data, dict) else None
+        facts = facts if isinstance(facts, dict) else {}
         lines.append({
             "id": line.id,
             "line_number": line.line_number,
@@ -543,6 +548,9 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
             "quantity": float(line.quantity) if line.quantity is not None else None,
             "unit": line.unit,
             "unit_price": float(line.unit_price) if line.unit_price is not None else None,
+            "unit_price_before_discount": float(line.unit_price_before_discount) if line.unit_price_before_discount is not None else None,
+            "source_facts": facts,
+            "line_type": facts.get('line_type'),
             "discount_percent": float(line.discount_percent) if line.discount_percent is not None else None,
             "total_price": float(line.total_price) if line.total_price is not None else None,
             "vat_rate": float(line.vat_rate) if line.vat_rate is not None else None,
@@ -558,9 +566,11 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
         })
     
     financial = await finance.detail(db, row._mapping)
-    files = (await db.execute(text("""SELECT id,filename,file_type FROM invoice_files
-        WHERE invoice_id=:id AND role='original' AND file_path<>:primary ORDER BY id"""),
+    originals = (await db.execute(text("""SELECT id,filename,file_type,sha256,size_bytes,parsed_document,
+        parsed_document->'comparison' AS comparison,file_path=:primary AS is_primary
+        FROM invoice_files WHERE invoice_id=:id AND role='original' ORDER BY id"""),
         {"id": invoice_id, "primary": row.file_path})).mappings().all()
+    related = await related_purchase_invoices(db, row._mapping, row.document_facts.get('referenced_invoice_numbers', []))
     return {
         "id": row.id,
         "supplier_id": row.supplier_id,
@@ -571,7 +581,10 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
         "direction": row.direction,
         "source_kind": row.source_kind,
         "is_service_invoice": row.is_service_invoice,
-        "files": [dict(file) for file in files],
+        "files": [{key: item[key] for key in ('id','filename','file_type')} for item in originals if not item['is_primary']],
+        "original_files": [dict(item) for item in originals],
+        "document_facts": row.document_facts,
+        "related_invoices": related,
         "document_type": row.document_type,
         "payment_revision": row.payment_revision,
         "finance": financial,
@@ -625,6 +638,22 @@ async def download_invoice(invoice_id: int, db: AsyncSession = Depends(get_sessi
     file_path = stored_document_path(settings.INVENTORY_DATA_ROOT, row.file_path)
     return document_response(file_path, filename=row.original_filename)
 
+
+
+class PrintedDueDateSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_due_date: date | None
+
+
+@router.post("/{invoice_id}/files/{file_id}/use-due-date")
+async def select_printed_due_date(invoice_id: int, file_id: int, selection: PrintedDueDateSelection,
+                                  request: Request, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.invoice_archive import InvoiceArchiveError
+    from inventory_hub.services.invoice_print_versions import use_due_date
+    try:
+        return await use_due_date(db, invoice_id, file_id, selection.expected_due_date, actor=_actor(request))
+    except InvoiceArchiveError as error:
+        raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
 
 
 @router.get("/{invoice_id}/files/{file_id}")

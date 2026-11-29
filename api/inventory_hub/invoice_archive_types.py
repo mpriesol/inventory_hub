@@ -34,6 +34,7 @@ class ArchiveMetadata(ArchiveInput):
     vat_amount: Decimal | None = None
     total_with_vat: Decimal | None = None
     document_type: Literal['invoice', 'credit_note', 'receipt'] = 'invoice'
+    document_facts: dict = Field(default_factory=dict)
     source_payment_status: StrictStr | None = Field(default=None, max_length=100)
     source_paid_amount: Decimal | None = None
     source_paid_at: datetime | None = None
@@ -63,6 +64,9 @@ class ArchiveLine(ArchiveInput):
     quantity: Decimal
     unit: StrictStr | None = Field(default=None, max_length=20)
     unit_price: Decimal | None = None
+    unit_price_before_discount: Decimal | None = None
+    discount_percent: Decimal | None = None
+    source_facts: dict = Field(default_factory=dict)
     total_price: Decimal | None = None
     vat_rate: Decimal | None = None
     unit_price_with_vat: Decimal | None = None
@@ -79,7 +83,7 @@ class ArchiveLine(ArchiveInput):
             raise ValueError('Invalid quantity')
         return number
 
-    @field_validator('unit_price', 'unit_price_with_vat', mode='before')
+    @field_validator('unit_price', 'unit_price_with_vat', 'unit_price_before_discount', mode='before')
     @classmethod
     def unit_money(cls, value):
         number = None if value is None else exact_decimal(value, 4)
@@ -92,12 +96,12 @@ class ArchiveLine(ArchiveInput):
     def line_money(cls, value):
         return None if value is None else exact_decimal(value)
 
-    @field_validator('vat_rate', mode='before')
+    @field_validator('vat_rate', 'discount_percent', mode='before')
     @classmethod
     def tax(cls, value):
         number = None if value is None else exact_decimal(value)
         if number is not None and not 0 <= number <= 100:
-            raise ValueError('Invalid source VAT')
+            raise ValueError('Invalid source percentage')
         return number
 
 

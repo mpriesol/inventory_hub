@@ -47,6 +47,7 @@ function UploadDialog({ initialSupplier = '', context, onClose, onUploaded, allo
   const [defaultSupplier, setDefaultSupplier] = useState(initialSupplier);
   const [files, setFiles] = useState<SelectedFile[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [historical, setHistorical] = useState(false);
   const [supplierError, setSupplierError] = useState(false);
   const [working, setWorking] = useState(false);
   const [refreshWarning, setRefreshWarning] = useState(false);
@@ -112,6 +113,7 @@ function UploadDialog({ initialSupplier = '', context, onClose, onUploaded, allo
       for (const item of pending) {
         if (!current()) break;
         const body = new FormData(); body.append('file', item.file);
+        if (historical && !item.service && !item.isdoc) body.set('historical_import', 'true');
         Object.entries(item.fields).forEach(([key, value]) => {
           if (value !== '' && (item.service || !key.startsWith('service_')) && (!item.isdoc || key === 'supplier_code')) {
             body.append(key, String(value));
@@ -154,6 +156,10 @@ function UploadDialog({ initialSupplier = '', context, onClose, onUploaded, allo
           <button type="button" onClick={() => fileInput.current?.click()}>{t('invoiceUpload.chooseFiles')}</button>
           <input ref={fileInput} hidden multiple type="file" accept={accept} data-testid="invoice-upload-file" onChange={event => choose(event.target.files)} />
         </section>
+        {(!files.length || files.some(item => !item.result && !item.service && !item.isdoc)) && <label className="check">
+          <input type="checkbox" checked={historical} onChange={event => setHistorical(event.target.checked)} data-testid="invoice-upload-historical" />
+          {t('invoiceUpload.historicalImport')}
+        </label>}
         {files.map(item => <FileEntry key={item.id} item={item} single={single} suppliers={suppliers} working={working} allowService={allowService}
           onService={service => updateFile(item.id, row => ({ ...row, service, error: undefined }))} onChange={fields => {
           if (single) setDefaultSupplier(fields.supplier_code);
@@ -191,6 +197,8 @@ function FileEntry({ item, single, suppliers, working, allowService, onService, 
   }, [northfinderSpreadsheet, requiredNumber, single, working, item.service]);
   const testId = (name: string) => single ? name : name + '-' + item.id;
   const result = item.result;
+  const alternate = result?.processing?.alternate_print === true;
+  const dateConflict = result?.processing?.comparison?.status === 'due_date_conflict';
   const supplierName = (item.service && item.fields.service_issuer) || suppliers.find(supplier => supplier.code === result?.supplier_code)?.name || result?.supplier_code;
   return <section className="invoice-upload-file-entry" data-testid={testId('invoice-upload-entry')}>
     <div className="upload-selected"><strong data-testid={testId('invoice-selected-file')}>{item.file.name}</strong></div>
@@ -219,11 +227,15 @@ function FileEntry({ item, single, suppliers, working, allowService, onService, 
         </> : <label className="check"><input type="checkbox" checked={item.fields.vat_included} onChange={event => onChange({ ...item.fields, vat_included: event.target.checked })} />{t('invoiceArchive.vatIncluded')}</label>}
       </div></details>}
     </>}
-    {result && <div role="status" className={'notice ' + (result.processing?.status === 'complete' ? 'success' : 'warning')} data-testid={testId('invoice-upload-result')}>
-      <strong>{t('invoiceUpload.results.' + (result.processing?.status || 'saved'))}</strong>
+    {result && <div role="status" className={'notice ' + (result.processing?.status === 'complete' && !dateConflict ? 'success' : 'warning')} data-testid={testId('invoice-upload-result')}>
+      <strong>{t(alternate ? 'invoiceUpload.alternateSaved' : 'invoiceUpload.results.' + (result.processing?.status || 'saved'))}</strong>
       {supplierName && <p>{supplierName}{result.invoice_number ? ' · ' + result.invoice_number : ''}</p>}
-      {result.processing && <p>{t('invoiceUpload.lineCount', { parsed: result.processing.parsed_lines, stored: result.processing.stored_lines })}</p>}
-      <p>{t(item.service ? 'invoiceArchive.serviceDocument' : item.isdoc ? 'invoiceArchive.isdocAccepted' : result.processing?.receiving_ready ? 'invoiceUpload.ready' : 'invoiceUpload.notReady')}</p>
+      {result.archive?.replayed && !alternate && <p>{t('invoiceUpload.existingDocument')}</p>}
+      {result.processing && !alternate && <p>{t('invoiceUpload.lineCount', { parsed: result.processing.parsed_lines, stored: result.processing.stored_lines })}</p>}
+      {alternate ? <>
+        {dateConflict && <p>{t('invoiceUpload.reviewDueDate')}</p>}
+        {result.archive?.id && <p><Link to={`/invoices/${result.archive.id}`} target="_blank" rel="noreferrer">{t('invoiceArchive.detailTitle')}</Link></p>}
+      </> : <p>{t(item.service ? 'invoiceArchive.serviceDocument' : item.isdoc ? 'invoiceArchive.isdocAccepted' : result.document_type === 'credit_note' ? 'invoiceUpload.creditRecorded' : result.processing?.receiving_ready ? 'invoiceUpload.ready' : 'invoiceUpload.notReady')}</p>}
       {!!result.processing?.missing_fields?.length && <p>{t('invoiceUpload.missingFields', { fields: result.processing.missing_fields.map(field => t('invoiceUpload.fields.' + field, { defaultValue: field })).join(', ') })}</p>}
       {!!result.processing?.issues?.length && <ul>{result.processing.issues.map((issue, index) => <li key={index}>{t('invoiceUpload.issues.' + issue, { defaultValue: issue })}</li>)}</ul>}
       {result.processing?.status !== 'complete' && <p><Link to="/settings/logs" target="_blank" rel="noreferrer">{t('invoiceUpload.analyze')}</Link></p>}

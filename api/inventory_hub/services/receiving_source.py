@@ -188,6 +188,8 @@ def _load_source(root, supplier, invoice_number, path, parse):
             invoice = invoice_pdf.parse_invoice_pdf(supplier, original.read_bytes())
         except (ValueError, OSError):
             raise ReceivingSourceError("receiving_source_unverified") from None
+        if getattr(invoice, 'document_type', 'invoice') == 'credit_note':
+            raise ReceivingSourceError("invoice_credit_note_no_receiving")
         if (entry.get("source_fingerprint") != invoice.fingerprint() or number != invoice.number
                 or raw_csv != invoice.csv_bytes()):
             raise ReceivingSourceError("receiving_source_changed")

@@ -448,6 +448,22 @@ class MixedReceivingDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.movements(), [])
         self.assertEqual((await self.receipt(receipt_id))[1], [D(0)])
 
+    async def test_scan_skips_a_credit_note_even_if_legacy_receipt_lines_are_positive(self):
+        older_id, _ = await self.invoice(invoice_date="2026-11-09")
+        credit_id, number = await self.invoice(invoice_date="2026-11-10")
+        async with self.sessions() as db:
+            await db.execute(text('''INSERT INTO uploaded_invoices
+                (supplier_id,original_filename,stored_filename,file_path,invoice_number,document_type)
+                VALUES(:supplier,'synthetic.pdf','synthetic.pdf','synthetic.pdf',:number,'credit_note')'''),
+                {"supplier": self.supplier_id, "number": number})
+            await db.commit()
+        batch = await self.batch()
+        blocked = await self.scan(batch["id"], supplier="receipt-test", invoice_no=number, expected=409)
+        self.assertEqual(blocked['detail']['code'], 'invoice_credit_note_no_receiving')
+        scan = await self.scan(batch["id"])
+        self.assertEqual(scan['summary']['scans'][0]['session_id'], older_id)
+        self.assertEqual((await self.receipt(credit_id))[1], [D(0)])
+
     async def test_latest_source_archive_event_blocks_scan_until_an_explicit_restore(self):
         receipt_id, number = await self.invoice(ordered="1")
         batch = await self.batch()

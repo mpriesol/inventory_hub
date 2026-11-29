@@ -43,8 +43,25 @@ export interface ArchivedInvoiceLine {
   unit_price_with_vat: InvoiceAmount | null; total_price_with_vat: InvoiceAmount | null;
   matched_product_id: number | null; product_sku: string | null; matched_product_name: string | null;
   is_new_product: boolean;
+  unit_price_before_discount?: InvoiceAmount | null; discount_percent?: InvoiceAmount | null;
+  line_type?: string | null; source_facts?: Record<string, unknown>;
+}
+export interface InvoiceDocumentFacts {
+  order_number?: string; delivery_date?: string; delivery_method?: string;
+  referenced_invoice_numbers?: string[];
+  document_discount_percent?: InvoiceAmount;
+  payment?: { method?: string; variable_symbol?: string; amount_prepaid?: InvoiceAmount; amount_due?: InvoiceAmount };
+  parties?: Record<string, unknown>; accounting?: Record<string, unknown>; vat_breakdown?: Record<string, unknown>[];
+}
+export interface InvoiceOriginalFile {
+  id: number; filename: string; file_type: string; sha256: string; size_bytes: number; is_primary: boolean;
+  comparison?: { status: 'alternate_print' | 'due_date_conflict'; original_due_date?: string | null; incoming_due_date?: string | null } | null;
+  parsed_document?: Record<string, unknown> | null;
 }
 export interface ArchivedInvoiceDetail extends ArchivedInvoice {
+  document_facts?: InvoiceDocumentFacts;
+  original_files?: InvoiceOriginalFile[];
+  related_invoices?: { invoice_number: string; invoice_id: number | null; status: 'matched' | 'missing' | 'ambiguous' }[];
   files?: { id: number; filename: string; file_type: string }[];
   payment_revision: number;
   paid_at: string | null; paid_amount: InvoiceAmount | null; parse_error: string | null;
@@ -94,11 +111,15 @@ export const getInvoiceArchiveStats = (direction: InvoiceDirection, signal?: Abo
   hubRequest<InvoiceArchiveStats>(`${base}/stats?direction=${direction}${includeArchived ? '&include_archived=true' : ''}`, undefined, signal);
 export const getArchiveShops = (signal?: AbortSignal) => hubRequest<{ shops: { code: string; name: string }[] }>('/api/product-editor/options', undefined, signal);
 export interface InvoiceUploadResult {
-  id: number; invoice_number: string | null; supplier_code: string;
+  id: number; invoice_number: string | null; supplier_code: string; document_type?: string;
+  archive?: { status: string; id: number; replayed?: boolean };
   processing?: { status: 'complete' | 'partial'; parsed_lines: number; stored_lines: number;
-    receiving_ready: boolean; issues: string[]; missing_fields: string[] };
+    receiving_ready: boolean; issues: string[]; missing_fields: string[];
+    alternate_print?: boolean; comparison?: InvoiceOriginalFile['comparison'] };
 }
 export const uploadArchivedInvoice = (body: FormData) => hubUpload<InvoiceUploadResult>(`${base}/upload`, body);
+export const useInvoiceFileDueDate = (id: number, fileId: number, expectedDueDate: string | null) =>
+  hubRequest<{ due_date: string }>(`${base}/${id}/files/${fileId}/use-due-date`, { expected_due_date: expectedDueDate });
 export const reparseNorthfinderPdf = (id: number) => hubRequest<InvoiceUploadResult>(`${base}/${id}/reparse-northfinder-pdf`, { method: 'POST' });
 
 export type InvoiceSupplierOption = { code: string; name: string; download_strategy?: string; is_active?: boolean };

@@ -90,7 +90,7 @@ Automatické Atomer katalógové workery vyžadujú `ATOMER_CATALOG_WORKER_ENABL
 
 Faktúry, Príjem aj Dodávatelia používajú spoločný modal a backend `invoice_upload`. Modal spracuje viac súborov postupne s vlastným výsledkom pre každý doklad. Pri podporovanom PDF overí dodávateľa existujúci parser. Operátor môže dodávateľa doplniť ručne. História je samostatná navigácia s návratom do Príjmu. Dávka príjmu podporuje výber aktívneho skladu, výslovnú výnimku bez faktúry a vratné odstránenie prázdneho konceptu; neskoršia faktúra neopakuje ručný príjem automaticky.
 
-Northfinder textové PDF sa spracuje pri bežnom nahratí alebo výslovne z uloženého originálu vo Faktúrach. Príjem použije jednotkovú cenu po zľave z tovarového riadka v EUR bez DPH. [Archív a zdroje](docs/invoice-archive.md), [návrh e-mailového zberu](docs/invoice-email-intake.md).
+Northfinder textové PDF sa spracuje pri bežnom nahratí alebo výslovne z uloženého originálu vo Faktúrach. Príjem použije jednotkovú cenu po zľave z tovarového riadka v EUR bez DPH. Archív uchováva aj účastníkov, platobné údaje, rekapituláciu DPH a pôvodné ceny a zľavy riadkov. Dodávateľský dobropis uchováva ako samostatný doklad s odkazmi na pôvodné faktúry. Jeho import nemení fyzickú zásobu ani nezapisuje úhradu. [Archív a zdroje](docs/invoice-archive.md), [návrh e-mailového zberu](docs/invoice-email-intake.md).
 
 API `/settings/catalogs` spravuje DB číselník dostupností a existujúce sklady; UI je v `/settings/availability` a `/settings/stock`. Skladová karta uchováva všeobecnú ručnú dostupnosť/viditeľnosť s pôvodom, auditom a filtrom. Dostupnosť sa používa v existujúcom delta prenose; viditeľnosť rešpektuje explicitný publikačný postup. Číselník nemení existujúce automatické dodávateľské pravidlá ani potvrdené množstvá. [Nastavenia](docs/availability-sync.md), [karta](docs/product-editor.md).
 
@@ -98,7 +98,9 @@ Atomer náhľad rozlišuje zahrnutie do CSV od viditeľnosti, podporuje celý fi
 
 ## Databázové migrácie
 
-Repozitár obsahuje 57 SQL súborov: `001`–`057`. Aktuálny upgrade runner má 46 modulov: `005`–`038`, potom `046`–`057`; modul `atomer_review_migrate` vykonáva **SQL `038`–`045` spolu**. API obraz balí všetkých 53 upgrade SQL súborov `005`–`057`.
+Repozitár obsahuje 62 SQL súborov (`001`–`062`). Aktuálny upgrade runner má 51 modulov (`005`–`038` a `046`–`062`); modul `atomer_review_migrate` vykonáva **SQL `038`–`045` spolu**. API obraz balí všetkých 58 upgrade SQL súborov `005`–`062`.
+
+Migrácia 062 dopĺňa zdrojové údaje dodávateľského dokladu a cenu pred riadkovou zľavou.
 
 Migrácia 054 pridáva rozpracované dávky zmiešaného príjmu a nemenné dôkazy účtovania, migrácia 055 lokálne nastavenia, náhľady a výsledné CSV dostupností Atomeru. Migrácia 056 pridáva ručné príjmové skeny a vratnú archiváciu dávok, 057 spoločné dostupnosti a výsledky UUID požiadaviek. Nevytvárajú fyzické zásoby ani nezapínajú skladovú autoritu; zmena ručného dostupnostného textu používa existujúci trigger zapnutého delta plánovača.
 
