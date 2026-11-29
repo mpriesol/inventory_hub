@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle, FileText, Plus, RefreshCw, Upload, X } from 'lucide-react';
@@ -6,6 +6,7 @@ import { Button } from '../components/ui/Button.new';
 import { BarcodeCamera } from '../components/BarcodeCamera';
 import { StockCardLink } from '../components/product/StockCardLink';
 import { ApiResponseError } from '../api/client';
+import { hubUnlocked, hubUser, subscribeAccess } from '../api/access';
 import { InvoiceUploadModal } from '../components/InvoiceUploadModal';
 import { ProductCardCreateForm } from '../components/product/ProductCardCreateForm';
 import { getProductEditorOptions, type ProductEditorOptions } from '../api/productEditor';
@@ -29,25 +30,36 @@ type PendingCommand = { kind: 'finalize'; body: ReceivingBatchFinalizeCommand }
   | { kind: 'scan'; body: ReceivingBatchMutation }
   | { kind: 'manual'; body: ReceivingManualScanCommand }
   | { kind: 'archive'; batchId: string; body: ReceivingBatchArchiveCommand };
-const storageKey = (id: string) => `receiving-batch-command:${id}`;
-const readPending = (id: string): PendingCommand | null => {
+// Older installed versions kept in-flight commands in this tab without an account key.
+function recoveryKey(previous: string, operator: string) {
+  const key = previous + ':' + operator;
   try {
-    const value = JSON.parse(sessionStorage.getItem(storageKey(id)) || 'null');
+    const saved = operator ? sessionStorage.getItem(previous) : null;
+    if (saved !== null && sessionStorage.getItem(key) === null) {
+      sessionStorage.setItem(key, saved);
+      if (sessionStorage.getItem(key) === saved) sessionStorage.removeItem(previous);
+    }
+  } catch { /* Keep the original request until the browser permits recovery. */ }
+  return key;
+}
+const readPending = (key: string): PendingCommand | null => {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) || 'null');
     return value && ['finalize', 'scan', 'manual', 'archive'].includes(value.kind) && typeof value.body?.request_id === 'string' ? value : null;
   } catch { return null; }
 };
-const savePending = (id: string, command: PendingCommand | null) => {
+const savePending = (key: string, command: PendingCommand | null) => {
   try {
     if (command) {
-      const encoded = JSON.stringify(command); sessionStorage.setItem(storageKey(id), encoded);
-      return sessionStorage.getItem(storageKey(id)) === encoded;
+      const encoded = JSON.stringify(command); sessionStorage.setItem(key, encoded);
+      return sessionStorage.getItem(key) === encoded;
     }
-    sessionStorage.removeItem(storageKey(id)); return true;
+    sessionStorage.removeItem(key); return true;
   } catch { return false; }
 };
-const readCreateRequest = (): { request_id: string; warehouse_code: string } | null => {
+const readCreateRequest = (key: string): { request_id: string; warehouse_code: string } | null => {
   try {
-    const value = JSON.parse(sessionStorage.getItem('receiving-new-batch-v2') || 'null');
+    const value = JSON.parse(sessionStorage.getItem(key) || 'null');
     return value && typeof value.request_id === 'string' && typeof value.warehouse_code === 'string' && value.warehouse_code ? value : null;
   } catch { return null; }
 };
@@ -57,27 +69,53 @@ type CatalogSource = { supplier_name: string; supplier_sku: string; catalog_url:
 const detailOf = (error: unknown) => error instanceof ApiResponseError && error.detail && typeof error.detail === 'object'
   ? error.detail as { code?: string; message?: string; candidates?: ReceivingBatchCandidate[]; catalog?: CatalogSource[]; scanned_ean?: string | null } : null;
 type UnassignedScan = ReceivingScanCommand & { suggestedSupplier?: string };
-const unassignedKey = (id: string) => `receiving-unassigned-scans:${id}`;
-function readUnassigned(id: string): UnassignedScan[] {
+const receiptOperator = () => {
+  const id = hubUser()?.id;
+  return id != null ? `user-${id}` : hubUnlocked() ? 'operator-token' : '';
+};
+const unassignedPrefix = (operator: string) => `receiving-unassigned-scans:${operator}:`;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+function readUnassigned(operator: string, id: string): UnassignedScan[] {
+  if (!operator || !uuid.test(id)) return [];
   try {
-    const rows = JSON.parse(sessionStorage.getItem(unassignedKey(id)) || '[]');
-    return Array.isArray(rows) ? rows.filter(row => typeof row?.code === 'string' && typeof row.request_id === 'string' && Number.isFinite(row.qty) && row.qty > 0) : [];
+    const rows = JSON.parse(sessionStorage.getItem(unassignedPrefix(operator) + id) || '[]');
+    return Array.isArray(rows) ? rows.filter(row => typeof row?.code === 'string' && row.code.trim() && row.code.length <= 100 && uuid.test(row.request_id) && Number.isFinite(row.qty) && row.qty > 0) : [];
   } catch { return []; }
+}
+function waitingBatches(operator: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  if (!operator) return counts;
+  const prefix = unassignedPrefix(operator);
+  try {
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i);
+      if (!key?.startsWith(prefix)) continue;
+      const id = key.slice(prefix.length), count = readUnassigned(operator, id).length;
+      if (count) counts.set(id, count);
+    }
+  } catch { /* Browser storage can be unavailable. */ }
+  return counts;
 }
 
 export function MixedReceivingPage() {
   const [query] = useSearchParams();
-  return <ReceivingBatchWorkspace key={query.get('batch') || 'new'} />;
+  const operator = useSyncExternalStore(subscribeAccess, receiptOperator);
+  return <ReceivingBatchWorkspace key={operator + ':' + (query.get('batch') || 'new')} operator={operator} />;
 }
 
-function ReceivingBatchWorkspace() {
+function ReceivingBatchWorkspace({ operator }: { operator: string }) {
   const { t, i18n } = useTranslation();
   const c = (key: string, values: Record<string, unknown> = {}) => t(`receiving.mixed.${key}`, values);
   const [query, setQuery] = useSearchParams();
   const navigate = useNavigate();
   const id = query.get('batch') || '';
-  const scope = useRef(id); scope.current = id;
-  const createRequest = useRef(readCreateRequest());
+  const scope = useRef<string | null>(id);
+  const [keys] = useState(() => ({
+    pending: recoveryKey(`receiving-batch-command:${id}`, operator),
+    scanner: recoveryKey(`receiving-batch-scans:${id}`, operator),
+    create: id ? '' : recoveryKey('receiving-new-batch-v2', operator),
+  }));
+  const createRequest = useRef(readCreateRequest(keys.create));
   const [batch, setBatch] = useState<ReceivingBatchSummary | null>(null);
   const [openBatches, setOpenBatches] = useState<ReceivingBatchListItem[]>([]);
   const [warehouses, setWarehouses] = useState<ProductEditorOptions['warehouses']>([]);
@@ -92,8 +130,9 @@ function ReceivingBatchWorkspace() {
   const codeRef = useRef('');
   const input = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState(false);
-  const [pending, setPending] = useState<PendingCommand | null>(() => readPending(id));
-  const [unassigned, setUnassigned] = useState(() => readUnassigned(id));
+  const [pending, setPending] = useState<PendingCommand | null>(() => readPending(keys.pending));
+  const [unassigned, setUnassigned] = useState(() => readUnassigned(operator, id));
+  const [localBatches] = useState(() => id ? new Map<string, number>() : waitingBatches(operator));
   const unassignedRef = useRef(unassigned);
   const missing = unassigned[0];
   const [showUpload, setShowUpload] = useState(false);
@@ -119,13 +158,16 @@ function ReceivingBatchWorkspace() {
   function rememberUnassigned(rows: UnassignedScan[]) {
     unassignedRef.current = rows;
     setUnassigned(rows);
+    if (!operator) return;
     try {
-      if (rows.length) sessionStorage.setItem(unassignedKey(id), JSON.stringify(rows));
-      else sessionStorage.removeItem(unassignedKey(id));
+      const key = unassignedPrefix(operator) + id;
+      if (rows.length) sessionStorage.setItem(key, JSON.stringify(rows));
+      else sessionStorage.removeItem(key);
     } catch { setError(c('unassignedStorage')); }
   }
   function resolveUnassigned(requestId: string) {
     const rows = unassignedRef.current;
+    if (rows[0]?.request_id === requestId) { setManual(null); setCardSources(null); setCreateCard(false); }
     if (rows.some(row => row.request_id === requestId)) rememberUnassigned(rows.filter(row => row.request_id !== requestId));
   }
 
@@ -142,17 +184,18 @@ function ReceivingBatchWorkspace() {
         rememberUnassigned([...unassignedRef.current, { ...command, suggestedSupplier: choices.size === 1 ? [...choices][0] : undefined }]);
       }
     }
-  }, { key: `receiving-batch-scans:${id}`, send: command => scanReceivingBatch(id, command) });
+  }, { key: keys.scanner, send: command => scanReceivingBatch(id, command) });
 
   useEffect(() => {
     let active = true;
+    scope.current = id;
     setBatch(null); setPreview(false); setError(''); setNotice(''); setReassign(null); setLegacyCandidates([]);
-    setPending(readPending(id)); setBusy('load'); lock.current = false;
+    setPending(readPending(keys.pending)); setBusy('load'); lock.current = false;
     const request = id ? getReceivingBatch(id).then(value => { if (active) setBatch(value); })
       : listReceivingBatches().then(value => { if (active) setOpenBatches(value.batches); });
     request.catch(failure => { if (active) setError(errorMessage(failure)); })
       .finally(() => { if (active) setBusy(''); });
-    return () => { active = false; };
+    return () => { active = false; scope.current = null; };
   }, [id]);
   useEffect(() => {
     let active = true;
@@ -174,14 +217,15 @@ function ReceivingBatchWorkspace() {
     lock.current = true; setBusy('create'); setError('');
     try {
       if (!createRequest.current) createRequest.current = { request_id: crypto.randomUUID(), warehouse_code: warehouse };
-      const encoded = JSON.stringify(createRequest.current); sessionStorage.setItem('receiving-new-batch-v2', encoded);
-      if (sessionStorage.getItem('receiving-new-batch-v2') !== encoded) throw new Error('storage_unavailable');
+      const encoded = JSON.stringify(createRequest.current); sessionStorage.setItem(keys.create, encoded);
+      if (sessionStorage.getItem(keys.create) !== encoded) throw new Error('storage_unavailable');
       const command = createRequest.current;
       const value = await createReceivingBatch(command.request_id, command.warehouse_code);
-      sessionStorage.removeItem('receiving-new-batch-v2');
+      if (scope.current !== id) return;
+      sessionStorage.removeItem(keys.create);
       createRequest.current = null; setQuery({ batch: value.id });
     } catch (failure) {
-      if (knownRejection(failure)) { createRequest.current = null; try { sessionStorage.removeItem('receiving-new-batch-v2'); } catch { /* No server write occurred. */ } }
+      if (knownRejection(failure)) { createRequest.current = null; try { sessionStorage.removeItem(keys.create); } catch { /* No server write occurred. */ } }
       setError(errorMessage(failure));
     }
     finally { lock.current = false; setBusy(''); }
@@ -211,13 +255,13 @@ function ReceivingBatchWorkspace() {
   async function execute(command: PendingCommand) {
     if ((!id && command.kind !== 'archive') || lock.current || scanner.hasPending()) return;
     lock.current = true; setBusy(command.kind); setError('');
-    if (!savePending(id, command)) { setError(c('recoveryStorageRequired')); lock.current = false; setBusy(''); return; }
+    if (!savePending(keys.pending, command)) { setError(c('recoveryStorageRequired')); lock.current = false; setBusy(''); return; }
     setPending(command);
     try {
       if (command.kind === 'archive') {
         await archiveReceivingBatch(command.batchId, command.body);
         if (scope.current !== id) return;
-        savePending(id, null); setPending(null);
+        savePending(keys.pending, null); setPending(null);
         if (id) setQuery({});
         else { setOpenBatches(value => value.filter(row => row.id !== command.batchId)); setNotice(c('removedBatch')); }
         return;
@@ -225,13 +269,13 @@ function ReceivingBatchWorkspace() {
       const result = command.kind === 'finalize' ? await finalizeReceivingBatch(id, command.body)
         : command.kind === 'manual' ? await manualReceivingBatchScan(id, command.body) : await mutateReceivingBatchScan(id, command.body);
       if (scope.current !== id) return;
-      updateBatch(result.summary); savePending(id, null); setPending(null); setReassign(null); focusNeeded.current = true;
+      updateBatch(result.summary); savePending(keys.pending, null); setPending(null); setReassign(null); focusNeeded.current = true;
       if (command.kind === 'manual') { setManual(null); resolveUnassigned(command.body.request_id); setLastCode(command.body.code); }
       setNotice(command.kind === 'finalize' ? c('posted') : c('changed'));
     } catch (failure) {
       if (scope.current !== id) return;
       if (knownRejection(failure)) {
-        savePending(id, null); setPending(null); setPreview(false);
+        savePending(keys.pending, null); setPending(null); setPreview(false);
         setError(errorMessage(failure));
       } else setError(c('operationUncertain'));
     } finally { lock.current = false; if (scope.current === id) setBusy(''); }
@@ -273,7 +317,7 @@ function ReceivingBatchWorkspace() {
     finally { setBusy(''); }
   }
   const removeBatch = (batchId: string) => {
-    if (blocked || lock.current) return;
+    if (blocked || lock.current || readUnassigned(operator, batchId).length) return;
     void execute({ kind: 'archive', batchId, body: { request_id: crypto.randomUUID(), reason: c('emptyArchiveReason'), empty_only: true } });
   };
   useEffect(() => {
@@ -326,9 +370,9 @@ function ReceivingBatchWorkspace() {
         <Button type="button" variant="ghost" data-testid="mixed-history" disabled={!!busy} onClick={() => void showHistory()}><FileText size={17} />{c('history')}</Button>
       </div>
     </header>
-    <InvoiceUploadModal open={showUpload} initialSupplier={missing?.suggestedSupplier || ''} context={missing ? c('missingInvoice', { code: missing.code }) : undefined}
+    <InvoiceUploadModal open={showUpload} initialSupplier={!closed ? missing?.suggestedSupplier || '' : ''} context={missing && !closed ? c('missingInvoice', { code: missing.code }) : undefined}
       onClose={() => { setShowUpload(false); focusNeeded.current = true; }} onUploaded={results => {
-        if (results.some(result => result.processing?.receiving_ready) && id) {
+        if (results.some(result => result.processing?.receiving_ready) && ready && !closed) {
           for (const row of unassignedRef.current) scanner.enqueue(row.code, row.qty, row.request_id);
         }
       }} />
@@ -348,7 +392,10 @@ function ReceivingBatchWorkspace() {
       {openBatches.length > 0 && <div className="receiving-open-list"><h2>{c('openBatches')}</h2>{openBatches.map(value =>
         <div key={value.id} className="receiving-open-row"><Link to={`/receiving?batch=${encodeURIComponent(value.id)}`} className="receiving-open-batch">
           <span>{date(value.created_at)} · {value.warehouse_code}</span><strong>{number(value.total_qty)} {c('pieces')}</strong>
-        </Link>{Number(value.total_qty) === 0 && <Button type="button" variant="ghost" data-testid="mixed-remove-batch" disabled={blocked} onClick={() => removeBatch(value.id)}>{c('removeEmptyBatch')}</Button>}</div>)}</div>}
+          {!!localBatches.get(value.id) && <span>{c('unassignedCount', { count: localBatches.get(value.id) })}</span>}
+        </Link>{Number(value.total_qty) === 0 && !localBatches.has(value.id) && <Button type="button" variant="ghost" data-testid="mixed-remove-batch" disabled={blocked} onClick={() => removeBatch(value.id)}>{c('removeEmptyBatch')}</Button>}</div>)}</div>}
+      {!busy && [...localBatches].filter(([batchId]) => !openBatches.some(row => row.id === batchId)).map(([batchId, count]) =>
+        <Link key={batchId} className="receiving-open-batch" to={`/receiving?batch=${encodeURIComponent(batchId)}`}>{c('openUnassigned', { count })}</Link>)}
     </section>}
     {busy === 'load' && <p role="status">{t('common.loading')}</p>}
     {id && !ready && !busy && <Button type="button" onClick={() => void refresh()}>{c('reload')}</Button>}
@@ -423,6 +470,11 @@ function ReceivingBatchWorkspace() {
       </section>}
       {(preview || closed) && <section className="receiving-panel" data-testid="mixed-summary">
         <h2>{c(archived ? 'archivedReceipt' : completed ? 'completed' : 'summary')}</h2><p>{c(archived ? 'archivedHelp' : completed ? 'completedHelp' : 'summaryHelp')}</p>
+        {closed && unassigned.length > 0 && <div className="receiving-banner is-warning" data-testid="mixed-unassigned-closed">
+          <p>{c('closedUnassignedHelp')}</p>
+          <ul>{unassigned.map(row => <li key={row.request_id}>{row.code} · {number(row.qty)} {c('pieces')}{' '}
+            <Button type="button" variant="ghost" onClick={() => resolveUnassigned(row.request_id)}>{c('dismissUnassigned')}</Button></li>)}</ul>
+        </div>}
         {itemCards(batch.items)}
         <h3>{c('invoiceProgress')}</h3><ul className="receiving-invoice-progress">{batch.invoices.map(invoice => <li key={`${invoice.supplier}:${invoice.session_id}`}>
           <Link to={`/receiving/${encodeURIComponent(invoice.invoice_no)}?${new URLSearchParams({ supplier: invoice.supplier, session: String(invoice.session_id) })}`}>{invoice.invoice_no}</Link>

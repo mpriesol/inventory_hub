@@ -18,7 +18,7 @@ const React = require('react'); const { act } = React;
 const { createRoot } = require('react-dom/client');
 const { MemoryRouter } = require('react-router-dom');
 const { AvailabilitySyncPage } = require('../src/pages/AvailabilitySyncPage.tsx');
-const { unlockHub } = require('../src/api/access.ts');
+const { unlockHub, setHubUser } = require('../src/api/access.ts');
 const root = createRoot(document.getElementById('root'));
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 const element = id => document.querySelector(`[data-testid="${id}"]`);
@@ -42,7 +42,9 @@ let supplier = { supplier: 'fixture', name: 'Fixture supplier', feed_keys: ['sto
   interval_seconds: 3600, freshness_seconds: 21600, min_coverage_percent: 100, last_started_at: null, last_success_at: null,
   next_run_at: null, last_error: null, manual_requested_at: null, last_item_count: null, running: false,
   availability: { orderable: 'do 7 dní', unknown: 'overíme' } };
-let showSloger = false;
+let showSloger = false, publicationFailure = false, readOnlyOperator = false;
+let publication = { supplier: 'northfinder', shop_code: 'biketrek', brands: ['NORTHFINDER'], enabled: false,
+  card_count: 3, simple_count: 1, variant_count: 2, blockers: [], preview_token: 'first-scope-proof' };
 let sloger = { ...clone(supplier), supplier: 'sloger', name: 'Sloger', revision: 1, feed_keys: ['b2b'], feed_key: 'b2b',
   manual_only: true, source_kind: 'b2b', refresh_scope: 'hub_products', refresh_progress: null };
 let defaults = { revision: 2, warehouse_code: 'main', interval_seconds: 300, batch_size: 20, max_order_age_seconds: 900 };
@@ -78,7 +80,7 @@ const calls = [];
 global.fetch = async (path, init = {}) => {
   if (String(path).startsWith('/api/settings/catalogs/availabilities')) return reply({ items: [] });
   const body = init.body ? JSON.parse(init.body) : undefined; calls.push({ path, ...init, body });
-  assert.equal(init.cache, 'no-store'); assert(init.headers.Authorization.startsWith('Bearer synthetic-')); assert(!path.includes('synthetic-'));
+  assert.equal(init.cache, 'no-store'); assert(init.headers.Authorization?.startsWith('Bearer synthetic-') || (readOnlyOperator && !init.headers.Authorization)); assert(!path.includes('synthetic-'));
   const url = new URL(path, dom.window.location.origin);
   if (/^\/api\/shops\/(biketrek|xtrek)\/upgates\/capacity$/.test(url.pathname)) {
     assert.equal(init.method, 'GET'); assert.equal(body, undefined);
@@ -92,6 +94,18 @@ global.fetch = async (path, init = {}) => {
     if (capacityMode === 'limited') { result.probe = { ...result.probe, ok: false, http_status: 429, error: 'upgates_capacity_rate_limited' }; result.quota.retry_after_seconds = 60; }
     if (capacityMode === 'malformed') result = { shop_code: result.shop_code, probe: {}, quota: {} };
     return reply(result);
+  }
+  if (url.pathname === '/api/supplier-availability/northfinder/publication/preview') {
+    assert.equal(init.method, 'GET'); assert.equal(url.searchParams.get('shop_code'), 'biketrek');
+    assert.deepEqual(url.searchParams.getAll('brand'), ['NORTHFINDER']); return reply(publication);
+  }
+  if (url.pathname === '/api/supplier-availability/northfinder/publication') {
+    assert.equal(init.method, 'PUT');
+    assert.deepEqual(body, { shop_code: 'biketrek', brands: ['NORTHFINDER'], enabled: !publication.enabled,
+      confirmed: true, expected_preview: publication.preview_token });
+    publication = { ...publication, enabled: body.enabled, preview_token: publication.preview_token + '-next' };
+    if (publicationFailure) throw Error('Synthetic response lost');
+    return reply(publication);
   }
   if (url.pathname === '/api/supplier-availability/fixture/runs/72/failures') {
     assert.equal(init.method, 'GET');
@@ -447,6 +461,34 @@ const writes = () => calls.filter(call => call.method !== 'GET');
   await click('load-suppliers');
   assert(required('supplier-husky-card').textContent.includes('Celá dávka bola odmietnutá'));
   assert(!required('supplier-husky-card').textContent.includes('Platné údaje boli prijaté'));
+  supplier = { ...supplier, supplier:'northfinder', name:'Northfinder', revision:0, last_error:null, latest_run:null };
+  await click('load-suppliers');
+  let publicationWrites = () => writes().filter(call => call.path.endsWith('/northfinder/publication'));
+  assert.equal(publicationWrites().length, 0, 'Loading the supplier never changes publication');
+  publication.blockers = ['supplier_availability_feed_not_ready'];
+  await click('supplier-publication-preview');
+  assert(!element('supplier-publication-confirm'), 'Blocked scope cannot be enabled');
+  assert(required('supplier-publication').textContent.includes(i18n.t('availabilitySync.errors.supplier_availability_feed_not_ready')));
+  publication.blockers = []; await click('supplier-publication-preview');
+  assert(required('supplier-publication-apply').disabled, 'Enable requires an explicit confirmation');
+  assert(required('supplier-publication').textContent.includes(i18n.t('availabilitySync.supplierPublication.counts', { cards:3, simple:1, variants:2 })));
+  await click('supplier-publication-confirm'); publicationFailure = true; await click('supplier-publication-apply');
+  assert.equal(publicationWrites().length, 1);
+  assert(!element('supplier-publication-apply'), 'Uncertain change requires a new read');
+  publicationFailure = false; publication.blockers = ['supplier_availability_feed_not_ready'];
+  await click('supplier-publication-preview');
+  assert.equal(publicationWrites().length, 1, 'Recovery only reads and never repeats the write');
+  assert.equal(required('supplier-publication-status').textContent, i18n.t('availabilitySync.supplierPublication.on'));
+  assert(required('supplier-publication-apply').disabled, 'Disabling requires its own explicit confirmation');
+  await click('supplier-publication-confirm'); await click('supplier-publication-apply');
+  assert.equal(publicationWrites().length, 2);
+  assert.equal(required('supplier-publication-status').textContent, i18n.t('availabilitySync.supplierPublication.off'));
+  assert(!element('supplier-publication-confirm'), 'Blockers protect re-enabling after disable');
+  readOnlyOperator = true; publication.blockers = [];
+  await act(async () => { setHubUser({ id: 111, username:'operator', active:true, role:'operator', display_name:'Operator' }); await tick(); });
+  await click('load-suppliers'); await click('supplier-publication-preview');
+  assert(element('supplier-publication-status') && !element('supplier-publication-apply'),
+    'Operators can inspect the scope without write controls');
   await act(async () => { root.unmount(); await tick(); });
   console.log('availability-sync-ui: supplier validation, CAS, inheritance, central authority, manual jobs, recovery, credentials and stale responses passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

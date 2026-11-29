@@ -8,6 +8,7 @@ import { createAtomerAvailabilityRun, downloadAtomerAvailabilityRun, downloadAto
   type AtomerAvailabilityConfigure, type AtomerAvailabilityCreate, type AtomerAvailabilityDetail, type AtomerAvailabilityExport, type AtomerAvailabilityOptions,
   type AtomerAvailabilityOverride, type AtomerAvailabilityRun, type AtomerAvailabilityQuery, type AtomerAvailabilityEdit, type AtomerAvailabilitySelection, type AtomerAvailabilityChanges } from '../api/atomerAvailability';
 import { Button } from '../components/ui/Button.new';
+import { AtomerFeedAccessPanel } from '../components/AtomerFeedAccessPanel';
 import { AtomerAvailabilityEditor } from './AtomerAvailabilityEditor';
 import { StockCardLink } from '../components/product/StockCardLink';
 import './AtomerAvailabilityPage.css';
@@ -60,6 +61,7 @@ export function AtomerAvailabilityPage() {
   const [exportRecovered, setExportRecovered] = useState(false), [creationMissing, setCreationMissing] = useState(false);
   const [warehouse, setWarehouse] = useState(''), [enabled, setEnabled] = useState(false), [sourceUrl, setSourceUrl] = useState('');
   const [adminUrl, setAdminUrl] = useState(''), [adminComplete, setAdminComplete] = useState(false), [adminFile, setAdminFile] = useState<File | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingSettings, setPendingSettings] = useState<AtomerAvailabilityConfigure | null>(null);
   const [token, setToken] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const request = useRef<AbortController | null>(null), inFlight = useRef(false), generation = useRef(0);
@@ -220,7 +222,7 @@ export function AtomerAvailabilityPage() {
           <p>{t(options.enabled ? 'atomerAvailability.scheduleOn' : 'atomerAvailability.scheduleOff')} {options.enabled && options.next_run_at && t('atomerAvailability.nextRun', { date: date(options.next_run_at) })}</p>
           {!options.source_configured && <p className="atomer-notice">{t('atomerAvailability.sourceMissing')}</p>}
           {options.last_error && <p role="alert" className="atomer-error">{message(options.last_error)}</p>}
-          <details><summary>{t('atomerAvailability.settings')}</summary>
+          <details onToggle={event => setSettingsOpen(event.currentTarget.open)}><summary>{t('atomerAvailability.settings')}</summary>
             <div className="atomer-fields">
               <label>{t('atomerAvailability.warehouse')}<select value={warehouse} disabled={busy || !canConfigure || !!pendingSettings} data-testid="atomer-warehouse" onChange={event => setWarehouse(event.target.value)}><option value="">{t('atomerAvailability.chooseWarehouse')}</option>{options.warehouses.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}</select></label>
               <label className="atomer-feed-field">{t('atomerAvailability.feedUrl')}<input type="password" autoComplete="new-password" value={sourceUrl} disabled={busy || !canConfigure || !!pendingSettings} data-testid="atomer-feed-url"
@@ -234,6 +236,10 @@ export function AtomerAvailabilityPage() {
             </div>{pendingSettings && !busy && <p className="atomer-notice">{t('atomerAvailability.settingsUncertain')}</p>}
             {canConfigure && <><p className="atomer-muted">{t('atomerAvailability.adminSourceHelp')}</p>{options.admin_upload && <p className={options.admin_upload.fresh ? 'atomer-muted' : 'atomer-notice'}>{t('atomerAvailability.adminUploadDate', { date: date(options.admin_upload.imported_at) })} {!options.admin_upload.fresh && t('atomerAvailability.adminUploadStale')}</p>}<div className="atomer-fields"><label>{t('atomerAvailability.adminFile')}<input ref={adminFileInput} type="file" accept=".csv,text/csv" disabled={busy || !!pendingSettings} data-testid="atomer-admin-file" onChange={event => setAdminFile(event.target.files?.[0] || null)} /></label><Button variant="secondary" disabled={busy || !!pendingSettings || !adminFile} onClick={uploadAdmin} data-testid="atomer-upload-admin">{t('atomerAvailability.uploadAdmin')}</Button></div></>}
             {!canConfigure && <p className="atomer-muted">{t('atomerAvailability.adminRequired')}</p>}
+            {canConfigure && options.northfinder_feed_access && <AtomerFeedAccessPanel key={access}
+              current={options.northfinder_feed_access} visible={settingsOpen && section === 'preview'} disabled={busy}
+              onStatus={status => setOptions(old => old && (!old.northfinder_feed_access || status.revision >= old.northfinder_feed_access.revision)
+                ? { ...old, northfinder_feed_access: status } : old)} />}
           </details>
           <div className="atomer-actions"><Button disabled={busy || !options.source_configured || (!batch && !warehouse) || active(run) || dirty || !!pendingExport || !!pendingRun || !!pendingEdit || settingsDirty} onClick={createPreview} data-testid="atomer-create">{t(batch ? 'atomerAvailability.createReceivingPreview' : 'atomerAvailability.createPreview')}</Button>
             {dirty && !pendingExport && <Button variant="secondary" disabled={busy} onClick={discard} data-testid="atomer-discard">{t('atomerAvailability.discard')}</Button>}

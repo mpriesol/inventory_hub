@@ -51,6 +51,11 @@ def image_url(value):
         return None
 
 
+def northfinder_brand(*labels):
+    supplied = {v.strip().casefold() for v in labels if v and v.strip()}
+    return supplied == {"northfinder"} if supplied else None
+
+
 def parse_buyers(raw):
     stream = io.BytesIO(raw)
     digest, _ = _preflight(stream)
@@ -80,6 +85,7 @@ def parse_buyers(raw):
                 code=code,
                 parent_code=parent,
                 name=_text(node, "PRODUCT_NAME"),
+                northfinder_brand=northfinder_brand(_text(node, "MANUFACTURER")),
                 ean=_text(node, "EAN"),
                 image=image_url(_text(node, "MAIN_IMAGE")),
                 current_visibility=flag(_text(node, "VISIBILITY")),
@@ -195,7 +201,10 @@ def apply_admin(buyers, raw, complete):
         )
         if not safe_text(export_parent) or code in index.quarantined_identifiers:
             problems.append("source_identity_invalid")
+        admin_brand = northfinder_brand(*(named(r, "Výrobca") for r in raw_rows))
+        claims = {v for v in (before.get("northfinder_brand"), admin_brand) if v is not None}
         result[code] = dict(
+            northfinder_brand=(claims == {True}) if claims else None,
             code=code,
             parent_code=parent or "",
             export_parent_code=export_parent,

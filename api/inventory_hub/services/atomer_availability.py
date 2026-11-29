@@ -13,6 +13,7 @@ import json
 from sqlalchemy import select, text, func
 from inventory_hub import config_io
 from inventory_hub.atomer_availability_models import (
+    AtomerFeedAccess,
     AtomerAvailabilitySettings as Settings,
     AtomerAvailabilityRun as Run,
     AtomerAvailabilityAdminSource as AdminSource,
@@ -20,10 +21,10 @@ from inventory_hub.atomer_availability_models import (
 from inventory_hub.atomer_availability_types import ExportInput, Override, RowFilter
 from inventory_hub.db_models import Product, Warehouse
 from inventory_hub.db_models_ext import StockBalance, ShopProduct
-from inventory_hub.services import catalog, supplier_availability, availability_catalog
+from inventory_hub.services import catalog, supplier_availability, availability_catalog, atomer_daily_feed
 from inventory_hub.services.atomer_availability_review import editable, filter_rows, selected_rows
 from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index
-from inventory_hub.services.stock_tracking import confirmed_stock
+from inventory_hub.services.stock_evidence import physical_stock_evidence
 from inventory_hub.services.atomer_availability_source import (
     ExportError,
     parse_buyers,
@@ -139,6 +140,7 @@ async def options(db):
         await db.execute(metadata_query().order_by(Run.created_at.desc()).limit(1))
     ).first()
     values = dict(
+        northfinder_feed_access=atomer_daily_feed.access_info(await db.get(AtomerFeedAccess, 1)),
         revision=setting.revision if setting else 0,
         enabled=bool(setting and setting.enabled),
         warehouse_code=wh.code if wh else None,
@@ -447,7 +449,7 @@ async def projections(db, source, warehouse_id):
                         StockBalance.qty_on_hand,
                         StockBalance.qty_reserved,
                         StockBalance.qty_quarantined,
-                        confirmed_stock().label("confirmed"),
+                        physical_stock_evidence().label("confirmed"),
                     ).where(
                         StockBalance.product_id.in_(chunk),
                         StockBalance.warehouse_id == warehouse_id,
@@ -853,6 +855,8 @@ async def export(db, identifier, payload, actor="operator-token"):
         "warnings": [w for w in run.document.get("warnings", [])
                      if w != "supplier_evidence_unknown" or any("supplier_evidence_unknown" in r.get("warnings", []) for r in rows)],
     }
+    if run.trigger == "daily" and run.receiving_batch_id is None and run.product_ids is None:
+        run.document = {**run.document, "northfinder_feed": await atomer_daily_feed.daily_snapshot(db, rows)}
     run.csv_content, run.csv_sha256, run.export_hash = (
         content,
         hashlib.sha256(content).hexdigest(),
@@ -891,7 +895,7 @@ async def prune(db):
     await db.execute(
         text(f"""
             UPDATE atomer_availability_runs old
-            SET document = (old.document - 'source') || jsonb_build_object(
+            SET document = (old.document - 'source' - 'northfinder_feed') || jsonb_build_object(
                 'rows', jsonb_path_query_array(old.document->'rows', '$[*] ? (@.status == "changed")'),
                 'archived', true,
                 'warnings', COALESCE(old.document->'warnings', '[]'::jsonb)

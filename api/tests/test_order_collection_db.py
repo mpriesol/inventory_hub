@@ -60,7 +60,7 @@ class OrderCollectionDatabaseTests(unittest.IsolatedAsyncioTestCase):
             # 002 historically checks enum names outside the active schema.
             await connection.execute("CREATE TYPE payment_status AS ENUM ('unpaid', 'partial', 'paid')")
             for filename in ("002_invoice_management.sql", "007_order_stock.sql", "008_order_collection.sql",
-                             "009_stock_automation.sql", "011_fifo.sql"):
+                             "009_stock_automation.sql", "011_fifo.sql", "065_order_collection_window_evidence.sql"):
                 await connection.execute((self.sql_root / filename).read_text())
             await apply_current_core_schema(connection)
         finally:
@@ -580,6 +580,10 @@ class OrderCollectionDatabaseTests(unittest.IsolatedAsyncioTestCase):
         state, run = await self.settings(), (await self.runs())[0]
         code = "order_collection_invalid_response_updated_window"
         self.assertEqual((state.last_error, run.error), (code, code))
+        self.assertEqual(run.window_evidence, {'field': 'last_update_time', 'source_time': raw['last_update_time'],
+            'source_utc': raw['last_update_time'], 'query': fetch.call_args.args[1]})
+        async with self.transaction() as db:
+            self.assertEqual((await service.runs(db, 'biketrek'))['runs'][0]['window_evidence'], run.window_evidence)
         self.assertEqual(state.cursor_at, CUTOVER)
         self.assertEqual((run.status, run.pages, run.observed_count), ("failed", 0, 0))
         self.assertEqual(await self.inbox_rows(), [])
@@ -805,6 +809,7 @@ class OrderCollectionDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await connection.execute(f'SET search_path TO "{self.schema}"')
             await connection.execute((self.sql_root / "008_order_collection.sql").read_text())
             await connection.execute((self.sql_root / "009_stock_automation.sql").read_text())
+            await connection.execute((self.sql_root / "065_order_collection_window_evidence.sql").read_text())
         finally:
             await connection.close()
         self.assertEqual((await self.settings()).cursor_at, before.cursor_at)

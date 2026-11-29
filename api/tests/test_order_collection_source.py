@@ -191,6 +191,27 @@ class CollectionPageTests(IsolatedAsyncioTestCase):
             self.assertLessEqual(len(error.code), 80, "Fits the existing run/settings error columns")
             self.assertNotIn(private, json.dumps(vars(error)))
 
+    async def test_window_evidence_preserves_only_canonical_timestamps_and_exact_sent_query(self):
+        lower = datetime.fromisoformat('2026-11-09T08:41:06.146665+00:00')
+        upper = datetime.fromisoformat('2026-11-10T11:12:38.262404+00:00')
+        source_time = '2026-11-09T09:41:05.999999+01:00'
+        for field, deleted in (('creation_time', False), ('last_update_time', True)):
+            with self.subTest(field=field):
+                raw = order(creation_time=lower.isoformat() if field == 'creation_time' else START.isoformat(),
+                            last_update_time=upper.isoformat(), customer={'email': 'PRIVATE'}, order_number='PRIVATE')
+                raw[field] = source_time
+                from_creation = lower if field == 'creation_time' else source.OLDEST_ORDER_CREATION
+                with self.assertRaises(source.WindowError) as raised:
+                    await self.load(payload(raw), created_from=from_creation, changed_from=lower, created_to=upper, deleted=deleted)
+                evidence = raised.exception.window_evidence
+                self.assertEqual(evidence, {'field': field, 'source_time': source_time,
+                    'source_utc': '2026-11-09T08:41:05.999999+00:00', 'query': {
+                        'creation_time_from': from_creation.replace(microsecond=0).isoformat(),
+                        'creation_time_to': '2026-11-10T11:12:39+00:00',
+                        'last_update_time_from': '2026-11-09T08:41:06+00:00',
+                        'order_by': 'last_update_time', 'order_dir': 'asc', 'page': 1,
+                        **({'deleted_yn': 'true'} if deleted else {})}})
+
     async def test_malformed_identifiers_dates_flags_and_out_of_window_rows_fail_whole_page(self):
         bad = [{"order_number": "A;B"}, {"order_number": " ORDER-1"}, {"order_number": "bad\ud800number"},
                {"uuid": "not-uuid"}, {"status_id": True}, {"origin": None}, {"deleted_yn": 0},

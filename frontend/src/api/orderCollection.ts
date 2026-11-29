@@ -27,6 +27,9 @@ export interface OrderProcessingJobs { jobs: OrderProcessingJob[]; total: number
 export interface CollectionRun {
   id: number; mode: 'delta' | 'reconcile'; status: 'running' | 'completed' | 'failed'; started_at: string; completed_at: string | null;
   from_at: string; until_at: string; pages: number; observed_count: number; error: string | null;
+  window_evidence?: { field: 'creation_time' | 'last_update_time'; source_time: string; source_utc: string;
+    query: { creation_time_from: string; creation_time_to: string; last_update_time_from: string; page: number;
+      order_by: 'last_update_time'; order_dir: 'asc'; deleted_yn?: 'true' } } | null;
   trigger?: 'manual' | 'automatic';
 }
 export interface CollectionStockPreview {

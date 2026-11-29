@@ -79,7 +79,8 @@ async def cycle():
                     await collect(plan)
             except (CollectionSourceError, service.CollectionError, SettingsError) as error:
                 async with get_session_context() as db:
-                    await service.fail_run(db, plan["id"], error.code, getattr(error, "retry_after", None))
+                    await service.fail_run(db, plan["id"], error.code, getattr(error, "retry_after", None),
+                                           window_evidence=getattr(error, 'window_evidence', None))
             except asyncio.CancelledError:
                 # Durable running state is recovered by the next lock owner.
                 raise

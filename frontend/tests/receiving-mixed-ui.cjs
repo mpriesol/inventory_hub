@@ -16,6 +16,9 @@ const React = require('react'); const { act } = React; const { createRoot } = re
 const { MemoryRouter, Routes, Route, useLocation } = require('react-router-dom');
 const i18n = require('../src/i18n/index.ts').default;
 const { MixedReceivingPage } = require('../src/pages/MixedReceivingPage.tsx');
+const { setHubUser } = require('../src/api/access.ts');
+const account = id => ({ id, username: 'fixture-' + id, display_name: 'Fixture', role: 'operator', active: true });
+setHubUser(account(31));
 const { BarcodeCamera } = require('../src/components/BarcodeCamera.tsx');
 const root = createRoot(document.getElementById('root'));
 const tick = () => new Promise(resolve => setTimeout(resolve, 8));
@@ -23,6 +26,7 @@ const find = id => document.querySelector(`[data-testid="${id}"]`);
 const response = (value, status = 200) => ({ ok: status < 400, status, statusText: status === 200 ? 'OK' : 'Conflict',
   headers: { get: () => 'application/json' }, text: async () => JSON.stringify(value), json: async () => value });
 const id = 'c40e9329-dfed-420b-b28c-3c26f95712b5';
+const otherBatch = 'c40e9329-dfed-420b-b28c-3c26f95712b6';
 const sourceLine = '2:' + 'a'.repeat(64);
 let scans = [], posted = 0, status = 'open', requests = [], failAck = false, malformedAck = false, loseFinalize = false, needsChoice = false, uploadCount = 0, blocked = false, loseManual = false, loseArchive = false, archiveCount = 0, openDrafts = [], archived = false, chosenWarehouse = 'main';
 const seen = new Map(), mutations = new Map();
@@ -50,6 +54,7 @@ global.fetch = async (path, options = {}) => {
   if (path === '/api/receiving/batches?status=completed') return response({ batches: [{id, total_qty:'3',warehouse_code:'main',created_at:'2026-11-16T12:00:00Z'}] });
   if (path === '/api/receiving/batches' && options.method === 'POST') { chosenWarehouse = JSON.parse(options.body).warehouse_code; return response(summary()); }
   if (path === `/api/receiving/batches/${id}`) return response(summary());
+  if (path === `/api/receiving/batches/${otherBatch}`) return response({ ...summary(), id: otherBatch, warehouse_code: 'secondary', warehouse_name: 'Secondary' });
   if (path.endsWith('/preview')) return response({ ...summary(), preview_hash: 'a'.repeat(64) });
   if (path === '/api/invoices/upload') { uploadCount++; return response({ id:uploadCount+1, invoice_number:'INV-'+(uploadCount+1), supplier_code:'fixture', processing:{status:'complete',parsed_lines:1,stored_lines:1,receiving_ready:true,issues:[],missing_fields:[]} }); }
   if (path.endsWith('/manual-product?code=5901234123457')) return response({ detail: {
@@ -148,6 +153,10 @@ async function scan(code) {
   failAck = true; await scan('FIRST');
   assert(find('mixed-retry-scan')); assert(find('mixed-preview').disabled);
   const uncertainRequest = requests.at(-1);
+  await act(async () => { setHubUser(account(42)); await tick(); });
+  assert(!find('mixed-retry-scan'), 'Another account cannot replay the first operator’s uncertain scan');
+  await act(async () => { setHubUser(account(31)); await tick(); });
+  assert(find('mixed-retry-scan'));
   await mount('/receiving?batch=' + id); await click('mixed-retry-scan');
   assert.deepEqual(requests.at(-1), uncertainRequest, 'Reload retries the original payload and UUID');
   assert.equal(scans.length, 4, 'Retry cannot add another piece');
@@ -197,7 +206,14 @@ async function scan(code) {
   assert.equal(find('create-ean').value, '5901234123457', 'Existing stock-card form carries the scanned barcode');
   assert(find('mixed-code').disabled); assert.equal(scans.length, beforeCard);
   await act(async () => { document.querySelector('.product-editor-create > button:last-of-type').click(); await tick(); });
-  await scan('MANUAL'); await click('mixed-manual-open');
+  await scan('MANUAL'); await scan('FIRST');
+  assert(find('mixed-missing-invoice').textContent.includes('5901234123457'), 'A successful scan does not discard earlier unresolved pieces');
+  assert(find('mixed-preview').disabled);
+  await mount('/receiving?batch=' + id);
+  assert(find('mixed-missing-invoice').textContent.includes('5901234123457'), 'Reload keeps unresolved scans in order');
+  await click('mixed-skip-unassigned');
+  assert(find('mixed-missing-invoice').textContent.includes('MANUAL'));
+  await click('mixed-manual-open');
   assert(find('mixed-manual-form')); assert(find('mixed-manual-confirm').disabled,'Manual reason is required');
   await act(async()=>{const input=find('mixed-manual-reason');Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(input,'Delivery without invoice');input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));await tick();});
   const beforeStorageFailure=requests.length, originalStorage=dom.window.Storage.prototype.setItem;
@@ -206,7 +222,11 @@ async function scan(code) {
   dom.window.Storage.prototype.setItem=originalStorage;
   loseManual=true; await click('mixed-manual-confirm'); const manualRequest=requests.at(-1); const manualCount=scans.length;
   assert.equal(manualRequest.unit_cost,null,'Unknown cost remains null'); assert.equal(manualRequest.confirmed_without_invoice,true);
-  assert(find('mixed-retry-operation')); await mount('/receiving?batch='+id); await click('mixed-retry-operation');
+  assert(find('mixed-retry-operation'));
+  await act(async () => { setHubUser(account(42)); await tick(); });
+  assert(!find('mixed-retry-operation'), 'The other account cannot retry a manual exception');
+  await act(async () => { setHubUser(account(31)); await tick(); });
+  await mount('/receiving?batch='+id); await click('mixed-retry-operation');
   assert.deepEqual(requests.at(-1),manualRequest); assert.equal(scans.length,manualCount,'Manual retry cannot duplicate the physical item');
   assert.equal(posted,0,'Manual staging does not post stock');
   await click('mixed-preview');
@@ -232,6 +252,30 @@ async function scan(code) {
   await click('mixed-history'); assert(find('mixed-history-list')); assert.equal(location.pathname,'/receiving','Viewing receipt history retains receiving context');
   archived=true; await mount('/receiving?batch='+id); assert(!find('mixed-code')); assert(!find('mixed-confirm')); assert(!find('mixed-atomer'));
   assert(document.body.textContent.includes(i18n.t('receiving.mixed.archivedReceipt')),'An archived draft is not called a completed physical receipt'); archived=false;
+
+  await mount('/receiving?batch=' + id);
+  await scan('MANUAL');
+  openDrafts = [{id, total_qty:'0', scan_count:0,warehouse_code:'main',created_at:'2026-11-16T12:00:00Z'}];
+  await mount();
+  assert(!find('mixed-remove-batch'), 'Own unresolved scans protect the empty draft in the list');
+  await act(async () => { setHubUser(account(42)); await tick(); });
+  assert(find('mixed-remove-batch'), 'Another operator cannot see this tab’s earlier rejected scans');
+  await mount('/receiving?batch=' + id);
+  assert(!find('mixed-missing-invoice'));
+  await act(async () => { setHubUser(account(31)); await tick(); });
+  assert(find('mixed-missing-invoice').textContent.includes('MANUAL'), 'The original account can recover its scan');
+  await mount('/receiving?batch=' + otherBatch);
+  assert(!find('mixed-missing-invoice'), 'A different warehouse receipt cannot inherit the scan');
+  archived = true; openDrafts = [];
+  await mount();
+  assert(document.querySelector('a[href="/receiving?batch=' + id + '"]'), 'An archived batch with local scans is still discoverable');
+  await mount('/receiving?batch=' + id);
+  assert(find('mixed-unassigned-closed').textContent.includes('MANUAL'));
+  assert(!find('mixed-manual-open')); assert(!find('mixed-confirm'));
+  const beforeDismiss = requests.length;
+  await act(async () => { find('mixed-unassigned-closed').querySelector('button').click(); await tick(); });
+  assert(!find('mixed-unassigned-closed')); assert.equal(requests.length, beforeDismiss, 'Local cleanup does not mutate the closed receipt');
+  archived = false;
 
   // The camera reports a usable fallback without requesting an insecure media stream.
   await act(async () => { root.render(React.createElement(BarcodeCamera, { onScan: () => { throw new Error('No scan expected'); } })); await tick(); });

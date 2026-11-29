@@ -13,12 +13,14 @@ from sqlalchemy.orm import aliased
 
 from inventory_hub import config_io
 from inventory_hub.database import get_session_context
-from inventory_hub.db_models import Product, Shop, Supplier, SupplierProduct, SupplierFeed
-from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct
+from inventory_hub.db_models import Product, Shop, Supplier, SupplierProduct, SupplierFeed, Warehouse
+from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct, StockBalance
+from inventory_hub.order_stock_models import OrderStockPolicy
 from inventory_hub.product_editor_models import ProductEditorPublication
 from inventory_hub.services import product_publication as publication, product_editor as editor
 from inventory_hub.services import product_publication_source as transport
 from inventory_hub.services import supplier_availability as availability
+from inventory_hub.services.stock_evidence import physical_stock_evidence
 from inventory_hub.services.catalog import CatalogError
 from inventory_hub.supplier_availability_models import SupplierAvailabilityObservation, SupplierAvailabilitySettings
 from inventory_hub.supplier_availability_delivery_models import SupplierAvailabilityDelivery as Delivery
@@ -75,6 +77,19 @@ def _available_alternative():
         ).correlate(Product, Supplier)
 
 
+def _confirmed_local_stock(product_id, shop_id):
+    """A boolean only with physical evidence in this shop's selected warehouse."""
+    free = StockBalance.qty_on_hand - StockBalance.qty_reserved - StockBalance.qty_quarantined
+    return (select(free > 0).select_from(StockBalance)
+        .join(OrderStockPolicy, OrderStockPolicy.warehouse_id == StockBalance.warehouse_id)
+        .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
+        .where(OrderStockPolicy.shop_id == shop_id, StockBalance.product_id == product_id,
+               Warehouse.is_active.is_(True), free >= 0, StockBalance.qty_quarantined >= 0,
+               *(q == func.trunc(q) for q in (StockBalance.qty_on_hand, StockBalance.qty_reserved, StockBalance.qty_quarantined)),
+               physical_stock_evidence())
+        .correlate(Product, Shop).scalar_subquery())
+
+
 def _context(policy, cfg, fingerprint, supplier):
     """SQL value compared before any remote read; feed timestamps/counts excluded."""
     values = {'supplier': Supplier.code, 'supplier_sku': SupplierProduct.supplier_sku,
@@ -98,7 +113,11 @@ def _context(policy, cfg, fingerprint, supplier):
                     (effective.is_not(None), 'unquantified'), else_=None)
         extra = case((rule == 'zero', _json_object({'stock_rule': 'zero', 'alternative_available': _available_alternative()})),
                      (rule.is_not(None), _json_object({'stock_rule': rule})), else_=_json_object({}))
-        missing = missing.op('||')(extra)
+        local_stock = _confirmed_local_stock(Product.id, Shop.id)
+        local = case((local_stock.is_(True), _json_object({'local_stock': True})),
+                     (Delivery.confirmed['local_stock_label'].astext.is_not(None) & local_stock.is_(None),
+                      _json_object({'local_stock_unknown': True})), else_=_json_object({}))
+        missing = missing.op('||')(extra).op('||')(local)
     mapping = aliased(ShopProduct)
     scope = (mapping.product_id == Product.id, mapping.shop_id == Shop.id)
     shared = exists(select(mapping.id).where(*scope,
@@ -131,6 +150,8 @@ async def _remember(db, record):
         delivery.confirmed = deepcopy(context)
         if record.document.get('visibility_restore'):
             delivery.confirmed['visibility_restore'] = deepcopy(record.document['visibility_restore'])
+        if record.document.get('local_stock_label'):
+            delivery.confirmed['local_stock_label'] = deepcopy(record.document['local_stock_label'])
         delivery.confirmed_label = record.document.get('after', {}).get('availability')
         delivery.confirmed_at = editor.now()
 
@@ -234,11 +255,12 @@ async def publication_status(db, supplier, offset=0, limit=50, state=None, error
         'external_read_enabled': False, 'external_write_enabled': False}
 
 
-def policies():
+def policies(*, read_only=False):
     result = []
     for path in sorted((config_io.DATA_ROOT / 'suppliers').glob('*/config.json')):
         try:
-            cfg = config_io.load_supplier(path.parent.name, write_back_on_load=False)
+            cfg = (config_io._norm_supplier(config_io._read_supplier_json(path)) if read_only
+                   else config_io.load_supplier(path.parent.name, write_back_on_load=False))
             policy = (cfg.get('adapter_settings') or {}).get('availability_publication') or {}
             if policy.get('enabled') is True:
                 result.append((path.parent.name, policy, cfg))
@@ -316,14 +338,16 @@ def visibility_patch(remote, archive, previous, fingerprint):
 
 
 def publication_label(remote, document, labels):
+    current = None if document.get('release_local_stock_label') else remote['leaf'].get('availability')
     missing = document.get('missing_policy')
     fallback = document.get('alternative_label') or (missing['label'] if missing else None)
     rule = document.get('stock_rule')
-    if fallback is None and rule:
+    if document.get('local_stock') is True:
+        fallback = 'SKLADOM'
+    elif fallback is None and rule:
         fallback = labels.get('unavailable') if rule == 'zero' else None
         fallback = fallback or labels.get('unknown', 'overíme')
-    return desired_label(remote['leaf'].get('stock'), document['supplier_available'], labels,
-                         remote['leaf'].get('availability'), fallback)
+    return desired_label(remote['leaf'].get('stock'), document['supplier_available'], labels, current, fallback)
 
 
 async def eligible_source(db, product_id, supplier, brands, sku=None):
@@ -360,6 +384,10 @@ async def validate(db, document, product_id):
     observed = await availability.source_observation(db, supplier, source.supplier_sku)
     if observed.get('last_error'):
         raise editor.EditorError('supplier_availability_feed_failed')
+    if supplier == 'northfinder':
+        local_stock = await db.scalar(select(_confirmed_local_stock(product_id, Shop.id)).where(Shop.code == policy['shop_code']))
+        if local_stock is not document.get('local_stock'):
+            raise editor.EditorError('supplier_availability_publication_stale')
     effective = observed['available'] if observed['fresh'] else None
     if effective is not document['supplier_available'] or observed.get('stock_rule') != document.get('stock_rule'):
         raise editor.EditorError('supplier_availability_publication_stale')
@@ -436,6 +464,27 @@ async def _reject_target(db, product_id, shop_id, supplier, sku, run_id, policy,
     return True
 
 
+def policy_targets(statement, supplier, policy, configured):
+    """The same locally eligible mapped leaves for the operator preview and worker."""
+    linked = exists(select(ProductSupplySource.id).where(ProductSupplySource.product_id == Product.id,
+        ProductSupplySource.supplier_product_id == SupplierProduct.id,
+        ProductSupplySource.is_active.is_(True), ProductSupplySource.orderable.is_(True)))
+    return (statement.select_from(Product)
+        .join(ShopProduct, ShopProduct.product_id == Product.id).join(Shop, Shop.id == ShopProduct.shop_id)
+        .join(SupplierProduct, linked).join(Supplier, Supplier.id == SupplierProduct.supplier_id)
+        .join(SupplierAvailabilitySettings, SupplierAvailabilitySettings.supplier_id == Supplier.id)
+        .join(SupplierAvailabilityObservation, (SupplierAvailabilityObservation.supplier_id == Supplier.id) &
+              (SupplierAvailabilityObservation.supplier_sku == SupplierProduct.supplier_sku))
+        .where(SupplierProduct.id == _selected_source(configured),
+            Supplier.is_active.is_(True), func.upper(SupplierProduct.brand).in_(policy['brands']),
+            Supplier.code == supplier, Shop.code == policy['shop_code'], Shop.is_active.is_(True),
+            ShopProduct.is_listed.is_(True), SupplierAvailabilitySettings.enabled.is_(True),
+            ShopProduct.native_id.op('~')('^[1-9][0-9]{0,19}$'),
+            Product.item_type == "stock", Product.stock_unit != "m", SupplierAvailabilitySettings.last_error.is_(None),
+            or_(SupplierProduct.is_active.is_(True), _missing(SupplierAvailabilityObservation, SupplierAvailabilitySettings)),
+            SupplierProduct.is_discontinued.is_(False)))
+
+
 async def cycle():
     configured = policies()
     if not configured:
@@ -468,10 +517,6 @@ async def cycle():
         async with get_session_context() as db:
             # Process one bounded batch of exact mapped leaves per tick. Prior
             # attempts for this observation, including rejections, are not loops.
-            linked = exists(select(ProductSupplySource.id).where(ProductSupplySource.product_id == Product.id,
-                    ProductSupplySource.supplier_product_id == SupplierProduct.id,
-                    ProductSupplySource.is_active.is_(True), ProductSupplySource.orderable.is_(True)))
-            selected_source = _selected_source(configured)
             try:
                 fingerprint = publication.fingerprint(policy['shop_code'])
             except editor.EditorError:
@@ -480,23 +525,11 @@ async def cycle():
             fenced = exists(select(ProductEditorPublication.id).where(
                 ProductEditorPublication.product_id == Product.id, ProductEditorPublication.shop_id == Shop.id,
                 ProductEditorPublication.state.in_(('sending', 'uncertain'))))
-            candidates = (await db.execute(select(Product.id, Shop.id, SupplierProduct.supplier_sku, SupplierProduct.brand,
-                    SupplierAvailabilityObservation.run_id, context).select_from(Product)
-                .join(ShopProduct, ShopProduct.product_id == Product.id).join(Shop, Shop.id == ShopProduct.shop_id)
-                .join(SupplierProduct, linked).join(Supplier, Supplier.id == SupplierProduct.supplier_id)
-                .join(SupplierAvailabilitySettings, SupplierAvailabilitySettings.supplier_id == Supplier.id)
-                .join(SupplierAvailabilityObservation, (SupplierAvailabilityObservation.supplier_id == Supplier.id) &
-                      (SupplierAvailabilityObservation.supplier_sku == SupplierProduct.supplier_sku))
+            candidates = (await db.execute(policy_targets(select(Product.id, Shop.id, SupplierProduct.supplier_sku,
+                    SupplierProduct.brand, SupplierAvailabilityObservation.run_id, context), supplier, policy, configured)
                 .outerjoin(Delivery, (Delivery.product_id == Product.id) & (Delivery.shop_id == Shop.id))
-                .where(or_(Delivery.product_id.is_(None), Delivery.desired.is_distinct_from(context), Delivery.retry_at <= editor.now()),
-                    ~fenced, SupplierProduct.id == selected_source,
-                    Supplier.is_active.is_(True), func.upper(SupplierProduct.brand).in_(policy['brands']), Supplier.code == supplier, Shop.code == policy['shop_code'], Shop.is_active.is_(True),
-                    ShopProduct.is_listed.is_(True), SupplierAvailabilitySettings.enabled.is_(True),
-                    ShopProduct.native_id.op('~')('^[1-9][0-9]{0,19}$'),
-                    Product.item_type == "stock", Product.stock_unit != "m",
-                    SupplierAvailabilitySettings.last_error.is_(None),
-                    or_(SupplierProduct.is_active.is_(True), _missing(SupplierAvailabilityObservation, SupplierAvailabilitySettings)),
-                    SupplierProduct.is_discontinued.is_(False))
+                .where(or_(Delivery.product_id.is_(None), Delivery.desired.is_distinct_from(context),
+                           Delivery.retry_at <= editor.now()), ~fenced)
                 .distinct().order_by(Product.id).limit(20))).all()
             contexts, rejected = [], False
             for product_id, shop_id, sku, brand, run_id, desired_context in candidates:
@@ -548,6 +581,8 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
         'error': 'supplier_availability_preparing'}
     if desired_context is not None:
         document['delivery_context'] = desired_context
+    if supplier == 'northfinder':
+        document['local_stock'] = await db.scalar(select(_confirmed_local_stock(product_id, shop_id)))
     observation = await availability.source_observation(db, supplier, sku)
     document['supplier_available'] = observation['available'] if observation['fresh'] else None
     if observation.get('stock_rule'):
@@ -559,6 +594,7 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
         document['alternative_label'] = alternative_label(row.get('supplier_availability') or {}, supplier)
     prior = await db.get(Delivery, (product_id, shop_id))
     restore = (prior.confirmed or {}).get('visibility_restore') if prior else None
+    owned_label = (prior.confirmed or {}).get('local_stock_label') if prior and supplier == 'northfinder' else None
     identifier = str(uuid4())
     record = ProductEditorPublication(id=identifier, product_id=product_id, shop_id=shop_id, state='rejected', document=document)
     # Durable diagnostics for read/validation failures; no sending claim yet.
@@ -576,7 +612,8 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
     await db.commit()
     failure_stage = 'local_validation'
     try:
-        if desired_context is not None and (desired_context['available'] is not document['supplier_available']
+        if desired_context is not None and ((desired_context.get('local_stock') is True) != (document.get('local_stock') is True)
+                or desired_context['available'] is not document['supplier_available']
                 or desired_context.get('stock_rule') != document.get('stock_rule')):
             raise editor.EditorError('supplier_availability_publication_stale')
         await validate(db, document, product_id)
@@ -590,6 +627,15 @@ async def _prepare_and_send(db, product_id, shop_id, supplier, sku, run_id, poli
         actual_id = remote['identity']['variant_id'] if identity['variant_code'] else remote['identity']['product_id']
         if not shop['mapping']['external_id'] or str(actual_id) != str(shop['mapping']['external_id']):
             raise editor.EditorError('product_publication_identity_changed')
+        if supplier == 'northfinder':
+            binding = {'identity': remote['identity'], 'fingerprint': fingerprint}
+            currently_in_stock = str(remote['leaf'].get('availability') or '').strip().casefold() == 'skladom'
+            owns_current = owned_label == binding and currently_in_stock
+            if owns_current and document['local_stock'] is False:
+                document['release_local_stock_label'] = True
+            elif owns_current or (document['local_stock'] is True and not currently_in_stock and
+                    int(transport.source._quantity(remote['leaf'].get('stock'))) == 0):
+                document['local_stock_label'] = binding
         desired = publication_label(remote, document, (cfg.get('adapter_settings') or {}).get('availability') or {})
         if desired is None:
             raise editor.EditorError('supplier_availability_publication_stale')

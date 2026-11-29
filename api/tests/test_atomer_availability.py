@@ -96,6 +96,46 @@ class AtomerAvailabilitySourceTests(unittest.TestCase):
             (False, "overíme"),
         )
 
+    def test_only_dedicated_basic_credentials_can_read_one_exact_daily_route(self):
+        from unittest.mock import AsyncMock, patch
+        from types import SimpleNamespace
+        from pydantic import SecretStr
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from inventory_hub.database import get_session
+        from inventory_hub.routers import auth, atomer_availability as routes
+        from inventory_hub.services import atomer_daily_feed as feed
+        from inventory_hub.settings import settings
+        import hashlib
+
+        app = FastAPI()
+        auth.install(app)
+        app.include_router(routes.feed_router)
+        app.include_router(routes.router)
+        async def database():
+            yield SimpleNamespace()
+        app.dependency_overrides[get_session] = database
+        returned = (b"scoped feed", "atomer-northfinder-dostupnost.csv", "f" * 64)
+        with TestClient(app) as client, patch.object(settings, "USE_POSTGRES", False), \
+                patch.object(settings, "AI_CONTENT_ACCESS_TOKEN", SecretStr("synthetic-operator-" + "a" * 40)), \
+                patch.object(feed, "download", AsyncMock(return_value=returned)) as download:
+            for path in (feed.FEED_PATH, feed.FEED_PATH + "/extra", "/atomer-availability/options"):
+                self.assertEqual(client.get(path).status_code, 401)
+            self.assertEqual(client.get(feed.FEED_PATH, headers={"Authorization": "Bearer synthetic"}).status_code, 401)
+            self.assertEqual(client.get(feed.FEED_PATH, auth=("different", "x"*64)).status_code, 401)
+            self.assertEqual(client.get(feed.FEED_PATH, auth=("northfinder", "short")).status_code, 401)
+            download.assert_not_awaited()
+            credential = "x"*64
+            response = client.get(feed.FEED_PATH, auth=("northfinder", credential))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.content, returned[0])
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertEqual(download.await_args.args[1], hashlib.sha256(credential.encode()).hexdigest())
+            for path in ("/atomer-availability/options", "/atomer-availability/runs", "/shops", "/atomer-feeds"):
+                self.assertEqual(client.get(path, auth=("northfinder", credential)).status_code, 401)
+            self.assertEqual(client.post("/atomer-availability/northfinder-feed/access",
+                auth=("northfinder", credential), json={"expected_revision": 0, "enabled": True}).status_code, 401)
+
     def test_receipt_quantities_reject_duplicate_stock_identity_and_unconfirmed_or_blocked_rows(self):
         _, catalog = source.parse_buyers(buyers(
             {"PRODUCT_ID": "A"}, {"PRODUCT_ID": "B"}, {"PRODUCT_ID": "C"}, {"PRODUCT_ID": "D"}))

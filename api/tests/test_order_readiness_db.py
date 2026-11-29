@@ -37,7 +37,7 @@ class OrderReadinessDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await connection.execute((root / "001_schema.sql").read_text())
             await connection.execute("CREATE TYPE payment_status AS ENUM ('unpaid','partial','paid')")
             for filename in ("002_invoice_management.sql", "007_order_stock.sql", "008_order_collection.sql",
-                             "009_stock_automation.sql", "035_order_webhooks.sql"):
+                             "009_stock_automation.sql", "035_order_webhooks.sql", "065_order_collection_window_evidence.sql"):
                 await connection.execute((root / filename).read_text())
         finally:
             await connection.close()

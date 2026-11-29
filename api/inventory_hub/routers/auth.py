@@ -21,6 +21,8 @@ PUBLIC_ENDPOINTS = frozenset({
     ('GET', '/health'), ('HEAD', '/health'),
     ('GET', '/auth/session'), ('POST', '/auth/login'),
     ('POST', '/auth/logout'), ('POST', '/auth/token-session'),
+    # This exact GET checks its own read-only downstream Basic credential.
+    ('GET', '/atomer-feeds/northfinder/availability.csv'),
     # Each exact delivery route verifies its own shop-scoped Basic credential.
     ('POST', '/webhooks/upgates/orders/create'),
     ('POST', '/webhooks/upgates/orders/update'),

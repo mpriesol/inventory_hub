@@ -116,3 +116,9 @@ API. Both settings forms and the card freeze their request in account-scoped
 session storage before sending; after reopening, read the stored result before
 retrying the same request. Atomer uses the same transactional service when
 exporting reviewed persistent choices, rather than a separate Atomer card store.
+
+### Prenos dostupnosti pred spustením množstiev
+
+Na karte Northfinder v **Nastavenia → Dostupnosti a prenos zásob** otvor náhľad dostupností pre BIKETREK. Počty vychádzajú z rovnakého výberu dodávateľských ponúk a natívnych mapovaní ako pracovná úloha. Ukazujú počet kandidátov v Hube. Koľko hodnôt sa v e-shope zmení, závisí od jeho aktuálneho stavu. Administrátor môže profil zapnúť alebo vypnúť. Ovládanie mení jedinú položku dodávateľskej konfigurácie a zachováva jej históriu. Vypnutie zastaví nové odosielanie, rozoslaný zápis môže dobehnúť.
+
+Načítanie náhľadu používa `GET /api/supplier-availability/{supplier}/publication/preview?shop_code=biketrek&brand=NORTHFINDER`. Každá ďalšia značka má vlastný parameter `brand`. Uloženie cez `PUT /api/supplier-availability/{supplier}/publication` vyžaduje potvrdenie a `expected_preview` z aktuálneho náhľadu. Pri zmene výberu alebo profilu treba náhľad obnoviť. Nastavuje sa existujúce `adapter_settings.availability_publication`. E-shopový profil na tejto karte neposiela počty kusov ani neaktivuje odpočty objednávok. Pre skutočné množstvá sa osobitne spúšťa pravidelný skladový prenos po zosúladení počiatočných stavov.

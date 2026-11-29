@@ -57,3 +57,30 @@ export const getSupplierObservation = (supplier: string, sku: string, signal?: A
 
 export const getSupplierFeedFailures = (supplier: string, runId: number, offset = 0, signal?: AbortSignal) =>
   hubRequest<SupplierFeedFailures>(`${base}/${encodeURIComponent(supplier)}/runs/${runId}/failures?offset=${offset}&limit=50`, undefined, signal);
+
+export interface SupplierPublicationPreview {
+  supplier: string; shop_code: string; brands: string[]; enabled: boolean;
+  card_count: number; simple_count: number; variant_count: number; blockers: string[]; preview_token: string;
+}
+async function readPublicationResponse(result: Promise<SupplierPublicationPreview>, supplier: string, shop: string, brands: string[]) {
+  const value = await result;
+  const counts = [value?.card_count, value?.simple_count, value?.variant_count];
+  if (!value || value.supplier !== supplier || value.shop_code !== shop
+      || !Array.isArray(value.brands) || value.brands.length !== brands.length || !brands.every(brand => value.brands.includes(brand))
+      || typeof value.enabled !== 'boolean' || !Array.isArray(value.blockers) || value.blockers.some(code => typeof code !== 'string')
+      || !counts.every(count => Number.isSafeInteger(count) && count >= 0) || typeof value.preview_token !== 'string' || !value.preview_token) {
+    throw new Error('Invalid supplier publication preview');
+  }
+  return value;
+}
+export function previewSupplierPublication(supplier: string, shop: string, brands: string[], signal?: AbortSignal) {
+  const params = new URLSearchParams({ shop_code: shop });
+  brands.forEach(brand => params.append('brand', brand));
+  return readPublicationResponse(hubRequest<SupplierPublicationPreview>(
+    `${base}/${encodeURIComponent(supplier)}/publication/preview?${params}`, undefined, signal), supplier, shop, brands);
+}
+export function setSupplierPublication(preview: SupplierPublicationPreview, enabled: boolean) {
+  const body = { shop_code: preview.shop_code, brands: preview.brands, enabled, expected_preview: preview.preview_token, confirmed: true };
+  return readPublicationResponse(hubRequest<SupplierPublicationPreview>(
+    `${base}/${encodeURIComponent(preview.supplier)}/publication`, body, undefined, 'PUT'), preview.supplier, preview.shop_code, preview.brands);
+}

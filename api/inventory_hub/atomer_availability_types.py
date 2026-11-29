@@ -99,6 +99,11 @@ class ExportInput(Input):
         return value
 
 
+class FeedAccessInput(Input):
+    expected_revision: StrictInt = Field(ge=0)
+    enabled: StrictBool
+
+
 class ReceiptQuantityInput(Input):
     expected_revision: StrictInt = Field(ge=1)
     orders_reconciled: StrictBool

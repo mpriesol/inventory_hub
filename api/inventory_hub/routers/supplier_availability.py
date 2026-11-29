@@ -8,10 +8,10 @@ from inventory_hub.access import admin_access, operator_access
 from inventory_hub.database import get_session
 from inventory_hub.routers.stock_settings import NoStoreRoute
 from inventory_hub.services import supplier_availability as service
-from inventory_hub.services import supplier_links
+from inventory_hub.services import supplier_links, supplier_publication_profile
 from inventory_hub.services.supplier_availability_source import AvailabilityError
 from inventory_hub.supplier_availability_types import (
-    SupplierAvailabilityInput, SupplierAvailabilityRunInput, SupplierLinkReconcileInput, SupplierAvailabilityRecheckInput,
+    SupplierPublicationProfileInput, SupplierAvailabilityInput, SupplierAvailabilityRunInput, SupplierLinkReconcileInput, SupplierAvailabilityRecheckInput,
     VerifiedSupplierLinksInput,
 )
 
@@ -55,6 +55,20 @@ async def run_failures(supplier: SupplierCode, run_id: Annotated[int, Path(gt=0)
 @router.post("/{supplier}/run", status_code=202)
 async def run(supplier: SupplierCode, payload: SupplierAvailabilityRunInput, db: AsyncSession = Depends(get_session)):
     return await _call(service.request_run(db, supplier, payload))
+
+
+@router.get("/{supplier}/publication/preview")
+async def preview_publication(supplier: SupplierCode,
+                              shop_code: Annotated[str, Query(pattern=r"^[a-z0-9][a-z0-9_-]{0,49}$")],
+                              brand: Annotated[list[str], Query(min_length=1, max_length=50)],
+                              db: AsyncSession = Depends(get_session)):
+    return await _call(supplier_publication_profile.preview(db, supplier, shop_code, brand))
+
+
+@router.put("/{supplier}/publication", dependencies=[Depends(admin_access)])
+async def configure_publication(supplier: SupplierCode, payload: SupplierPublicationProfileInput,
+                                db: AsyncSession = Depends(get_session)):
+    return await _call(supplier_publication_profile.configure(db, supplier, payload))
 
 
 @router.post("/{supplier}/publication/recheck", status_code=202)

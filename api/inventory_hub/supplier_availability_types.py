@@ -1,6 +1,7 @@
 """Strict settings: scheduling never grants authority over physical stock."""
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from inventory_hub.stock_publication_types import StockPublicationConfirmed
 
 
 DEFAULT_FRESHNESS_SECONDS = 172800
@@ -30,6 +31,14 @@ class SupplierAvailabilityInput(BaseModel):
 class SupplierAvailabilityRunInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     expected_revision: int = Field(ge=0)
+
+
+class SupplierPublicationProfileInput(StockPublicationConfirmed):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    shop_code: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,49}$")
+    brands: list[str] = Field(min_length=1, max_length=50)
+    enabled: bool
+    expected_preview: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class SupplierAvailabilityRecheckInput(BaseModel):

@@ -2,7 +2,11 @@ import { accessRevision, hubAccessToken, hubRequest, hubUpload } from './access'
 import { CatalogApiError } from './catalog';
 import { hubFetchInit } from './transport';
 
+export interface AtomerFeedAccess { enabled: boolean; revision: number; path: string }
+export interface AtomerIssuedFeedAccess extends AtomerFeedAccess { username?: string; password?: string }
+export const northfinderFeedPath = '/api/atomer-feeds/northfinder/availability.csv';
 export interface AtomerAvailabilityOptions {
+  northfinder_feed_access?: AtomerFeedAccess;
   revision: number; enabled: boolean; warehouse_code: string | null; source_configured: boolean;
   source_format: string | null; interval_seconds: number; last_started_at: string | null;
   last_completed_at: string | null; last_error: string | null; next_run_at: string | null;
@@ -71,6 +75,14 @@ function checkedRun(value: AtomerAvailabilityRun, id: string): AtomerAvailabilit
   return value;
 }
 export const getAtomerAvailabilityOptions = (signal?: AbortSignal) => hubRequest<AtomerAvailabilityOptions>(`${base}/options`, undefined, signal);
+export async function changeNorthfinderFeedAccess(expectedRevision: number, enabled: boolean) {
+  const value = await hubRequest<AtomerIssuedFeedAccess>(`${base}/northfinder-feed/access`, { expected_revision: expectedRevision, enabled });
+  if (value?.enabled !== enabled || value.path !== northfinderFeedPath || !Number.isSafeInteger(value.revision)
+      || value.revision <= expectedRevision || enabled && (typeof value.password !== 'string' || !value.password || typeof value.username !== 'string' || !value.username)) {
+    throw new CatalogApiError('atomer_availability_response_invalid', 'Unconfirmed feed access');
+  }
+  return value;
+}
 export const saveAtomerAvailabilityOptions = (body: AtomerAvailabilityConfigure) => hubRequest<AtomerAvailabilityOptions>(`${base}/configure`, body);
 export function uploadAtomerAvailabilityAdmin(file: File, complete: boolean) {
   const body = new FormData(); body.append('file', file); body.append('complete', String(complete));

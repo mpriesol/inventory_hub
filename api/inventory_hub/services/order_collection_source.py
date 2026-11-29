@@ -25,6 +25,16 @@ class CollectionSourceError(SourceError):
         self.retry_after = retry_after
 
 
+class WindowError(CollectionSourceError):
+    """Only already validated time values may leave a rejected order page."""
+    def __init__(self, field, source_time):
+        reason = 'created_window' if field == 'creation_time' else 'updated_window'
+        super().__init__(f'order_collection_invalid_response_{reason}')
+        stamp = datetime.fromisoformat(source_time.strip().replace('Z', '+00:00'))
+        self.window_evidence = {'field': field, 'source_time': stamp.isoformat(),
+                                'source_utc': stamp.astimezone(timezone.utc).isoformat()}
+
+
 def _invalid(reason: str) -> CollectionSourceError:
     # Callers supply fixed categories only, never source values or exceptions.
     return CollectionSourceError(f"order_collection_invalid_response_{reason}")
@@ -101,11 +111,11 @@ def _entry(raw, *, created_from: datetime, changed_from: datetime, created_to: d
         raise _invalid("identity") from None
     created_at, updated_at = datetime.fromisoformat(created), datetime.fromisoformat(updated)
     if not created_from <= created_at <= created_to:
-        raise _invalid("created_window")
+        raise WindowError('creation_time', raw['creation_time'])
     if updated_at < created_at:
         raise _invalid("update_before_creation")
     if updated_at < changed_from:
-        raise _invalid("updated_window")
+        raise WindowError('last_update_time', raw['last_update_time'])
     # Deletion membership is established by the query. GET order objects do
     # not promise a deletion flag, but an explicitly contradictory flag is bad.
     for field in ("deleted_yn", "deleted"):
@@ -178,5 +188,12 @@ async def load_changed_page(shop_code: str, *, created_from: datetime, changed_f
     # Validate every row against precisely the transmitted envelope. Keep its
     # boundary overlap so page/item counts and cross-page checks remain exact;
     # save_entries still compares original timestamps with the exact cutover.
-    return _normalize_page(payload, created_from=wire_created_from, changed_from=wire_changed_from,
-                           created_to=wire_created_to, page=page, deleted=deleted)
+    try:
+        return _normalize_page(payload, created_from=wire_created_from, changed_from=wire_changed_from,
+                               created_to=wire_created_to, page=page, deleted=deleted)
+    except WindowError as error:
+        # Keep only the date bounds and bounded page/scope for this fixed endpoint.
+        # A future identifying query parameter must never enter the run history.
+        error.window_evidence['query'] = {key: params[key] for key in ('creation_time_from', 'creation_time_to',
+            'last_update_time_from', 'page', 'order_by', 'order_dir', 'deleted_yn') if key in params}
+        raise

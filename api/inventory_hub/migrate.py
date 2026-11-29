@@ -68,6 +68,8 @@ MIGRATIONS = (
     "supplier_preorders_migrate",     # 061; supplier preorders and invoice links
     "invoice_document_facts_migrate", # 062; source document and pricing facts
     "stock_sync_supplier_scope_migrate", # 063; optional per-supplier authority
+    "atomer_feed_access_migrate",        # 064; no credential enabled by default
+    "order_collection_window_evidence_migrate", # 065; sanitized timestamp diagnostics
 )
 
 

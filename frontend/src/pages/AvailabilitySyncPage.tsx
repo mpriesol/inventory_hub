@@ -6,8 +6,8 @@ import { Button } from '../components/ui/Button.new';
 import { ActionScope } from '../components/ui/ActionScope';
 import { HelpHint } from '../components/ui/HelpHint';
 import { getUpgatesCapacity, UpgatesCapacity } from '../api/upgatesCapacity';
-import { accessRevision, hubUnlocked, subscribeAccess, unlockHub } from '../api/access';
-import { getSupplierAvailability, getSupplierFeedFailures, SupplierFeedRun, SupplierFeedFailures, reconcileSupplierLinks, runSupplierAvailability, saveSupplierAvailability, SupplierAvailabilitySettings, SupplierLinkIssue, supplierAvailabilityErrorCode, type MissingVisibility } from '../api/supplierAvailability';
+import { accessRevision, hubUser, hubUnlocked, subscribeAccess, unlockHub } from '../api/access';
+import { getSupplierAvailability, getSupplierFeedFailures, SupplierFeedRun, SupplierFeedFailures, reconcileSupplierLinks, runSupplierAvailability, saveSupplierAvailability, SupplierAvailabilitySettings, SupplierLinkIssue, supplierAvailabilityErrorCode, type MissingVisibility, previewSupplierPublication, setSupplierPublication, type SupplierPublicationPreview } from '../api/supplierAvailability';
 import { listAvailabilityOptions } from '../api/catalogs';
 import { getStockSyncOptions, getStockSyncRun, resolveStockSyncItem, runStockSync, saveStockSyncSettings, saveStockSyncWarehouse,
   STOCK_SYNC_FIELDS, StockSyncField, StockSyncOptions, StockSyncRunDetail, StockSyncValues, StockSyncResolution, StockSyncItem } from '../api/stockSync';
@@ -72,6 +72,49 @@ function SupplierRunResult({ supplier, run }: { supplier: string; run: SupplierF
           </>}
         </div>}
       </>}
+    </>}
+  </section>;
+}
+
+function SupplierPublication({ supplier, shop, brands }: { supplier: string; shop: string; brands: string[] }) {
+  const { t } = useTranslation();
+  const operation = useOperation();
+  const [preview, setPreview] = useState<SupplierPublicationPreview | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const operator = hubUser()?.role === 'operator';
+  const text = (key: string) => t(`availabilitySync.supplierPublication.${key}`);
+  const toggleAllowed = preview && (preview.enabled || !preview.blockers.length);
+  function load() {
+    setConfirmed(false); setPreview(null);
+    void operation.run(false, signal => previewSupplierPublication(supplier, shop, brands, signal), value => {
+      setPreview(value); operation.recovered();
+    });
+  }
+  function apply() {
+    if (!preview || !toggleAllowed || !confirmed || operator || operation.uncertain || operation.busy) return;
+    setConfirmed(false);
+    void operation.run(true, () => setSupplierPublication(preview, !preview.enabled), value => {
+      setPreview(value); operation.recovered();
+    });
+  }
+  return <section className="availability-result" data-testid="supplier-publication">
+    <div className="opening-stock-actions"><h4>{t('availabilitySync.supplierPublication.title', {
+      shop: shop === 'biketrek' ? 'BIKETREK' : shop, brands: brands.join(', '),
+    })}</h4>
+      <Button variant="secondary" data-testid="supplier-publication-preview" disabled={operation.busy} onClick={load}>{text(preview ? 'refresh' : 'preview')}</Button>
+    </div>
+    <p>{text('scope')}</p>{operator && <p>{text('adminOnly')}</p>}
+    <Feedback error={operation.error} uncertain={operation.uncertain} />
+    {preview && !operation.uncertain && <>
+      <p role="status" data-testid="supplier-publication-status"><strong>{text(preview.enabled ? 'on' : 'off')}</strong></p>
+      <p>{t('availabilitySync.supplierPublication.counts', { cards: preview.card_count, simple: preview.simple_count, variants: preview.variant_count })}</p>
+      {!!preview.blockers.length && <ul>{preview.blockers.map(code => <li key={code}>{t(`availabilitySync.errors.${code}`, { defaultValue: code })}</li>)}</ul>}
+      {toggleAllowed && !operator && <><p>{text(preview.enabled ? 'disableHelp' : 'enableHelp')}</p>
+        <label className="opening-stock-confirmations"><input type="checkbox" data-testid="supplier-publication-confirm"
+          disabled={operation.busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> {text(preview.enabled ? 'confirmDisable' : 'confirmEnable')}</label>
+        <div className="opening-stock-actions"><Button data-testid="supplier-publication-apply" disabled={!confirmed || operation.busy} onClick={apply}>
+          {text(preview.enabled ? 'disable' : 'enable')}</Button>
+          <ActionScope effects={preview.enabled ? ['hub-write'] : ['hub-write', 'queued-upgates']} shop={shop} /></div></>}
     </>}
   </section>;
 }
@@ -149,6 +192,7 @@ function SupplierCard({ value, replace, onBusy, onLeaveBlocked, refreshVersion, 
     {status === 'unconfigured' && <p data-testid={id('setup-help')}>{t('availabilitySync.setupFirst')}</p>}
     {status === 'not_loaded' && !value.last_error && <p data-testid={id('load-help')}>{t('availabilitySync.loadFirst')}</p>}
     {status === 'configuration_error' && <p role="alert">{t('availabilitySync.configurationHelp')}</p>}
+    {value.supplier === 'northfinder' && <SupplierPublication supplier={value.supplier} shop="biketrek" brands={['NORTHFINDER']} />}
     {value.publication?.enabled && <p data-testid={id('publication')}>{t('availabilitySync.scopedPublication', { shop: value.publication.shop_code, brands: value.publication.brands.join(', '), completed: value.publication.counts?.completed || 0, uncertain: value.publication.counts?.uncertain || 0, rejected: value.publication.counts?.rejected || 0 })}</p>}
     {!manualOnly && <><p data-testid={id('automation')}>{t(value.enabled ? 'availabilitySync.autoEnabled' : 'availabilitySync.automaticOff', { hours: value.interval_seconds / 3600 })}<HelpHint label={t('availabilitySync.scheduleHelpLabel')}>{t(value.supplier === 'husky' ? 'husky.syncHelp' : 'availabilitySync.dailyChangesOnly')}</HelpHint></p></>}
     {value.latest_run && <><SupplierRunResult key={value.latest_run.id} supplier={value.supplier} run={value.latest_run} /><Link data-testid={id('logs')} to={`/settings/logs?supplier=${encodeURIComponent(value.supplier)}&run_id=${value.latest_run.id}`}>{t('operationLogs.viewRun')}</Link></>}

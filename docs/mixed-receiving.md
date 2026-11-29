@@ -20,6 +20,8 @@ Zoznam dokladov je vo [Faktúrach](invoice-archive.md). Tam je aj stav a odkaz n
 
 ### Výslovný príjem bez faktúry
 
+Pri rýchlom skenovaní sa každý kus bez vhodnej faktúry zobrazí medzi čakajúcimi skenmi. Ďalší úspešný sken ho neodstráni. Čakajúce skeny patria prihlásenému účtu a konkrétnej dávke v tejto karte prehliadača. Priradené skeny sú v databáze a zobrazia sa aj z iného zariadenia. Po nahratí faktúry sa znova vyhľadajú s pôvodnými UUID. Pred dokončením ich obsluha priradí, pridá ručne alebo výslovne vynechá jednotlivo. Zoznam príjmov zobrazí počet čakajúcich skenov a chráni koncept pred archiváciou z tejto karty. Ak bol príjem ukončený či archivovaný z iného zariadenia, odkaz v zozname ostáva dostupný na kontrolu a vyčistenie čakajúcich skenov bez pohybu zásob.
+
 Ak chýba aj skladová karta, po voľbe **Pridať bez faktúry** sa zobrazia presné zhody v aktívnych produktových katalógoch. Odkaz otvorí konkrétnu položku dodávateľa v ďalšej karte prehliadača a rozpracovaný príjem zostane otvorený. Kartu možno vytvoriť aj priamo cez spoločný formulár skladu. Formulár predvyplní overený EAN. Po uložení obsluha zvolí **Pridať bez faktúry**, Hub znova overí identitu a až potom navrhne ručný riadok.
 
 Ak faktúra chýba, obsluha môže výslovne potvrdiť **Pridať bez faktúry**, uviesť dôvod a prípadne doloženú nákupnú cenu v EUR bez DPH. Chýbajúca cena zostáva `NULL` s príznakom `unknown`; predbežná cena je `provisional`. Táto výnimka obchádza chýbajúci doklad, nie konflikt skladovej identity. Produkt musí mať jednoznačnú existujúcu fyzickú skladovú kartu, overenú spoločným resolverom podľa EAN alebo presného SKU. Množstvo je v základnej skladovej jednotke karty.

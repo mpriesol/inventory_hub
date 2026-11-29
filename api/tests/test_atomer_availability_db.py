@@ -59,7 +59,7 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
             )
             root = Path(__file__).resolve().parents[2] / "infra/db-init"
             for filename in ("015_stock_sync.sql", "025_stock_native.sql", "026_stock_delta.sql",
-                             "036_stock_sync_dirty.sql", "057_setting_catalogs.sql", "063_stock_sync_supplier_scope.sql"):
+                             "036_stock_sync_dirty.sql", "057_setting_catalogs.sql", "063_stock_sync_supplier_scope.sql", "064_atomer_feed_access.sql"):
                 await conn.execute((root / filename).read_text())
         finally:
             await conn.close()
@@ -141,6 +141,142 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 if balance
                 else None
             )
+
+    async def test_audited_zero_does_not_publish_unexplained_positive_or_override_quantity(self):
+        from inventory_hub.services import stock_adjustments, availability_catalog
+        from inventory_hub.stock_adjustment_types import StockAdjustmentApply, StockAdjustmentPreview
+        root = Path(__file__).resolve().parents[2] / "infra/db-init"
+        conn = await asyncpg.connect(fixture.TEST_URL)
+        try:
+            await conn.execute(f'SET search_path TO "{self.schema}"')
+            await conn.execute((root / "017_stock_adjustments.sql").read_text())
+        finally:
+            await conn.close()
+        async with self.sessions() as db:
+            preview = await stock_adjustments.preview(db, StockAdjustmentPreview(request_id=uuid4(), sku="RECEIPT-A",
+                warehouse_code="receipt-test", counted_quantity="0", counted_at=service.now(),
+                source_reference="Initial count", operator_name="Test", reason="Physical count"))
+            await stock_adjustments.apply(db, preview["id"], StockAdjustmentApply(preview_hash=preview["preview_hash"],
+                 confirmed=True, quantities_verified=True, costs_documented=True))
+            await db.commit()
+            balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == self.product_id))
+            balance.qty_on_hand = D(4)  # Simulate an unverified legacy edit with no post-cutover movement.
+            await db.commit()
+        async with self.sessions() as db:
+            for expected, has_override in (("overíme", False), ("do 5 dní", True)):
+                if has_override:
+                    await availability_catalog.apply_product_overrides(db, [{"product_id": self.product_id,
+                        "expected_revision": 0, "label": expected}], request_id=str(uuid4()), actor="user:7")
+                    await db.commit()
+                run = await db.get(Run, (await self.ready())["id"])
+                row = service.receipt_quantity_rows(run.document["rows"])[0]
+                self.assertEqual(row["proposed_availability"], expected)
+                self.assertIsNone(row["qty_available"])
+                self.assertEqual(row["receipt_quantity_status"], "blocked")
+                self.assertEqual(row["receipt_quantity_reason"], "stock_unconfirmed")
+
+    async def test_buyers_daily_updates_verified_visible_variant_without_parent_record(self):
+        from inventory_hub.db_models import Product
+        from inventory_hub.services import atomer_daily_feed as feed
+        await self.configure()
+        await self.stock()
+        async with self.sessions() as db:
+            (await db.get(Product, self.product_id)).brand = "Northfinder"
+            await db.commit()
+
+        async def preview(visible, *siblings):
+            ready = await self.ready(buyers({"PRODUCT_ID": "RECEIPT-A", "PARENT_ID": "00042-FAMILY",
+                "MANUFACTURER": "Northfinder", "AVAILABILITY": "overíme", "VISIBILITY": visible}, *siblings))
+            async with self.sessions() as db:
+                run = await db.get(Run, ready["id"])
+                return await feed.daily_snapshot(db, run.document["rows"])
+
+        output = await preview("1")
+        self.assertEqual(list(csv.reader(io.StringIO(output["csv"]), delimiter=";")), [
+            ["Katalógové číslo", "Katalógové číslo rodiča", "Viditeľnosť", "Dodacia doba"],
+            ["RECEIPT-A", "00042-FAMILY", "1", "SKLADOM"]])
+        self.assertIsNone(await preview("0"))  # No proof the parent can be revealed.
+        self.assertIsNone(await preview("1", {"PRODUCT_ID": "OTHER", "PARENT_ID": "00042-FAMILY",
+                                              "MANUFACTURER": "Another manufacturer"}))
+        self.assertIsNone(await preview("1", {"PRODUCT_ID": "00042-FAMILY"}, {"PRODUCT_ID": "00042-FAMILY"}))
+
+    async def test_restricted_daily_availability_reader_brand_parent_credential_and_latest_attempt(self):
+        from inventory_hub.atomer_availability_types import FeedAccessInput
+        from inventory_hub.db_models import Product
+        from inventory_hub.services import atomer_daily_feed as feed
+        await self.configure()
+        await self.stock()
+        async with self.sessions() as db:
+            first = await feed.configure_access(db, FeedAccessInput(expected_revision=0, enabled=True), "user:1")
+            token = hashlib.sha256(first["password"].encode()).hexdigest()
+            opts = await service.options(db)
+            self.assertEqual(first["username"], "northfinder")
+            self.assertNotIn(first["password"], str(opts))
+            self.assertNotIn(token, str(opts))
+            self.assertTrue(opts["northfinder_feed_access"]["enabled"])
+            with self.assertRaisesRegex(service.ExportError, "settings_changed"):
+                await feed.configure_access(db, FeedAccessInput(expected_revision=0, enabled=True), "user:2")
+            # Keep the configured scheduled reader fresh for this isolated test.
+            (await db.get(Settings, 1)).next_run_at = service.now() + timedelta(days=1)
+            (await db.get(Product, self.product_id)).brand = "Northfinder"
+            await db.commit()
+
+        catalog = buyers({"PRODUCT_ID": "PARENT", "MANUFACTURER": "NORTHFINDER", "VISIBILITY": "0"},
+            {"PRODUCT_ID": "RECEIPT-A", "PARENT_ID": "PARENT", "MANUFACTURER": "Northfinder"},
+            {"PRODUCT_ID": "FOREIGN", "MANUFACTURER": "Another brand"})
+        async with self.sessions() as db:
+            queued = await service.enqueue(db, RunInput(request_id=uuid4()), trigger="daily")
+            run = await db.get(Run, queued["id"])
+            await service.prepare(db, run, {"export_url": catalog}, service.now(), service.digest(service.source_config()))
+            await service.export(db, run.id, ExportInput(expected_revision=run.revision))
+            await db.commit()
+            content, _, sha = await feed.download(db, token)
+            cells = list(csv.reader(io.StringIO(content.decode("utf-8-sig")), delimiter=";"))
+            self.assertEqual([r[0] for r in cells], ["Katalógové číslo", "PARENT", "RECEIPT-A"])
+            self.assertEqual(len(cells[0]), 4)
+            self.assertEqual(hashlib.sha256(content).hexdigest(), sha)
+            self.assertNotIn("FOREIGN", content.decode())
+            self.assertNotIn("Počet kusov", content.decode())
+            for foreign in (None, False):
+                mixed_rows = [dict(r) for r in run.document["rows"]]
+                parent = next(r for r in mixed_rows if r["code"] == "PARENT")
+                parent["northfinder_brand"] = foreign
+                mixed_rows.append({**parent, "kind": "variant", "code": "OTHER", "parent_code": "PARENT",
+                                   "product_id": self.product_id, "northfinder_brand": False})
+                self.assertIsNone(await feed.daily_snapshot(db, mixed_rows))
+            foreign_card = Product(sku="SYNTHETIC-FOREIGN", name="Another brand", brand="Another")
+            db.add(foreign_card)
+            await db.flush()
+            contradictory = list(run.document["rows"]) + [
+                {**next(r for r in run.document["rows"] if r["code"] == "RECEIPT-A"),
+                 "code": "AMBIGUOUS-CHILD", "product_id": foreign_card.id}]
+            self.assertIsNone(await feed.daily_snapshot(db, contradictory))
+            fetched = run.source_fetched_at
+            run.source_fetched_at = service.now() - timedelta(days=1, seconds=1)
+            await db.flush()
+            with self.assertRaisesRegex(service.ExportError, "not_current"):
+                await feed.download(db, token)
+            run.source_fetched_at = fetched
+            await db.flush()
+            # Receipt/manual histories cannot replace the most recent daily run.
+            await service.enqueue(db, RunInput(request_id=uuid4()), trigger="manual")
+            self.assertEqual((await feed.download(db, token))[0], content)
+            newer = await service.enqueue(db, RunInput(request_id=uuid4()), trigger="daily")
+            with self.assertRaisesRegex(service.ExportError, "not_current"):
+                await feed.download(db, token)
+            (await db.get(Run, newer["id"])).status = "failed"
+            await db.flush()
+            with self.assertRaisesRegex(service.ExportError, "not_current"):
+                await feed.download(db, token)
+            new_auth = await feed.configure_access(db, FeedAccessInput(expected_revision=1, enabled=True), "user:2")
+            with self.assertRaisesRegex(service.ExportError, "access_required"):
+                await feed.download(db, token)
+            self.assertNotEqual(new_auth["password"], first["password"])
+            disabled = await feed.configure_access(db, FeedAccessInput(expected_revision=2, enabled=False), "user:2")
+            self.assertFalse(disabled["enabled"])
+            self.assertNotIn("password", disabled)
+            with self.assertRaisesRegex(service.ExportError, "access_required"):
+                await feed.download(db, hashlib.sha256(new_auth["password"].encode()).hexdigest())
 
     async def test_receipt_quantity_download_tracks_two_receipts_and_intervening_reservation(self):
         from inventory_hub.mixed_receiving_types import BatchCreate, BatchFinalize, BatchManualScan
