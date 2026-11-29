@@ -1,6 +1,18 @@
 # Atomer: denný export dostupnosti
 
-Stránka `/sync/atomer` pripravuje CSV pre **ručný import do pôvodného Atomeru xTrek**. Export nemení množstvá v Hube, neodosiela požiadavky na zápis do Atomeru ani Upgates a nezakladá produkty. Technický kód `xtrek` a jeho existujúce Upgates pripojenie zostávajú zachované.
+Stránka `/sync/atomer` pripravuje CSV pre **ručný import do katalógu pôvodného Atomeru xTrek**. Export nemení množstvá v Hube, neodosiela požiadavky na zápis do Atomeru ani Upgates a nezakladá produkty. Technický kód `xtrek` a jeho existujúce Upgates pripojenie zostávajú zachované.
+
+## Prevzatie počtov z fakturačného skladu xTrek
+
+V **Fakturačný sklad Atomer** správca nastaví konkrétneho dodávateľa, sklad v Hube a presný názov externého skladu. Pre xTrek otvor v Atomer Extranete **Fakturácia → Sklad → Zoznam skladových kariet → Exportovať do Excelu**. Podklad so záhlavím `Katalógové číslo`, `Názov`, `Sklad`, `Počet`, `Merná jednotka` je odlišný od počtu kusov v katalógu e-shopu. Aktuálny export XLSX aj CSV s týmto záhlavím možno nahrať do Hubu. Over čas vytvorenia exportu. Pri názve z natívneho exportu ho formulár predvyplní v bratislavskom čase. [Oficiálny návod k fakturačnému skladu](https://help.atomer.com/e-shop/objednavky/skladovy-system/).
+
+Profil je predvolene vypnutý a jeden profil má rozsah jedného dodávateľa. Zahrnie iba aktívne karty s väzbou na dodávateľa alebo s výslovne povolenou značkou. Každý samostatný produkt a variant sa rieši podľa presného katalógového čísla, jednoznačne registrovaného aliasu alebo presného kódu dodávateľa v tomto rozsahu. Cudzí sklad, dvojznačná identita, duplicitný riadok a nesúlad jednotiek sa vynechajú. Záporný počet sa v náhľade prevedie na nulu a pôvodná hodnota ostane viditeľná. Chýbajúci počet sa vynechá.
+
+Náhľad ukáže pôvodný stav Hubu, export aj navrhovaný počet. Potvrdenie prevezme počty vrátane už evidovaných zásob cez existujúce skladové opravy a FIFO. Pôvodné pohyby ani vrstvy neprepisuje. Kladný rozdiel s nedoloženým nákladom má neznámu nákupnú cenu. Rezervácie a karanténa sú chránené. Pri pohybe novšom než export alebo zmene karty či skladu od náhľadu sa riadok zastaví. Následná inventúra používa bežný prepočet na skladovej karte. Príjem pokračuje od prevzatého množstva obvyklým spôsobom.
+
+API `/api/atomer-inventory` poskytuje nastavenia, revízne profily, načítanie exportu, stránkovaný náhľad a potvrdenie častí behu. Každá časť transakčne uloží výsledok pre opakovanie tej istej požiadavky. V jednej časti možno nezávisle vykonať jednoznačné riadky aj pri chybe iného riadka. Náhľad a nastavenie nevytvárajú skladové pohyby. Zaúčtovanie vyžaduje správcu a presný náhľad, ktorý používa export z posledných 24 hodín. Migrácia `067_atomer_inventory.sql` pridáva uloženie profilov, náhľadov a výsledkov.
+
+Priebežné účtovanie objednávok vyžaduje prepojenie s výdajmi fakturačného skladu. V Atomeri môže objednávka vytvoriť skladový výdaj pri fakturácii. Stav objednávky alebo katalógová hodnota sama neidentifikuje konkrétny doklad a jeho množstvo. Automatické odosielanie príjemiek do fakturačného skladu vyžaduje overený zápis a spätné potvrdenie identifikátora dokladu. CSV z časti nižšie sa mapuje do katalógu e-shopu.
 
 ## Zdroj a pokrytie
 

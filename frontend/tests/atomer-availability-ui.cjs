@@ -117,12 +117,32 @@ function orderEndpoint(path, body, method) {
 }
 global.URL.createObjectURL = () => 'blob:synthetic-download'; global.URL.revokeObjectURL = () => {};
 dom.window.HTMLAnchorElement.prototype.click = function () { if (this.download.endsWith('.xml')) orderDownloads++; else if (this.download) downloads++; };
+const invoiceStock = {
+  id: '12121212-1212-4212-8212-121212121212', supplier_code: 'fixture', warehouse_code: 'main', source_warehouse: 'Fixture inventory',
+  source_at: '2026-11-29T12:00:00Z', preview_hash: 'b'.repeat(64), parts: 2, completed_parts: [],
+  counts: { ready: 51, negative_to_zero: 1 }, adopted: 0, rejected: 0, expired: false, offset: 0, limit: 50, total: 1,
+  items: [{ line: 2, code: 'NF-M', name: 'Fixture', product_id: 5, sku: 'HUB-M', source_quantity: '-2', quantity: '0',
+    hub_quantity: '4', status: 'ready', reason: null, outcome: null }],
+};
+const postedParts = [];
 global.fetch = async (path, init = {}) => {
   const body = init.body && typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
   const headers = new Headers(init.headers);
   assert.equal(init.credentials, 'same-origin'); assert.equal(init.cache, 'no-store'); assert.equal(init.redirect, 'error');
   assert.equal(headers.get('X-Hub-Request'), '1');
   if (path.startsWith('/api/atomer-order-exports/')) return orderEndpoint(path, body, init.method || 'GET');
+  if (path.startsWith('/api/atomer-inventory/')) {
+    if (path.endsWith('/options')) return response({ warehouses: options.warehouses, profiles: [{ supplier_code: 'fixture',
+      supplier_name: 'Fixture supplier', warehouse_code: 'main', source_warehouse: 'Fixture inventory', brand: null, enabled: true, revision: 1 }] });
+    if (path.includes('/latest?')) return response(invoiceStock);
+    if (path.endsWith('/adopt')) {
+      assert.deepEqual(body, { preview_hash: invoiceStock.preview_hash, part: postedParts.length, confirmed: true });
+      postedParts.push(body.part); invoiceStock.completed_parts.push(body.part); invoiceStock.adopted += body.part ? 1 : 50;
+      if (postedParts.length === 1) throw new TypeError('Synthetic lost response after commit');
+      return response({ part: body.part });
+    }
+    return response(invoiceStock);
+  }
   assert(path.startsWith('/api/atomer-availability/'), 'Only the local Atomer export API may be called');
   calls.push({ path, body, method: init.method || 'GET' });
   const url = new URL(path, dom.window.location.href);
@@ -416,6 +436,12 @@ async function input(id, value) { await act(async () => { const target = require
   await input('atomer-availability-MANUAL-UNKNOWN', 'overíme');
   assert.equal(editBodies.at(-1).changes.availability, 'overíme');
   assert.equal(manual.rows[0].qty_available, null, 'Availability editing does not invent a confirmed zero quantity');
+  await act(async () => { required('atomer-inventory-open').parentElement.open = true; await tick(); await tick(); });
+  assert(required('atomer-inventory-adopt').disabled);
+  await click('atomer-inventory-confirm'); await click('atomer-inventory-adopt');
+  assert.deepEqual(postedParts, [0]); assert(required('atomer-inventory-adopt').disabled);
+  await click('atomer-inventory-confirm'); await click('atomer-inventory-adopt');
+  assert.deepEqual(postedParts, [0, 1]); assert(!find('atomer-inventory-adopt'));
   await act(async () => { setHubUser({ id: 20, username: 'operator', display_name: 'Operator', role: 'operator', active: true }); await tick(); });
   assert(required('atomer-feed-url').disabled); assert(!find('atomer-feed-access'), 'An operator cannot issue or rotate feed credentials');
   assert(!find('atomer-order-settings')); assert(!document.querySelector('[data-testid^="atomer-order-download-"]'));

@@ -39,6 +39,7 @@ Tento prehľad opisuje aktuálnu implementáciu v repozitári. Výsledok konkré
 | Účty `/login`, `/settings/users` | Meno/heslo, trvalá relácia, správca účtov a kompatibilný operátorský token | [Účty](docs/user-accounts.md), [tajné konfigurácie](docs/configuration-secrets.md). Všeobecné prevádzkové RBAC zostáva plánované. |
 | Atomer `/migration/atomer`, `/migration/atomer-progress` | Príprava obsahu/katalógu, pôvodné a aktuálne identity, review, pozastavenie a riadené odovzdanie; chránený download pôvodných vstupov podľa uloženého behu | [Obsah](docs/atomer-content-import.md), [prehľad migrácie](docs/atomer-migration-progress.md), [riadenie kampane](docs/atomer-catalog-control.md), [riadenie úlohy](docs/atomer-catalog-job-control.md), [handoff](docs/atomer-catalog-handoff.md). Dokončená konsolidácia kariet sama nedokazuje dokončené publikovanie obsahu. |
 | Atomer dostupnosti `/sync/atomer` | Rozdielové CSV z čerstvého buyers/admin zdroja, upraviteľný náhľad produktov a variantov, rozsah dokončeného príjmu a voliteľný denný export | [Atomer dostupnosti](docs/atomer-availability.md). Denný súbor dostupnosti Northfinder podporuje aj chránený odber z importného profilu Atomeru. Množstvá majú osobitný ručný súbor z príjmu. Správca môže stiahnuť XML objednávok xTrek podľa dátumu poslednej zmeny, denne aj okolo importu CSV. Neoverené identity a neúplné pokrytie zdroja sú viditeľné. |
+| Fakturačný sklad Atomer `/sync/atomer` | Revízny profil podľa dodávateľa, náhľad natívneho skladu a potvrdené prevzatie s FIFO | [Prevzatie počtov](docs/atomer-availability.md#prevzatie-počtov-z-fakturačného-skladu-xtrek) používa množstvá zo skladových kariet xTrek. Chráni rezervácie, karanténu a pohyby novšie než export. |
 
 Zdroj navigácie: [App.tsx](frontend/src/App.tsx) a [exporty stránok](frontend/src/pages/index.ts). Názov súboru `PlaceholderPages.tsx` sám neurčuje stav exportovanej stránky.
 
@@ -98,7 +99,9 @@ Atomer náhľad rozlišuje zahrnutie do CSV od viditeľnosti, podporuje celý fi
 
 ## Databázové migrácie
 
-Repozitár obsahuje 66 SQL súborov (`001`–`066`). Aktuálny upgrade runner má 55 modulov (`005`–`038` a `046`–`066`); modul `atomer_review_migrate` vykonáva **SQL `038`–`045` spolu**. API obraz balí všetkých 62 upgrade SQL súborov `005`–`066`.
+Repozitár obsahuje 67 SQL súborov (`001`–`067`). Aktuálny upgrade runner má 56 modulov (`005`–`038` a `046`–`067`). Modul `atomer_review_migrate` vykonáva **SQL `038`–`045` spolu**. API obraz balí všetkých 63 upgrade SQL súborov `005`–`067`.
+
+Migrácia 067 pridáva nastavenia a audit prevzatých stavov z fakturačného skladu xTrek. Pri nasadení nevytvára pohyby ani nezapína profily.
 
 Migrácia 066 uchováva nastavenia a krátkodobé originály XML objednávok xTreku.
 

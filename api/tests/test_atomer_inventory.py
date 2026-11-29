@@ -1,0 +1,167 @@
+"""Native workbook format and reviewed corrections into the real FIFO ledger."""
+import asyncio
+from datetime import timedelta
+from decimal import Decimal
+import io
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+from uuid import UUID, uuid4
+
+import asyncpg
+from openpyxl import Workbook
+from sqlalchemy import func, select
+
+import test_fifo_db as fixture
+from inventory_hub.atomer_inventory_types import AdoptInput, ProfileInput
+from inventory_hub.db_models import MovementType, Product
+from inventory_hub.db_models_ext import StockBalance, StockMovement
+from inventory_hub.fifo_models import FifoLayer
+from inventory_hub.services import atomer_inventory as service, fifo
+from inventory_hub.services.atomer_inventory_source import InventoryError, parse
+from inventory_hub.stock_tracking_models import StockTracking
+
+WAREHOUSE = 'SKLAD príklad'
+HEADER = 'Katalógové číslo;Názov;Sklad;Počet;Merná jednotka\n'
+
+
+class AtomerSourceTests(unittest.TestCase):
+    def test_native_xlsx_codes_and_quantities_are_distinct(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = 'MojeSidlo.sk'
+        sheet.append(HEADER.strip().split(';') + ['Nákupná cena'])
+        sheet.append([1234, 'Item', WAREHOUSE, -2, 'ks', 230])
+        sheet['A2'].number_format = '000000'
+        sheet.append([100.006, 'Item', WAREHOUSE, 2, 'ks', 431])
+        sheet.append(['ABSENT', 'Item', WAREHOUSE, None, 'ks', 123])
+        sheet.append(['FORMULA', 'Item', WAREHOUSE, '=1+1', 'ks', 0])
+        sheet.append(['001234', 'Inactive warehouse entry', 'Old', 9, 'ks', 2])
+        output = io.BytesIO()
+        workbook.save(output)
+        rows, other = parse(output.getvalue(), WAREHOUSE)
+        self.assertEqual(other, 1)
+        self.assertEqual([(r['code'], r['source_quantity'], r['quantity'], r['source_issue']) for r in rows], [
+            ('001234', '-2', '0', None), ('100.006', '2', '2', None),
+            ('ABSENT', None, None, 'quantity_invalid'), ('FORMULA', None, None, 'quantity_invalid')])
+        self.assertNotIn('cost', rows[0])
+
+    def test_wrong_export_profile_and_duplicates(self):
+        with self.assertRaisesRegex(InventoryError, 'not_warehouse_export'):
+            parse('Kat. číslo;Kat. číslo rodiča;Počet kusov\nX;P;1\n'.encode(), WAREHOUSE)
+        with self.assertRaisesRegex(InventoryError, 'warehouse_missing'):
+            parse((HEADER + 'X;Item;Other;2;ks\n').encode(), WAREHOUSE)
+        rows, _ = parse((HEADER + f'X;Item;{WAREHOUSE};3;ks\nx;Item;{WAREHOUSE};4;ks\n').encode('cp1250'), WAREHOUSE)
+        self.assertTrue(all(r['source_issue'] == 'code_duplicate' for r in rows))
+
+    def test_ambiguous_local_export_time_requires_offset(self):
+        with self.assertRaisesRegex(InventoryError, 'source_timestamp'):
+            service.source_time('2026-10-25T02:30:00')
+        self.assertEqual(service.source_time('2026-11-29T19:15:39').utcoffset(), timedelta(hours=1))
+
+
+@unittest.skipUnless(fixture.TEST_URL, 'Set CATALOG_TEST_DATABASE_URL to an isolated localhost *_catalog_test DB')
+class AtomerInventoryDatabaseTests(unittest.IsolatedAsyncioTestCase):
+    transaction = fixture.FifoDatabaseTests.transaction
+    open_stock = fixture.FifoDatabaseTests.open_stock
+    receive = fixture.FifoDatabaseTests.receive
+    finalize_receipt = fixture.FifoDatabaseTests.finalize_receipt
+    asyncTearDown = fixture.FifoDatabaseTests.asyncTearDown
+
+    async def asyncSetUp(self):
+        await fixture.FifoDatabaseTests.asyncSetUp(self)
+        connection = await asyncpg.connect(fixture.TEST_URL)
+        try:
+            await connection.execute(f'SET search_path TO "{self.schema}"')
+            sql_root = Path(__file__).resolve().parents[2] / 'infra/db-init'
+            for file in ('015_stock_sync.sql', '017_stock_adjustments.sql', '025_stock_native.sql', '026_stock_delta.sql',
+                         '036_stock_sync_dirty.sql', '063_stock_sync_supplier_scope.sql', '067_atomer_inventory.sql'):
+                await connection.execute((sql_root / file).read_text())
+            await connection.execute((sql_root / '067_atomer_inventory.sql').read_text())
+        finally:
+            await connection.close()
+        async with self.transaction() as db:
+            (await db.get(Product, self.products['SKU-A'])).supplier_id = self.supplier_id
+            (await db.get(Product, self.products['SKU-B'])).brand = 'Fixture manufacturer'
+            await service.configure(db, 'fifo-receipt', self.profile(), 'admin')
+
+    def profile(self, revision=0, enabled=True):
+        return ProfileInput(expected_revision=revision, warehouse_code='fifo-central', source_warehouse=WAREHOUSE,
+                            brand='Fixture manufacturer', enabled=enabled)
+
+    async def prepare(self, codes, *, identifier=None, stamp=None):
+        content = (HEADER + ''.join(f'{code};Test item;{WAREHOUSE};{qty};ks\n' for code, qty in codes)).encode()
+        async with self.transaction() as db:
+            return await service.prepare(db, identifier or uuid4(), 'fifo-receipt', (stamp or fixture.NOW).isoformat(), content, 'admin')
+
+    async def adopt(self, run, *, part=0):
+        async with self.transaction() as db:
+            return await service.adopt(db, UUID(run['id']), AdoptInput(preview_hash=run['preview_hash'], part=part,
+                confirmed=True), 'admin')
+
+    async def test_opening_negative_override_tracked_and_repeat_receipt(self):
+        await self.open_stock('SKU-A', '5', '12')
+        run = await self.prepare([('SKU-A', '2'), ('SKU-B', '-1'), ('LEGACY', '52'), ('MISSING', '5')])
+        self.assertEqual(run['counts'], {'ready': 2, 'outside_scope': 1, 'blocked': 1,
+                                         'negative_to_zero': 1, 'other_warehouses': 0})
+        result, replay = await asyncio.gather(self.adopt(run), self.adopt(run))
+        self.assertEqual(result, replay)
+        by_product = {r['product_id']: r for r in result['items']}
+        self.assertEqual(by_product[self.products['SKU-A']]['delta'], '-3')
+        self.assertIsNone(by_product[self.products['SKU-B']]['movement_id'])
+        async with self.transaction() as db:
+            adjusted = await db.get(StockMovement, by_product[self.products['SKU-A']]['movement_id'])
+            self.assertEqual((adjusted.movement_type, adjusted.total_cost), (MovementType.ADJUSTMENT_OUT, Decimal(36)))
+            tracked = await db.get(StockTracking, (self.products['SKU-B'], self.warehouse_id))
+            self.assertEqual(tracked.source_type, 'stock_adoption')
+            self.assertIsNone(await db.get(StockTracking, (self.products['LEGACY'], self.warehouse_id)))
+        await self.receive('SKU-A', '2', '15')
+        await self.receive('SKU-A', '2', '17')
+        async with self.transaction() as db:
+            balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == self.products['SKU-A']))
+            self.assertEqual(balance.qty_on_hand, 6)
+            self.assertEqual(list(await db.scalars(select(FifoLayer.quantity_remaining)
+                .where(FifoLayer.product_id == self.products['SKU-A']).order_by(FifoLayer.id))), [2, 2, 2])
+        self.assertEqual(await self.adopt(run), result)
+
+    async def test_reconciles_one_row_after_another_changes_and_never_overwrites_commitments(self):
+        await self.open_stock('SKU-A', '5', '10')
+        async with self.transaction() as db:
+            balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == self.products['SKU-A']))
+            balance.qty_reserved = Decimal(2)
+        blocked = await self.prepare([('SKU-A', '-1')])
+        self.assertEqual(blocked['parts'], 0)
+        run = await self.prepare([('SKU-A', '3'), ('SKU-B', '1')])
+        async with self.transaction() as db:
+            balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == self.products['SKU-A']))
+            balance.qty_reserved = Decimal(1)
+        result = await self.adopt(run)
+        self.assertEqual([(r['status'], r.get('error')) for r in result['items']],
+                         [('rejected', 'atomer_inventory_row_changed'), ('adopted', None)])
+        async with self.transaction() as db:
+            balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == self.products['SKU-A']))
+            self.assertEqual((balance.qty_on_hand, balance.qty_reserved), (5, 1))
+
+    async def test_activation_scope_freshness_and_recovery(self):
+        with self.assertRaisesRegex(InventoryError, 'source_timestamp'):
+            await self.prepare([('SKU-A', '3')], stamp=fixture.NOW - timedelta(days=1))
+        request = uuid4()
+        run = await self.prepare([('SKU-A', '3')], identifier=request)
+        self.assertEqual(run, await self.prepare([('SKU-A', '3')], identifier=request))
+        with self.assertRaisesRegex(InventoryError, 'request_conflict'):
+            await self.prepare([('SKU-A', '4')], identifier=request)
+        async with self.transaction() as db:
+            await service.configure(db, 'fifo-receipt', self.profile(1, False), 'admin')
+        with self.assertRaisesRegex(InventoryError, 'profile_missing'):
+            await self.adopt(run)
+        async with self.transaction() as db:
+            self.assertEqual(await db.scalar(select(func.count()).select_from(StockMovement)), 0)
+
+    async def test_since_export_receipt_protected(self):
+        await self.open_stock('SKU-A', '5', '10')
+        with patch.object(fifo, 'now', return_value=fixture.NOW + timedelta(minutes=5)):
+            run = await self.prepare([('SKU-A', '2')], stamp=fixture.NOW - timedelta(minutes=1))
+        self.assertEqual(run['parts'], 0)
+        async with self.transaction() as db:
+            page = await service.page(db, UUID(run['id']), 0, 50, 'blocked')
+            self.assertEqual(page['items'][0]['reason'], 'hub_stock_newer')
