@@ -1,20 +1,25 @@
 """Review external warehouse counts, then apply corrections through the FIFO ledger."""
 import asyncio
-from collections import Counter
+from collections import Counter, defaultdict
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 import hashlib
 from uuid import uuid5
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import String, and_, any_, cast, func, or_, select, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
+from inventory_hub.atomer_availability_models import AtomerAvailabilityRun
 from inventory_hub.atomer_inventory_models import AtomerInventoryProfile as Profile, AtomerInventoryRun as Run
 from inventory_hub.db_models import Product, Shop, Supplier, SupplierProduct, Warehouse
 from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct, StockBalance
 from inventory_hub.services import fifo, stock_adjustments, stock_tracking
 from inventory_hub.services.atomer_inventory_source import InventoryError, parse
-from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, RemoteIdentity, load_identity_index
+from inventory_hub.services.product_identity import (
+    IDENTITY_WRITE_LOCK, RemoteIdentity, load_identity_index, verified_barcodes,
+)
 from inventory_hub.stock_adjustment_types import StockAdjustmentApply, StockAdjustmentPreview
 
 PART_SIZE = 50
@@ -89,12 +94,16 @@ def stock_signature(physical, reserved, quarantined, last_id, tracked):
     return [fifo.number(physical), fifo.number(reserved), fifo.number(quarantined), last_id, tracked]
 
 
+def export_brand(name):
+    brand, separator, title = name.partition(' | ')
+    return brand.strip().casefold() if separator and title.strip() else ''
+
+
 async def catalogue_matches(db, source_rows, brand):
     if not brand:
-        return {}
-    prefix = brand.casefold() + ' | '
+        return {}, set()
     codes = sorted({r['code'] for r in source_rows if r['code'] and not r['source_issue']
-                    and r['name'].casefold().startswith(prefix)})
+                    and export_brand(r['name']) == brand})
     direct, canonical = {}, {}
     for start in range(0, len(codes), 500):
         wanted = set(codes[start:start + 500])
@@ -109,16 +118,92 @@ async def catalogue_matches(db, source_rows, brand):
                     matches[code] = product_id if code not in matches and external_code and not shared else None
     # An exact catalogue code takes precedence. The shared resolver checks it
     # against the canonical SKU; duplicate catalogue owners supply no proof.
-    return {code: product_id for code, product_id in (canonical | direct).items() if product_id is not None}
+    matches = {code: product_id for code, product_id in (canonical | direct).items() if product_id is not None}
+    return matches, set(direct)
+
+
+async def catalogue_parents(db, codes):
+    parents = set()
+    for start in range(0, len(codes), 500):
+        rows = await db.scalars(select(ShopProduct.parent_code).join(Shop, Shop.id == ShopProduct.shop_id)
+            .join(Product, Product.id == ShopProduct.product_id)
+            .where(Shop.code == 'xtrek', Shop.is_active.is_(True), Product.is_active.is_(True),
+                   ShopProduct.is_variant.is_(True), ShopProduct.retired_at.is_(None),
+                   ShopProduct.parent_code.in_(codes[start:start + 500])).distinct())
+        parents.update(rows)
+    return parents
+
+
+async def recent_catalogue_variants(db, codes):
+    if not codes:
+        return {}
+    now = fifo.now()
+    source = AtomerAvailabilityRun.document['source']
+    snapshot = select(source.label('source')).where(
+        AtomerAvailabilityRun.status.in_(('ready', 'exported')),
+        AtomerAvailabilityRun.source_fetched_at.between(now - MAX_AGE, now),
+        func.jsonb_typeof(source) == 'array',
+    ).order_by(AtomerAvailabilityRun.source_fetched_at.desc(), AtomerAvailabilityRun.id.desc()).limit(1).subquery()
+    entry = func.jsonb_array_elements(snapshot.c.source, type_=JSONB).column_valued('entry', joins_implicitly=True)
+    # Count every occurrence on a leaf, including those not in the warehouse
+    # export. A parent may repeat a barcode without being a saleable variant.
+    code, parent_code = entry['code'].astext, entry['parent_code'].astext
+    variants = select(entry.label('item'),
+        func.count().over(partition_by=code).label('code_rows'),
+        func.count().over(partition_by=func.ltrim(entry['ean'].astext, '0')).label('barcode_rows'),
+    ).select_from(snapshot).where(parent_code != '', parent_code != code).subquery()
+    rows = await db.scalars(select(variants.c.item).where(variants.c.code_rows == 1, variants.c.barcode_rows == 1,
+        variants.c.item['code'].astext == any_(cast(sorted(codes), ARRAY(String)))))
+    return {r['code']: r for r in rows if not r.get('reasons') and r.get('ean')
+            and r['ean'] in verified_barcodes((r['ean'],))}
+
+
+async def matching_variant_parents(db, ids):
+    mappings = defaultdict(list)
+    for start in range(0, len(ids), 500):
+        rows = await db.scalars(select(ShopProduct).join(Shop, Shop.id == ShopProduct.shop_id)
+            .where(Shop.code == 'xtrek', Shop.is_active.is_(True), ShopProduct.retired_at.is_(None),
+                   ShopProduct.product_id.in_(ids[start:start + 500])))
+        for row in rows:
+            mappings[row.product_id].append(row)
+    return {pid: rows[0].parent_code for pid, rows in mappings.items() if len(rows) == 1
+            and rows[0].is_variant and rows[0].external_code and rows[0].native_id
+            and not rows[0].shared_stock}
+
+
+async def resolve_catalogue_variants(db, identities, codes):
+    candidates = await recent_catalogue_variants(db, codes)
+    if not candidates:
+        return {}, {}
+    requests = {code: replace(identities[code], barcodes=(row['ean'],)) for code, row in candidates.items()}
+    variants = await load_identity_index(db, 0, list(requests.values()), local=True)
+    proposed = {code: variants.resolve(identity) for code, identity in requests.items()}
+    parents = await matching_variant_parents(db, sorted({
+        match.product_id for match in proposed.values() if match.matched_by == 'validated_barcode'
+    }))
+    matches = {code: match for code, match in proposed.items() if match.status == 'conflict'
+               or (match.matched_by == 'validated_barcode'
+                   and parents.get(match.product_id) == candidates[code]['parent_code'])}
+    products = {match.product_id: variants.products[match.product_id] for match in matches.values() if match.product_id}
+    return matches, products
 
 
 async def project(db, source_rows, supplier, warehouse, profile, source_at):
-    catalogue = await catalogue_matches(db, source_rows, profile.brand)
+    allowed_brand = (profile.brand or '').strip().casefold()
+    catalogue, existing_shop_codes = await catalogue_matches(db, source_rows, allowed_brand)
     identities = {r['code']: RemoteIdentity(0, code=r['code'], supplier_id=supplier.id, supplier_sku=r['code'],
                                           expected_product_id=catalogue.get(r['code']))
                   for r in source_rows if r['code']}
     index = await load_identity_index(db, 0, list(identities.values()), local=True)
     resolved = {key: index.resolve(identity) for key, identity in identities.items()}
+    unresolved = {code for code, match in resolved.items() if match.status == 'unresolved'}
+    parents = await catalogue_parents(db, sorted(unresolved))
+    candidate_codes = unresolved - parents - existing_shop_codes if allowed_brand else set()
+    unlinked_variants = {r['code'] for r in source_rows if r['code'] in candidate_codes
+                         and not r['source_issue'] and export_brand(r['name']) == allowed_brand}
+    extra_matches, extra_products = await resolve_catalogue_variants(db, identities, unlinked_variants)
+    resolved.update(extra_matches)
+    catalogue.update({code: match.product_id for code, match in extra_matches.items() if match.product_id})
     claims = Counter(r.product_id for r in resolved.values() if r.product_id)
     ids = sorted(claims)
     scope, configured_scope, balances = set(), set(), {}
@@ -153,12 +238,18 @@ async def project(db, source_rows, supplier, warehouse, profile, source_at):
         resolution = resolved.get(row['code'])
         pid = resolution.product_id if resolution else None
         if not row['reason'] and not pid:
-            row['reason'] = 'identity_conflict' if resolution and resolution.status == 'conflict' else 'identity_missing'
+            brand = export_brand(row['name'])
+            if resolution and resolution.status == 'conflict':
+                row['reason'] = 'identity_conflict'
+            elif allowed_brand and brand and brand != allowed_brand:
+                row.update(status='outside_scope', reason='outside_scope')
+            else:
+                row['reason'] = 'variant_required' if row['code'] in parents else 'identity_missing'
         in_scope = pid in scope and (pid in configured_scope or catalogue.get(row['code']) == pid)
         if pid and not in_scope:
             row.update(status='outside_scope', reason='outside_scope')
         if in_scope:
-            product, balance = index.products[pid], balances.get(pid)
+            product, balance = extra_products.get(pid) or index.products[pid], balances.get(pid)
             tracked = bool(balance and balance.tracked)
             sig = (stock_signature(balance.qty_on_hand, balance.qty_reserved, balance.qty_quarantined,
                                    balance.last_movement_id, tracked) if balance else
