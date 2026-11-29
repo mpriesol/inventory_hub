@@ -195,6 +195,9 @@ async function input(id, value) { await act(async () => { const target = require
   await click('atomer-recover-run');
   assert.equal(calls.filter(call => call.method === 'POST' && call.path.endsWith('/runs')).length, 1, 'Recovery reads the stored run without resubmitting');
   assert(required('atomer-coverage').textContent.includes('skrytých'));
+  const guide = required('receipt-orders-reconciled').closest('fieldset').querySelector('details');
+  assert.equal(guide.querySelector('a').href, 'https://www.atomer.com/admin/index.php?modul=eshop-objednavky');
+  assert(guide.textContent.includes('exportovať do XML') && guide.textContent.includes('vynechajte variant'));
   assert(required('atomer-receipt-quantities').disabled);
   await click('receipt-sales-paused');
   assert(required('atomer-receipt-quantities').disabled);

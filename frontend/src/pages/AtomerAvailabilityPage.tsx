@@ -36,6 +36,11 @@ function ReceiptQuantities({ run, busy, showRows, download }: {
     <p>{t('atomerAvailability.receiptStockHelp')}</p>
     <p>{t('atomerAvailability.receiptStockCounts', { eligible: count, blocked: run.summary.quantity_blocked ?? 0, excluded: run.summary.quantity_excluded ?? 0 })}</p>
     <Button variant="secondary" size="sm" onClick={showRows}>{t('atomerAvailability.receiptShowRows')}</Button>
+    <details>
+      <summary>{t('atomerAvailability.receiptOrderGuide')}</summary>
+      <p><a href="https://www.atomer.com/admin/index.php?modul=eshop-objednavky" target="_blank" rel="noopener noreferrer">{t('atomerAvailability.receiptOrderLink')}</a>{' '}{t('atomerAvailability.receiptOrderExport')}</p>
+      <p>{t('atomerAvailability.receiptOrderCheck')}</p>
+    </details>
     <label className="atomer-check-label"><input type="checkbox" checked={paused} onChange={e => setPaused(e.target.checked)} data-testid="receipt-sales-paused" />{t('atomerAvailability.receiptSalesPaused')}</label>
     <label className="atomer-check-label"><input type="checkbox" checked={reconciled} onChange={e => setReconciled(e.target.checked)} data-testid="receipt-orders-reconciled" />{t('atomerAvailability.receiptOrdersReconciled')}</label>
     <Button variant="secondary" icon={<Download size={16} />} disabled={!count || !paused || !reconciled || busy}
