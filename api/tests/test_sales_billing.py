@@ -93,7 +93,7 @@ class BillingEvidenceTests(unittest.TestCase):
         with patch.dict(os.environ, {'PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH': chrome} if chrome else {}):
             content = pdf.render(facts, 'TEST-2026-000001')
         rendered = ' '.join(page.extract_text() for page in PdfReader(BytesIO(content)).pages)
-        for value in ('TEST-2026-000001', 'Syntetický odberateľ', 'ľahká bunda', '27,06 EUR'):
+        for value in ('TEST-2026-000001', 'Syntetický odberateľ', 'ľahká bunda', 'DPH spolu 5,06 EUR', '27,06 EUR'):
             self.assertIn(value, rendered)
 
 

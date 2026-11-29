@@ -72,6 +72,7 @@ def render_html(snapshot, number, *, correction=None):
     <th>Bez DPH</th><th>S DPH</th></tr></thead><tbody>{rows}</tbody></table>
     <div class="summary"><table><thead><tr><th>Sadzba DPH</th><th>Základ v EUR</th><th>DPH v EUR</th>
     </tr></thead><tbody>{rates}</tbody></table>
+    <p>Celkom bez DPH {money(snapshot['net'])} EUR<br>DPH spolu {money(snapshot['gross'] - snapshot['net'])} EUR</p>
     <p class="gross"><strong>Celkom {money(snapshot['gross'])} EUR</strong></p></div>
     </html>"""
 
