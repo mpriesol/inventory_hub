@@ -236,7 +236,7 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
             'csv_path': (prepared or {}).get('csv_path'), 'invoice_number': metadata.get('invoice_number'),
             'size_bytes': len(content), 'items_count': len(lines), 'message': 'Invoice archived',
             'archive': {'status': 'completed', 'id': result['id'], 'replayed': result['replayed']},
-            'processing': {'alternate_print': bool(alternate), 'comparison': (alternate or {}).get('comparison'),
+            'processing': {**({'alternate_print': True, 'comparison': alternate['comparison']} if alternate else {}),
                 'status': 'partial' if issues or missing else 'complete',
                 'parsed_lines': len(lines), 'stored_lines': result.get('lines_count', len(lines)),
                 'receiving_ready': prepared is not None, 'issues': issues, 'missing_fields': missing}}
