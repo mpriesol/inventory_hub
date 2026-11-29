@@ -32,7 +32,7 @@ async def _preview(db, supplier_code, shop_code, brands):
         raise AvailabilityError('supplier_availability_source_missing', 404)
     current = cfg['adapter_settings'].get('availability_publication')
     # Never repurpose the profile of an unrelated brand or shop from a quick switch.
-    if current and {**current, 'enabled': True} != policy:
+    if current and (current['shop_code'], current['brands']) != (policy['shop_code'], policy['brands']):
         raise AvailabilityError('supplier_availability_publication_scope_conflict', 409)
     configured = [row for row in publisher.policies(read_only=True) if row[0] != supplier_code]
     configured.append((supplier_code, policy, cfg))
@@ -55,7 +55,7 @@ async def _preview(db, supplier_code, shop_code, brands):
         fingerprint = None
         blockers.append('supplier_availability_source_missing')
     result = {'supplier': supplier_code, 'shop_code': shop_code, 'brands': policy['brands'],
-        'enabled': bool(current and current['enabled']), 'card_count': len({r.id for r in targets}),
+        'enabled': bool(current and current['enabled']), 'allow_unmanaged_stock': bool(current and current.get('allow_unmanaged_stock')), 'card_count': len({r.id for r in targets}),
         'simple_count': sum(not r.is_variant for r in targets), 'variant_count': sum(r.is_variant for r in targets),
         'blockers': blockers}
     result['preview_token'] = product_editor._digest({'preview': result, 'current': current, 'target': fingerprint,
@@ -74,13 +74,72 @@ async def configure(db, supplier_code, request):
     result, current = await _preview(db, supplier_code, request.shop_code, request.brands)
     if result['preview_token'] != request.expected_preview:
         raise AvailabilityError('supplier_availability_publication_preview_changed', 409)
-    if result['enabled'] == request.enabled:
+    previous = result['allow_unmanaged_stock']
+    unmanaged = request.allow_unmanaged_stock if 'allow_unmanaged_stock' in request.model_fields_set else previous
+    if unmanaged and (supplier_code != 'northfinder' or request.shop_code != 'biketrek' or result['brands'] != ['NORTHFINDER']):
+        raise AvailabilityError('supplier_availability_publication_scope_conflict', 409)
+    if result['enabled'] == request.enabled and previous == unmanaged:
         return result
-    if request.enabled and result['blockers']:
+    if request.enabled and result['blockers'] and (not result['enabled'] or (unmanaged and not previous)):
         raise AvailabilityError(result['blockers'][0], 409)
     try:
         config_io.set_availability_publication(supplier_code, current, {
-            'enabled': request.enabled, 'shop_code': request.shop_code, 'brands': result['brands']})
+            'enabled': request.enabled, 'shop_code': request.shop_code, 'brands': result['brands'], 'allow_unmanaged_stock': unmanaged})
     except SupplierPrefixError as error:
         raise AvailabilityError(error.code, error.status) from None
     return await preview(db, supplier_code, request.shop_code, request.brands)
+
+
+def _stock_states(observation):
+    allowed = {'null', 'empty_string', 'omitted', 'number', 'invalid', 'boolean', 'string'}
+    fields = {name + suffix for name in ('variant', 'variant_detail', 'parent')
+              for suffix in ('', '_basket', '_availability')}
+    return {k: v for k, v in (observation or {}).items() if k in fields and isinstance(v, str) and v in allowed}
+
+
+async def stock_evidence(db, supplier_code, product_id):
+    """Read one mapped variant using the same source and boundaries as the label worker."""
+    configured = publisher.policies(read_only=True)
+    policy = next((p for code, p, _ in configured if code == supplier_code), None)
+    if supplier_code != 'northfinder' or not policy or (policy['shop_code'], policy['brands']) != ('biketrek', ['NORTHFINDER']):
+        raise AvailabilityError('supplier_availability_publication_disabled', 409)
+    shop_code = policy['shop_code']
+    target = (await db.execute(publisher.policy_targets(select(Shop.id, ShopProduct.id), supplier_code, policy, configured)
+                              .where(Product.id == product_id, ShopProduct.is_variant.is_(True)).distinct())).all()
+    if len(target) != 1:
+        raise AvailabilityError('product_publication_mapping_missing', 404)
+    try:
+        row = await product_editor.detail(db, product_id)
+        mapping, identity = publisher.publication.target(row, shop_code)
+        await publisher.publication._assert_mapping(db, row, mapping, target[0][0])
+        if not identity.get('variant_code') or not identity.get('variant_id'):
+            raise AvailabilityError('stock_publication_identity_unverified', 409)
+        fingerprint = publisher.publication.fingerprint(shop_code)
+        own_pieces = await db.scalar(select(publisher._confirmed_local_stock(product_id, target[0][0])))
+        await db.rollback()
+        observed = await publisher.transport.read_availability_many(shop_code, [identity], fingerprint,
+                                                                   allow_unmanaged_stock=True)
+        base = {'supplier': supplier_code, 'shop_code': shop_code, 'product_id': product_id,
+                'allow_unmanaged_stock': policy.get('allow_unmanaged_stock') is True, 'positive_confirmed_own_stock': own_pieces,
+                'external_write_enabled': False}
+        remote = observed.get(identity['code'])
+        if isinstance(remote, publisher.transport.source.SourceError):
+            states = _stock_states(getattr(remote, 'stock_observation', None))
+            if states:
+                return {**base, 'identity': identity, 'error': remote.code, 'stock_observation': states}
+            raise remote
+        if remote is None:
+            raise AvailabilityError('stock_publication_source_missing', 404)
+        source = remote['identity']
+        if any(source.get(k) != v for k, v in identity.items()):
+            raise AvailabilityError('product_publication_identity_changed', 409)
+    except (product_editor.EditorError, publisher.transport.source.SourceError) as error:
+        raise AvailabilityError(error.code, error.status) from None
+    leaf = remote['leaf']
+    unmanaged = remote.get('unmanaged_stock') or {}
+    return {**base, 'identity': {k: source[k] for k in ('code', 'parent_code', 'variant_code', 'variant_id', 'product_id')},
+            'error': None,
+            'unmanaged': bool(unmanaged), 'stock': leaf['stock'], 'availability': leaf['availability'],
+            'can_add_to_basket_yn': leaf.get('can_add_to_basket_yn'),
+            'parent_availability': unmanaged.get('parent_availability'),
+            'stock_observation': _stock_states(remote.get('stock_observation'))}

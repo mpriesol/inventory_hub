@@ -122,3 +122,13 @@ exporting reviewed persistent choices, rather than a separate Atomer card store.
 Na karte Northfinder v **Nastavenia → Dostupnosti a prenos zásob** otvor náhľad dostupností pre BIKETREK. Počty vychádzajú z rovnakého výberu dodávateľských ponúk a natívnych mapovaní ako pracovná úloha. Ukazujú počet kandidátov v Hube. Koľko hodnôt sa v e-shope zmení, závisí od jeho aktuálneho stavu. Administrátor môže profil zapnúť alebo vypnúť. Ovládanie mení jedinú položku dodávateľskej konfigurácie a zachováva jej históriu. Vypnutie zastaví nové odosielanie, rozoslaný zápis môže dobehnúť.
 
 Načítanie náhľadu používa `GET /api/supplier-availability/{supplier}/publication/preview?shop_code=biketrek&brand=NORTHFINDER`. Každá ďalšia značka má vlastný parameter `brand`. Uloženie cez `PUT /api/supplier-availability/{supplier}/publication` vyžaduje potvrdenie a `expected_preview` z aktuálneho náhľadu. Pri zmene výberu alebo profilu treba náhľad obnoviť. Nastavuje sa existujúce `adapter_settings.availability_publication`. E-shopový profil na tejto karte neposiela počty kusov ani neaktivuje odpočty objednávok. Pre skutočné množstvá sa osobitne spúšťa pravidelný skladový prenos po zosúladení počiatočných stavov.
+
+### Prázdne skladové množstvo variantu Northfinder
+
+V nastaveniach dostupnosti vyber Northfinder, otvor náhľad rozsahu pre BIKETREK a zaškrtni **Použiť dostupnosť Northfinder aj pri prázdnom množstve variantu a jeho rodiča v BIKETREK**. Ak už synchronizácia beží, ulož pravidlo samostatným tlačidlom. Rozhodnutie môže zmeniť správca. Pri nejasnom výsledku obnov náhľad a skontroluj uložený stav.
+
+Pravidlo je predvolene vypnuté. Platí iba pre overenú väzbu konkrétneho variantu značky NORTHFINDER na BIKETREK. Keď Atomer alebo iný e-shop zobrazuje rovnaký tovar, jeho nastavenie ostáva samostatné. Hub rozlíši prázdnu hodnotu potvrdenú detailom variantu a rodiča od neznámej odpovede. Dostupnosť SKLADOM a vlastný sklad majú prednosť. Pri čerstvej potvrdenej nule dodávateľa môže Hub vypnúť objednávanie daného variantu. Tento režim neposiela množstvá.
+
+Po uložení môžeš v tej istej karte načítať odmietnuté varianty, skontrolovať SKU, označiť konkrétne riadky a zaradiť ich na novú kontrolu. Jedna požiadavka unesie najviac 100 vybraných riadkov. Zmena nastavenia sama neodošle celý katalóg znova. Po neistej odpovedi obnov zoznam.
+
+Pri predaji posledného vlastného kusa môže Hub uvoľniť štítok SKLADOM, ktorý na tomto variante sám nastavil po príjme. Potrebuje potvrdenú vlastnú nulu a čerstvý údaj dodávateľa. Predtým nastavený SKLADOM na variante alebo na rodičovi má naďalej prednosť. Ak Hub vypol objednávanie pri nulovej dostupnosti dodávateľa, po potvrdenom vlastnom príjme môže obnoviť pôvodný stav košíka.

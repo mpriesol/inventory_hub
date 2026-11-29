@@ -1,4 +1,26 @@
 {
+  "supplierAvailabilityRecheck": {
+    "title": "Opätovná kontrola dostupnosti variantov",
+    "reason": "Dôvod odmietnutia",
+    "stock_publication_invalid_quantity": "Neplatné skladové množstvo",
+    "stock_publication_stock_unknown": "Neznáme skladové množstvo",
+    "load": "Načítať odmietnuté varianty",
+    "readError": "Stav sa nepodarilo načítať. Skúste ho načítať znova.",
+    "changed": "Od označenia sa zmenil stav alebo nastavenie publikovania. Skontrolujte aktuálny zoznam.",
+    "uncertain": "Hub nepotvrdil zaradenie požiadavky. Skontrolujte načítaný stav a čas naplánovania.",
+    "disabled": "Publikovanie dostupnosti tohto dodávateľa je vypnuté.",
+    "managedOnly": "Pre tento profil zatiaľ nie je povolená zmena dostupnosti variantov bez sledovaného množstva v e-shope.",
+    "empty": "Na tejto strane nie sú odmietnuté varianty so zvoleným dôvodom.",
+    "selectPage": "Označiť všetky vhodné varianty na tejto strane",
+    "selectSku": "Označiť {{sku}}",
+    "state": "Stav kontroly",
+    "scheduled": "Kontrola naplánovaná",
+    "eligible": "Možno zaradiť",
+    "blocked": "Nemožno zaradiť",
+    "submit": "Zaradiť na kontrolu ({{count}})",
+    "queued": "Počet zaradených variantov: {{count}}.",
+    "range": "Záznamy {{from}} – {{to}} z {{total}}"
+  },
   "supplierPreorders": {
     "title": "Predobjednávky",
     "detail": "Predobjednávka",
@@ -3622,6 +3644,11 @@
     },
     "advancedSettings": "Rozšírené nastavenia",
     "supplierPublication": {
+      "unmanagedOn": "Pravidlo pre varianty bez evidovaného množstva je zapnuté.",
+      "unmanagedOff": "Pravidlo pre varianty bez evidovaného množstva je vypnuté.",
+      "unmanagedOption": "Použiť dostupnosť Northfinder aj pri prázdnom množstve variantu a jeho rodiča v BIKETREK.",
+      "unmanagedHelp": "Hub skontroluje variant aj rodiča. Chráni dostupnosť SKLADOM a vlastné zásoby. Pri čerstvej potvrdenej nule u dodávateľa môže vypnúť objednávanie daného variantu. Počet kusov v e-shope sa týmto pravidlom neupravuje.",
+      "unmanagedSave": "Uložiť pravidlo pre varianty",
       "title": "Dostupnosť {{brands}} na {{shop}}",
       "preview": "Skontrolovať rozsah synchronizácie",
       "refresh": "Obnoviť náhľad",

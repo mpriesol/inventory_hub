@@ -559,7 +559,12 @@ def put_supplier_config(supplier: str, payload: Dict[str, Any] = Body(...)) -> D
         from inventory_hub.config_normalize import normalize_availability_publication
         for key in ("availability_publication", "existing_card_matching", "catalog_image_fallback"):
             if key in adapter:
-                normalize_availability_publication(adapter[key])
+                policy = normalize_availability_publication(adapter[key], stock_option=key == "availability_publication")
+                if key == "availability_publication":
+                    previous = ((current_cfg or {}).get("adapter_settings") or {}).get(key) or {}
+                    if (policy.get("allow_unmanaged_stock", False) != previous.get("allow_unmanaged_stock", False)
+                            or policy.get("allow_unmanaged_stock") and supplier != "northfinder"):
+                        raise ValueError("Use the reviewed supplier publication profile to change unmanaged stock handling")
     except ValueError as error:
         raise HTTPException(status_code=422, detail={"code": "supplier_availability_invalid", "message": str(error)}) from None
     try:

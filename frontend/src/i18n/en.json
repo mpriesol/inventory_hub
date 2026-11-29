@@ -1,4 +1,26 @@
 {
+  "supplierAvailabilityRecheck": {
+    "title": "Recheck variant availability",
+    "reason": "Rejection reason",
+    "stock_publication_invalid_quantity": "Invalid stock quantity",
+    "stock_publication_stock_unknown": "Unknown stock quantity",
+    "load": "Load rejected variants",
+    "readError": "Could not load the current status. Try loading it again.",
+    "changed": "The outcome or publication settings changed after selection. Review the current list.",
+    "uncertain": "Hub did not confirm that the request was queued. Check the refreshed status and schedule.",
+    "disabled": "Availability publication is disabled for this supplier.",
+    "managedOnly": "This profile does not allow availability changes for variants without stock tracking in the shop.",
+    "empty": "No rejected variants on this page match the selected reason.",
+    "selectPage": "Select all eligible variants on this page",
+    "selectSku": "Select {{sku}}",
+    "state": "Recheck status",
+    "scheduled": "Recheck scheduled",
+    "eligible": "Eligible",
+    "blocked": "Unavailable",
+    "submit": "Queue for recheck ({{count}})",
+    "queued": "Variants queued: {{count}}.",
+    "range": "Records {{from}}–{{to}} of {{total}}"
+  },
   "supplierPreorders": {
     "title": "Supplier preorders",
     "detail": "Supplier preorder",
@@ -3622,6 +3644,11 @@
     },
     "advancedSettings": "Advanced settings",
     "supplierPublication": {
+      "unmanagedOn": "The rule for variants without a recorded quantity is on.",
+      "unmanagedOff": "The rule for variants without a recorded quantity is off.",
+      "unmanagedOption": "Use Northfinder availability when both the variant and its parent have an empty BIKETREK stock quantity.",
+      "unmanagedHelp": "Hub checks the variant and its parent and protects SKLADOM and confirmed own stock. A fresh, confirmed supplier zero can close that variant for orders. The rule leaves shop quantities unchanged.",
+      "unmanagedSave": "Save variant rule",
       "title": "{{brands}} availability on {{shop}}",
       "preview": "Check synchronization scope",
       "refresh": "Refresh preview",

@@ -43,7 +43,7 @@ let supplier = { supplier: 'fixture', name: 'Fixture supplier', feed_keys: ['sto
   next_run_at: null, last_error: null, manual_requested_at: null, last_item_count: null, running: false,
   availability: { orderable: 'do 7 dní', unknown: 'overíme' } };
 let showSloger = false, publicationFailure = false, readOnlyOperator = false;
-let publication = { supplier: 'northfinder', shop_code: 'biketrek', brands: ['NORTHFINDER'], enabled: false,
+let publication = { supplier: 'northfinder', shop_code: 'biketrek', brands: ['NORTHFINDER'], enabled: false, allow_unmanaged_stock:false,
   card_count: 3, simple_count: 1, variant_count: 2, blockers: [], preview_token: 'first-scope-proof' };
 let sloger = { ...clone(supplier), supplier: 'sloger', name: 'Sloger', revision: 1, feed_keys: ['b2b'], feed_key: 'b2b',
   manual_only: true, source_kind: 'b2b', refresh_scope: 'hub_products', refresh_progress: null };
@@ -77,6 +77,13 @@ const capacity = shop => ({ shop_code: shop, observed_at: '2026-10-14T19:00:00Z'
 let capacityMode = 'ok', sampleErrorCode = 'stock_sync_untranslated_sample_error', finishCapacity;
 const capacityText = key => i18n.t(`availabilitySync.capacity.${key}`);
 const calls = [];
+let recheckMode = 'ok', reviewedQueued = new Set(), allowUnmanagedRecheck = true;
+function recheckRow(id, error, extra = {}) {
+  return { product_id: id, sku: 'TEST-' + id, publication_id: '11111111-2222-4333-8444-' + String(id).padStart(12, '0'),
+    state: 'rejected', error, is_variant: true, failure_stage: 'preview_read', known_prewrite_failure: true,
+    recheck_eligible: true, retry_at: reviewedQueued.has(id) ? '2026-10-30T12:00:00Z' : null, ...extra };
+}
+
 global.fetch = async (path, init = {}) => {
   if (String(path).startsWith('/api/settings/catalogs/availabilities')) return reply({ items: [] });
   const body = init.body ? JSON.parse(init.body) : undefined; calls.push({ path, ...init, body });
@@ -95,15 +102,40 @@ global.fetch = async (path, init = {}) => {
     if (capacityMode === 'malformed') result = { shop_code: result.shop_code, probe: {}, quota: {} };
     return reply(result);
   }
+  if (url.pathname === '/api/supplier-availability/northfinder/publication/status') {
+    assert.equal(init.method, 'GET');
+    assert.equal(url.searchParams.get('state'), 'rejected');
+    const error = url.searchParams.get('error'), offset = Number(url.searchParams.get('offset'));
+    const invalid = error === 'stock_publication_invalid_quantity';
+    assert(invalid || error === 'stock_publication_stock_unknown');
+    assert.equal(url.searchParams.get('limit'), '100');
+    const changes = { 3: { recheck_eligible: false }, 4: { is_variant: null }, 5: { failure_stage: 'after_write' },
+      6: { known_prewrite_failure: false }, 7: { retry_at: '2026-11-02T10:30:00Z' } };
+    const rows = invalid ? Array.from({length: 101}, (_, i) => recheckRow(i + 1, error,
+      changes[i + 1] || (i >= 7 && i < 100 ? { is_variant: false } : {}))) : [recheckRow(200, error)];
+    return reply({ supplier: 'northfinder', shop_code: 'biketrek', enabled: true, allow_unmanaged_stock: allowUnmanagedRecheck,
+      outcome_scope: 'latest_recorded_supplier_shop', settings_revision: 7, total: rows.length, offset, limit: 100,
+      items: rows.slice(offset, offset + 100) });
+  }
+  if (url.pathname === '/api/supplier-availability/northfinder/publication/recheck') {
+    assert.equal(init.method, 'POST');
+    assert.equal(body.expected_revision, 7);
+    assert.deepEqual(body.expected_publication_ids, body.product_ids.map(id => recheckRow(id, '').publication_id));
+    if (recheckMode === 'conflict') return { ok: false, status: 409, json: async () => ({ detail: {code: 'supplier_availability_publication_preview_changed'} }) };
+    body.product_ids.forEach(id => reviewedQueued.add(id));
+    if (recheckMode === 'lost') throw Error('Synthetic response lost');
+    return reply({supplier: 'northfinder',shop_code:'biketrek',queued:body.product_ids.length});
+  }
   if (url.pathname === '/api/supplier-availability/northfinder/publication/preview') {
     assert.equal(init.method, 'GET'); assert.equal(url.searchParams.get('shop_code'), 'biketrek');
     assert.deepEqual(url.searchParams.getAll('brand'), ['NORTHFINDER']); return reply(publication);
   }
   if (url.pathname === '/api/supplier-availability/northfinder/publication') {
     assert.equal(init.method, 'PUT');
-    assert.deepEqual(body, { shop_code: 'biketrek', brands: ['NORTHFINDER'], enabled: !publication.enabled,
+    assert.equal(typeof body.allow_unmanaged_stock, 'boolean');
+    assert.deepEqual(body, { shop_code: 'biketrek', brands: ['NORTHFINDER'], enabled: body.enabled, allow_unmanaged_stock:body.allow_unmanaged_stock,
       confirmed: true, expected_preview: publication.preview_token });
-    publication = { ...publication, enabled: body.enabled, preview_token: publication.preview_token + '-next' };
+    publication = { ...publication, enabled: body.enabled, allow_unmanaged_stock:body.allow_unmanaged_stock, preview_token: publication.preview_token + '-next' };
     if (publicationFailure) throw Error('Synthetic response lost');
     return reply(publication);
   }
@@ -479,9 +511,16 @@ const writes = () => calls.filter(call => call.method !== 'GET');
   await click('supplier-publication-preview');
   assert.equal(publicationWrites().length, 1, 'Recovery only reads and never repeats the write');
   assert.equal(required('supplier-publication-status').textContent, i18n.t('availabilitySync.supplierPublication.on'));
+  await click('supplier-publication-unmanaged');
+  assert(required('supplier-publication-unmanaged-save').disabled, 'Blocked policy cannot be broadened');
+  publication.blockers = []; await click('supplier-publication-preview');
+  await click('supplier-publication-unmanaged'); await click('supplier-publication-unmanaged-save');
+  assert.equal(publication.allow_unmanaged_stock,true); assert.equal(publication.enabled,true);
+  assert(required('supplier-publication-unmanaged-save').disabled, 'Saved unchanged policy cannot be repeated');
+  publication.blockers = ['supplier_availability_feed_not_ready']; await click('supplier-publication-preview');
   assert(required('supplier-publication-apply').disabled, 'Disabling requires its own explicit confirmation');
   await click('supplier-publication-confirm'); await click('supplier-publication-apply');
-  assert.equal(publicationWrites().length, 2);
+  assert.equal(publicationWrites().length, 3);
   assert.equal(required('supplier-publication-status').textContent, i18n.t('availabilitySync.supplierPublication.off'));
   assert(!element('supplier-publication-confirm'), 'Blockers protect re-enabling after disable');
   readOnlyOperator = true; publication.blockers = [];
@@ -489,6 +528,37 @@ const writes = () => calls.filter(call => call.method !== 'GET');
   await click('load-suppliers'); await click('supplier-publication-preview');
   assert(element('supplier-publication-status') && !element('supplier-publication-apply'),
     'Operators can inspect the scope without write controls');
+  const rechecks = () => writes().filter(call => call.path.endsWith('/publication/recheck'));
+  assert.equal(rechecks().length, 0);
+  allowUnmanagedRecheck = false;
+  await click('supplier-recheck-load'); assert(required('supplier-recheck-row-1').disabled);
+  allowUnmanagedRecheck = true; await click('supplier-recheck-load');
+  for (const id of [3,5,6,7]) assert(required('supplier-recheck-row-' + id).disabled);
+  assert(!element('supplier-recheck-row-4') && !element('supplier-recheck-row-8'), 'Unverified or simple identities are omitted');
+  await click('supplier-recheck-all');
+  assert.equal(required('supplier-recheck-row-1').checked, true);
+  assert.equal(required('supplier-recheck-row-2').checked, true);
+  await click('supplier-recheck-next');
+  assert(required('supplier-recheck-submit').disabled, 'Selection never crosses an unreviewed page');
+  await click('supplier-recheck-row-101');
+  await click('supplier-recheck-prev');
+  assert(required('supplier-recheck-submit').disabled);
+  await click('supplier-recheck-row-2'); recheckMode = 'lost';
+  await click('supplier-recheck-submit');
+  assert.deepEqual(rechecks().map(call => call.body.product_ids), [[2]]);
+  assert(required('supplier-recheck-row-2').disabled && required('supplier-recheck-submit').disabled,
+    'After an uncertain result, diagnostics reload and the queued item stays disabled');
+  assert(required('supplier-recheck').textContent.includes(i18n.t('supplierAvailabilityRecheck.uncertain')));
+  await click('supplier-recheck-load');
+  assert.equal(rechecks().length, 1, 'Refresh cannot repeat a previous mutation');
+  await input('supplier-recheck-reason','stock_publication_stock_unknown');
+  await click('supplier-recheck-row-200'); recheckMode = 'conflict';
+  await click('supplier-recheck-submit');
+  assert(required('supplier-recheck').textContent.includes(i18n.t('supplierAvailabilityRecheck.changed')));
+  assert(required('supplier-recheck-submit').disabled, 'A rejected preview requires a fresh selection');
+  recheckMode = 'ok'; await click('supplier-recheck-row-200'); await click('supplier-recheck-submit');
+  assert.deepEqual(rechecks().map(call => call.body.product_ids), [[2], [200], [200]]);
+  assert(required('supplier-recheck-row-200').disabled);
   await act(async () => { root.unmount(); await tick(); });
   console.log('availability-sync-ui: supplier validation, CAS, inheritance, central authority, manual jobs, recovery, credentials and stale responses passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,3 +1,4 @@
+import { SupplierAvailabilityRecheck } from '../components/SupplierAvailabilityRecheck';
 import { CatalogSettingsPanel } from '../components/settings/CatalogSettingsPanel';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -81,20 +82,29 @@ function SupplierPublication({ supplier, shop, brands }: { supplier: string; sho
   const operation = useOperation();
   const [preview, setPreview] = useState<SupplierPublicationPreview | null>(null);
   const [confirmed, setConfirmed] = useState(false);
+  const [unmanaged, setUnmanaged] = useState(false);
   const operator = hubUser()?.role === 'operator';
   const text = (key: string) => t(`availabilitySync.supplierPublication.${key}`);
   const toggleAllowed = preview && (preview.enabled || !preview.blockers.length);
   function load() {
     setConfirmed(false); setPreview(null);
     void operation.run(false, signal => previewSupplierPublication(supplier, shop, brands, signal), value => {
-      setPreview(value); operation.recovered();
+      setPreview(value); setUnmanaged(value.allow_unmanaged_stock); operation.recovered();
     });
   }
   function apply() {
     if (!preview || !toggleAllowed || !confirmed || operator || operation.uncertain || operation.busy) return;
     setConfirmed(false);
-    void operation.run(true, () => setSupplierPublication(preview, !preview.enabled), value => {
-      setPreview(value); operation.recovered();
+    void operation.run(true, () => setSupplierPublication(preview, !preview.enabled, preview.enabled ? preview.allow_unmanaged_stock : unmanaged), value => {
+      setPreview(value); setUnmanaged(value.allow_unmanaged_stock); operation.recovered();
+    });
+  }
+  function saveUnmanaged() {
+    if (!preview?.enabled || operator || operation.busy || operation.uncertain || unmanaged === preview.allow_unmanaged_stock
+        || (unmanaged && preview.blockers.length)) return;
+    setConfirmed(false);
+    void operation.run(true, () => setSupplierPublication(preview, true, unmanaged), value => {
+      setPreview(value); setUnmanaged(value.allow_unmanaged_stock); operation.recovered();
     });
   }
   return <section className="availability-result" data-testid="supplier-publication">
@@ -109,6 +119,15 @@ function SupplierPublication({ supplier, shop, brands }: { supplier: string; sho
       <p role="status" data-testid="supplier-publication-status"><strong>{text(preview.enabled ? 'on' : 'off')}</strong></p>
       <p>{t('availabilitySync.supplierPublication.counts', { cards: preview.card_count, simple: preview.simple_count, variants: preview.variant_count })}</p>
       {!!preview.blockers.length && <ul>{preview.blockers.map(code => <li key={code}>{t(`availabilitySync.errors.${code}`, { defaultValue: code })}</li>)}</ul>}
+      <p>{text(preview.allow_unmanaged_stock ? 'unmanagedOn' : 'unmanagedOff')}</p>
+      {!operator && <div>
+        <label><input type="checkbox" data-testid="supplier-publication-unmanaged" checked={unmanaged} disabled={operation.busy}
+          onChange={event => { setUnmanaged(event.target.checked); setConfirmed(false); }} /> {text('unmanagedOption')}</label>
+        <p>{text('unmanagedHelp')}</p>
+        {preview.enabled && <Button variant="secondary" data-testid="supplier-publication-unmanaged-save"
+          disabled={operation.busy || unmanaged === preview.allow_unmanaged_stock || (unmanaged && !!preview.blockers.length)}
+          onClick={saveUnmanaged}>{text('unmanagedSave')}</Button>}
+      </div>}
       {toggleAllowed && !operator && <><p>{text(preview.enabled ? 'disableHelp' : 'enableHelp')}</p>
         <label className="opening-stock-confirmations"><input type="checkbox" data-testid="supplier-publication-confirm"
           disabled={operation.busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> {text(preview.enabled ? 'confirmDisable' : 'confirmEnable')}</label>
@@ -192,7 +211,10 @@ function SupplierCard({ value, replace, onBusy, onLeaveBlocked, refreshVersion, 
     {status === 'unconfigured' && <p data-testid={id('setup-help')}>{t('availabilitySync.setupFirst')}</p>}
     {status === 'not_loaded' && !value.last_error && <p data-testid={id('load-help')}>{t('availabilitySync.loadFirst')}</p>}
     {status === 'configuration_error' && <p role="alert">{t('availabilitySync.configurationHelp')}</p>}
-    {value.supplier === 'northfinder' && <SupplierPublication supplier={value.supplier} shop="biketrek" brands={['NORTHFINDER']} />}
+    {value.supplier === 'northfinder' && <>
+      <SupplierPublication supplier={value.supplier} shop="biketrek" brands={['NORTHFINDER']} />
+      <SupplierAvailabilityRecheck key={value.revision} supplier={value.supplier} shop="biketrek" />
+    </>}
     {value.publication?.enabled && <p data-testid={id('publication')}>{t('availabilitySync.scopedPublication', { shop: value.publication.shop_code, brands: value.publication.brands.join(', '), completed: value.publication.counts?.completed || 0, uncertain: value.publication.counts?.uncertain || 0, rejected: value.publication.counts?.rejected || 0 })}</p>}
     {!manualOnly && <><p data-testid={id('automation')}>{t(value.enabled ? 'availabilitySync.autoEnabled' : 'availabilitySync.automaticOff', { hours: value.interval_seconds / 3600 })}<HelpHint label={t('availabilitySync.scheduleHelpLabel')}>{t(value.supplier === 'husky' ? 'husky.syncHelp' : 'availabilitySync.dailyChangesOnly')}</HelpHint></p></>}
     {value.latest_run && <><SupplierRunResult key={value.latest_run.id} supplier={value.supplier} run={value.latest_run} /><Link data-testid={id('logs')} to={`/settings/logs?supplier=${encodeURIComponent(value.supplier)}&run_id=${value.latest_run.id}`}>{t('operationLogs.viewRun')}</Link></>}

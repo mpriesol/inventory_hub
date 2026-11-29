@@ -81,6 +81,14 @@ def _transport(document):
     return transport
 
 
+async def _read_document(selected, document):
+    if document.get('workflow') == 'supplier_availability' and document.get('allow_unmanaged_stock'):
+        from inventory_hub.services.supplier_availability_publication import read_document
+        return await read_document(document)
+    return await selected.read_remote(document['shop_code'], document['identity'], document['fingerprint'],
+                                      prices='sale_price_gross' in document['fields'])
+
+
 def _matches(remote, document, expected):
     selected = _transport(document)
     observed = selected.field_values(remote, document['fields'], remote['options'])
@@ -172,6 +180,10 @@ async def send(db, identifier):
     selected = _transport(document)
     if record.state != 'ready':
         return summary(record)  # repeated browser requests never send another PUT
+    if document.get('workflow') == 'supplier_availability' and document.get('allow_unmanaged_stock'):
+        from inventory_hub.services.supplier_availability_publication import send_batch
+        await send_batch(db, [identifier])
+        return summary(await _get(db, identifier))
     await db.rollback()
     if editor.now().isoformat() > document['expires_at']:
         raise ERROR('product_publication_expired')
@@ -179,7 +191,7 @@ async def send(db, identifier):
         raise ERROR('product_publication_target_changed')
     try:
         remote = await selected.read_remote(document['shop_code'], document['identity'], document['fingerprint'],
-            prices='sale_price_gross' in document['fields'])
+                prices='sale_price_gross' in document['fields'])
         if not _matches(remote, document, document['before']):
             raise ERROR('product_publication_remote_changed')
     except transport.source.SourceError as exc:
@@ -214,7 +226,7 @@ async def send(db, identifier):
     try:
         # Re-check after the durable fence closes the cross-request stale-read race.
         remote = await selected.read_remote(document['shop_code'], document['identity'], document['fingerprint'],
-            prices='sale_price_gross' in document['fields'])
+                prices='sale_price_gross' in document['fields'])
         if not _matches(remote, document, document['before']):
             state, error = 'rejected', 'product_publication_remote_changed'
         else:
@@ -259,8 +271,7 @@ async def resolve(db, identifier, request):
     selected = _transport(document)
     await db.rollback()
     try:
-        remote = await selected.read_remote(document['shop_code'], document['identity'], document['fingerprint'],
-            prices='sale_price_gross' in document['fields'])
+        remote = await _read_document(selected, document)
         observed = selected.field_values(remote, document['fields'], document['options'])
     except transport.source.SourceError as exc:
         raise ERROR(exc.code, exc.status) from None

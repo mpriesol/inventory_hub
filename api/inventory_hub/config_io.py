@@ -97,7 +97,7 @@ def _norm_supplier(cfg: Dict[str, Any]) -> Dict[str, Any]:
     adapter["availability"] = normalize_supplier_availability(adapter.get("availability"))
     for key in ("availability_publication", "existing_card_matching", "catalog_image_fallback"):
         if key in adapter:
-            adapter[key] = normalize_availability_publication(adapter[key])
+            adapter[key] = normalize_availability_publication(adapter[key], stock_option=key == "availability_publication")
     mp = cfg.setdefault("adapter_settings", {}).setdefault("mapping", {}).setdefault("postprocess", {})
     return cfg
 

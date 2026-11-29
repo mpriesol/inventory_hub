@@ -13,9 +13,7 @@ def _read(client, target):
                 **({} if variant else {'variants_yn': False})})
     row = source._one(result, 'variants' if variant else 'products')
     # Shared identity validation also rejects sets/parents posing as physical leaves.
-    identity_payload = deepcopy(result)
-    identity_payload['variants' if variant else 'products'][0]['stock'] = '0'
-    identity = source._observation(identity_payload, target)['identity']
+    identity = source._identity(row, target)
     return {'identity': identity, 'leaf': row}
 
 
@@ -107,7 +105,7 @@ def _availability_observations(payload, targets):
     return result
 
 
-def _read_availability_many(shop, targets, fingerprint):
+def _read_availability_many(shop, targets, fingerprint, *, allow_unmanaged_stock=False):
     from inventory_hub.services.stock_sync_source import batch_groups, _consistent_identities
     groups = batch_groups(targets)
     client = source._client(shop, fingerprint)
@@ -120,7 +118,11 @@ def _read_availability_many(shop, targets, fingerprint):
                 group['filter']: ';'.join(target['code'] for target in group['targets']),
                 'page': 1, 'current_page_items': 100})
             try:
-                result.update(_availability_observations(payload, group['targets']))
+                observations = _availability_observations(payload, group['targets'])
+                if allow_unmanaged_stock and shop == 'biketrek' and group['path'] == 'products/variants':
+                    from inventory_hub.services.northfinder_unmanaged_stock import read_parents
+                    read_parents(client, payload['variants'], group['targets'], observations)
+                result.update(observations)
             except source.SourceError as error:
                 result.update({target['code']: error for target in group['targets']})
         valid = {code: {'observation': {'identity': value['identity']}}
@@ -134,9 +136,9 @@ def _read_availability_many(shop, targets, fingerprint):
         client.session.close()
 
 
-async def read_availability_many(shop, targets, fingerprint):
+async def read_availability_many(shop, targets, fingerprint, *, allow_unmanaged_stock=False):
     """Return a remote observation or a safe SourceError for each exact code."""
-    return await asyncio.to_thread(_read_availability_many, shop, targets, fingerprint)
+    return await asyncio.to_thread(_read_availability_many, shop, targets, fingerprint, allow_unmanaged_stock=allow_unmanaged_stock)
 
 
 def money(value):
@@ -155,9 +157,15 @@ def field_values(remote, fields, options):
     leaf = remote['leaf']
     values = {}
     if 'availability' in fields:
-        if not isinstance(leaf.get('availability'), str):
-            raise source.SourceError('supplier_availability_publication_remote_unknown', 422)
-        values.update(availability=leaf['availability'], remote_stock=source._quantity(leaf.get('stock')))
+        if 'unmanaged_stock' in remote:
+            proof = remote['unmanaged_stock']
+            values.update(availability=leaf['availability'], remote_stock=None,
+                          parent_stock=proof['parent_stock'], parent_availability=proof['parent_availability'],
+                          can_add_to_basket_yn=proof['can_add_to_basket_yn'])
+        else:
+            if not isinstance(leaf.get('availability'), str):
+                raise source.SourceError('supplier_availability_publication_remote_unknown', 422)
+            values.update(availability=leaf['availability'], remote_stock=source._quantity(leaf.get('stock')))
     for field in ('archived_yn', 'can_add_to_basket_yn'):
         if field in fields:
             if type(leaf.get(field)) is not bool:

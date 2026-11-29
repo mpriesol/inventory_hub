@@ -38,6 +38,7 @@ class SupplierPublicationProfileInput(StockPublicationConfirmed):
     shop_code: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,49}$")
     brands: list[str] = Field(min_length=1, max_length=50)
     enabled: bool
+    allow_unmanaged_stock: bool = False
     expected_preview: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
@@ -46,10 +47,18 @@ class SupplierAvailabilityRecheckInput(BaseModel):
     expected_revision: int = Field(ge=0)
     product_ids: list[int] = Field(min_length=1, max_length=100)
 
+    expected_publication_ids: list[str] | None = Field(default=None, min_length=1, max_length=100)
+
     @model_validator(mode="after")
     def valid_products(self):
         if any(product_id <= 0 for product_id in self.product_ids) or len(set(self.product_ids)) != len(self.product_ids):
             raise ValueError("Select distinct positive product IDs")
+        if self.expected_publication_ids is not None:
+            from uuid import UUID
+            ids = self.expected_publication_ids
+            if (len(ids) != len(self.product_ids) or len(set(ids)) != len(ids)
+                    or any(str(UUID(identifier)) != identifier for identifier in ids)):
+                raise ValueError("Supply one distinct publication UUID per selected product")
         return self
 
 

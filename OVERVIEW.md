@@ -102,6 +102,8 @@ Repozitár obsahuje 65 SQL súborov (`001`–`065`). Aktuálny upgrade runner m�
 
 Migrácia 064 pridáva samostatný prístup xTreku k dennému CSV Northfinder s dostupnosťou a viditeľnosťou. Migrácia 065 ukladá časové údaje potrebné na vysvetlenie odmietnutých odpovedí pri zbere objednávok.
 
+Opt-in Northfinder/BIKETREK v nastaveniach dostupnosti overí aj prázdne množstvo na konkrétnom variante a jeho rodičovi. Operátor môže skontrolovať odmietnuté SKU a zaradiť vybrané varianty na nové overenie. [Nastavenia dostupnosti](docs/availability-sync.md).
+
 Migrácia 063 umožňuje obmedziť pravidelný prenos zásob na aktívne väzby jedného dodávateľa. Pravidelný prenos vyžaduje zosúladené objednávky a kontrolné body.
 
 Migrácia 062 dopĺňa zdrojové údaje dodávateľského dokladu a cenu pred riadkovou zľavou.
