@@ -152,7 +152,8 @@ async def reconcile_source_codes(db, supplier_code, raw_codes, cfg=None):
     return reports
 
 
-async def bind_explicit_supplier_source(db, product_id, supplier_id, supplier_sku, *, barcodes=(), brand=None, actor="manual-card"):
+async def bind_explicit_supplier_source(db, product_id, supplier_id, supplier_sku, *, barcodes=(), brand=None,
+                                        actor="manual-card", identifier_only=False):
     """Attach a reviewed supplier code without interpreting a legacy SKU prefix.
 
     The caller owns the identity lock. A manual/no-feed source is a supplier
@@ -171,12 +172,14 @@ async def bind_explicit_supplier_source(db, product_id, supplier_id, supplier_sk
     source_eans = ()
     if source is not None:
         catalog = (source.attributes or {}).get("catalog") or {}
+        if identifier_only and catalog.get("import_blockers"):
+            raise AvailabilityError("supplier_card_links_source_identity_changed", 409)
         source_eans = verified_barcodes((source.ean or "", *(catalog.get("eans") or [])))
         owners = set(await db.scalars(select(ProductSupplySource.product_id).where(
             ProductSupplySource.supplier_product_id == source.id)))
         if owners - {product_id}:
             raise AvailabilityError("supplier_source_multiple_products", 409)
-        if not source.is_active or source.is_discontinued:
+        if not identifier_only and (not source.is_active or source.is_discontinued):
             raise AvailabilityError("supplier_source_inactive", 409)
         from inventory_hub.product_editor_models import ProductEditorOverride
         from inventory_hub.services.sku_policy import brand_key, registered_brand_id
@@ -204,7 +207,7 @@ async def bind_explicit_supplier_source(db, product_id, supplier_id, supplier_sk
             ProductSupplySource.product_id == product_id, SupplierProduct.supplier_id == supplier_id)
     if source is not None:
         other_sources = other_sources.where(ProductSupplySource.supplier_product_id != source.id)
-    if await db.scalar(other_sources):
+    if not identifier_only and await db.scalar(other_sources):
         raise AvailabilityError("supplier_link_already_configured", 409)
     supplied = verified_barcodes(barcodes)
     supplied_keys = {ProductIdentifierService.gtin_key(value) for value in supplied}
@@ -216,18 +219,22 @@ async def bind_explicit_supplier_source(db, product_id, supplier_id, supplier_sk
     result = (await load_identity_index(db, 0, [identity], local=True)).resolve(identity)
     if result.status == "conflict" or result.product_id != product_id:
         raise AvailabilityError("supplier_card_links_identity_conflict", 409)
+    alias = await db.scalar(select(ProductIdentifier.id).where(ProductIdentifier.product_id == product_id,
+        ProductIdentifier.supplier_id == supplier_id, ProductIdentifier.value == supplier_sku,
+        ProductIdentifier.identifier_type == IdentifierType.supplier_sku))
+    if alias is None:
+        notes = (f"Reviewed supplier code ({actor}); canonical SKU retained" if identifier_only
+                 else "Reviewed card creation: explicit supplier code; canonical SKU retained")
+        await ProductIdentifierService(db).add_identifier(product_id, supplier_sku, IdentifierType.supplier_sku,
+            supplier_id=supplier_id, notes=notes)
+    if identifier_only:
+        return {"product_id": product_id, "created_identifier": alias is None}
     if source is None:
         source = SupplierProduct(supplier_id=supplier_id, supplier_sku=supplier_sku, name=product.name,
             brand=product.brand or brand,
             attributes={"supplier_identity": {"source": "manual_card", "actor": actor}})
         db.add(source)
         await db.flush()
-    alias = await db.scalar(select(ProductIdentifier.id).where(ProductIdentifier.product_id == product_id,
-        ProductIdentifier.supplier_id == supplier_id, ProductIdentifier.value == supplier_sku,
-        ProductIdentifier.identifier_type == IdentifierType.supplier_sku))
-    if alias is None:
-        await ProductIdentifierService(db).add_identifier(product_id, supplier_sku, IdentifierType.supplier_sku,
-            supplier_id=supplier_id, notes="Reviewed card creation: explicit supplier code; canonical SKU retained")
     link = await db.scalar(select(ProductSupplySource).where(ProductSupplySource.product_id == product_id,
         ProductSupplySource.supplier_product_id == source.id))
     if link is None:
@@ -236,14 +243,14 @@ async def bind_explicit_supplier_source(db, product_id, supplier_id, supplier_sk
     return {"product_id": product_id, "supplier_product_id": source.id, "created_link": link is None}
 
 
-async def _link_verified_code(db, supplier, payload, *, actor):
+async def _link_verified_code(db, supplier, payload, *, actor, identifier_only=False):
     """A reviewed historical offer can be linked even before the supplier lists it again."""
     from inventory_hub.services.canonical_products import current_product_condition
     from inventory_hub.services.identifiers import ProductIdentifierService
 
     product = await db.scalar(select(Product).where(
         Product.id == payload.product_id, Product.is_active.is_(True), current_product_condition()))
-    if not product or product.sku != payload.hub_sku:
+    if not product or product.sku != payload.hub_sku or (identifier_only and product.item_type != "stock"):
         raise AvailabilityError("supplier_card_links_identity_conflict", 409)
     barcodes = list(await db.scalars(select(ProductIdentifier.value).where(
         ProductIdentifier.product_id == product.id,
@@ -252,7 +259,7 @@ async def _link_verified_code(db, supplier, payload, *, actor):
     if not key or key not in {ProductIdentifierService.gtin_key(barcode) for barcode in barcodes}:
         raise AvailabilityError("supplier_card_links_identity_conflict", 409)
     return await bind_explicit_supplier_source(db, product.id, supplier.id, payload.supplier_sku,
-        barcodes=(payload.ean,), actor=actor)
+        barcodes=(payload.ean,), actor=actor, identifier_only=identifier_only)
 
 
 async def link_verified_codes(db, supplier_code, payload, *, actor):
@@ -264,7 +271,8 @@ async def link_verified_codes(db, supplier_code, payload, *, actor):
     for row in payload.items:
         try:
             async with db.begin_nested():
-                result = await _link_verified_code(db, supplier, row, actor=actor)
+                result = await _link_verified_code(db, supplier, row, actor=actor,
+                                                   identifier_only=payload.identifiers_only)
             items.append({**result, "hub_sku": row.hub_sku, "supplier_sku": row.supplier_sku})
         except AvailabilityError as error:
             items.append({"product_id": row.product_id, "hub_sku": row.hub_sku, "supplier_sku": row.supplier_sku,

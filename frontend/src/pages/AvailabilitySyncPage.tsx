@@ -9,6 +9,7 @@ import { HelpHint } from '../components/ui/HelpHint';
 import { getUpgatesCapacity, UpgatesCapacity } from '../api/upgatesCapacity';
 import { accessRevision, hubUser, hubUnlocked, subscribeAccess, unlockHub } from '../api/access';
 import { getSupplierAvailability, getSupplierFeedFailures, SupplierFeedRun, SupplierFeedFailures, reconcileSupplierLinks, runSupplierAvailability, saveSupplierAvailability, SupplierAvailabilitySettings, SupplierLinkIssue, supplierAvailabilityErrorCode, type MissingVisibility, previewSupplierPublication, setSupplierPublication, type SupplierPublicationPreview } from '../api/supplierAvailability';
+import { previewNorthfinderCodes, saveNorthfinderCodes, type SupplierCodePreview, type SupplierCodeResult } from '../api/supplierAvailability';
 import { listAvailabilityOptions } from '../api/catalogs';
 import { getStockSyncOptions, getStockSyncRun, resolveStockSyncItem, runStockSync, saveStockSyncSettings, saveStockSyncWarehouse,
   STOCK_SYNC_FIELDS, StockSyncField, StockSyncOptions, StockSyncRunDetail, StockSyncValues, StockSyncResolution, StockSyncItem } from '../api/stockSync';
@@ -41,6 +42,51 @@ function Feedback({ error, uncertain }: { error: string; uncertain: boolean }) {
   const { t } = useTranslation();
   return <>{uncertain && <p role="alert" className="opening-stock-notice">{t('availabilitySync.uncertain')}</p>}
     {error && <p role="alert" className="opening-stock-errors">{t(`availabilitySync.errors.${error}`, { defaultValue: t('availabilitySync.requestFailed') })} <code>{error}</code></p>}</>;
+}
+
+function NorthfinderSupplierCodes() {
+  const { t } = useTranslation();
+  const label = (key: string, values?: Record<string, number>) => t(`availabilitySync.supplierCodes.${key}`, values);
+  const operation = useOperation();
+  const [plan, setPlan] = useState<SupplierCodePreview | null>(null);
+  const [results, setResults] = useState<SupplierCodeResult[]>([]);
+
+  function load() {
+    void operation.run(false, previewNorthfinderCodes, value => {
+      setPlan(value);
+      operation.recovered();
+    });
+  }
+  function apply() {
+    if (!plan?.items.length || operation.uncertain) return;
+    setResults([]);
+    void operation.run(true, async signal => {
+      const credential = accessRevision();
+      const results: SupplierCodeResult[] = [];
+      for (let offset = 0; offset < plan.items.length; offset += 50) {
+        if (signal.aborted || credential !== accessRevision()) throw new DOMException('Aborted', 'AbortError');
+        const batch = await saveNorthfinderCodes(plan.items.slice(offset, offset + 50), signal);
+        if (signal.aborted || credential !== accessRevision()) throw new DOMException('Aborted', 'AbortError');
+        results.push(...batch.items);
+        setResults([...results]);
+      }
+      return previewNorthfinderCodes(signal);
+    }, setPlan);
+  }
+  const failed = results.filter(item => item.error);
+  return <details className="availability-advanced" data-testid="northfinder-supplier-codes">
+    <summary>{label('title')}</summary>
+    <div className="availability-actions">
+      <Button size="sm" variant="secondary" disabled={operation.busy} onClick={load}>{label('preview')}</Button>
+      {plan && <Button size="sm" disabled={operation.busy || operation.uncertain || !plan.items.length} onClick={apply}>
+        {label('apply', { count: plan.items.length })}
+      </Button>}
+    </div>
+    {plan && <p>{label('summary', { total: plan.total, linked: plan.linked, unresolved: plan.unresolved, inactive: plan.inactive_unlinked, conflicts: plan.conflicts })}</p>}
+    {results.length > 0 && <p role="status">{label('result', { saved: results.filter(item => item.created_identifier).length, failed: failed.length })}</p>}
+    {failed.length > 0 && <ul>{failed.slice(0, 10).map(item => <li key={item.supplier_sku}><code>{item.hub_sku}</code> · {item.error}</li>)}</ul>}
+    <Feedback error={operation.error} uncertain={operation.uncertain} />
+  </details>;
 }
 
 function SupplierRunResult({ supplier, run }: { supplier: string; run: SupplierFeedRun }) {
@@ -212,6 +258,7 @@ function SupplierCard({ value, replace, onBusy, onLeaveBlocked, refreshVersion, 
     {status === 'not_loaded' && !value.last_error && <p data-testid={id('load-help')}>{t('availabilitySync.loadFirst')}</p>}
     {status === 'configuration_error' && <p role="alert">{t('availabilitySync.configurationHelp')}</p>}
     {value.supplier === 'northfinder' && <>
+      {hubUser()?.role !== 'operator' && <NorthfinderSupplierCodes />}
       <SupplierPublication supplier={value.supplier} shop="biketrek" brands={['NORTHFINDER']} />
       <SupplierAvailabilityRecheck key={value.revision} supplier={value.supplier} shop="biketrek" />
     </>}

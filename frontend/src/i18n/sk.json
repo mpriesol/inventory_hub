@@ -3882,6 +3882,13 @@
     "next": "Ďalšie",
     "itemPage": "Položky {{first}} – {{last}} z {{total}}",
     "reconcileLinks": "Prepojiť dostupnosti",
+    "supplierCodes": {
+      "title": "Dodávateľské kódy pre príjem",
+      "preview": "Skontrolovať dodávateľské kódy",
+      "apply": "Zapísať kódy ({{count}})",
+      "summary": "Karty Northfinder {{total}}. Kód evidovaný pri {{linked}} kartách. Po zápise chýba kód pri {{unresolved}} kartách, z toho neaktívnych {{inactive}}. Rozpory pri {{conflicts}} kódoch.",
+      "result": "Pridané kódy {{saved}}. Odmietnuté {{failed}}."
+    },
     "linksHelp": "Doplní jednoznačné väzby medzi existujúcimi produktmi a dodávateľskými kódmi. Použije uložené údaje; nemení SKU ani množstvá a nič neodosiela do e-shopov. Potom obnov skladovú tabuľku.",
     "linksComplete": "Prepojenie dokončené. Skontrolovaných produktov: {{scanned}}.",
     "linksProgress": "Prepojenie prebieha. Skontrolovaných produktov: {{scanned}}.",

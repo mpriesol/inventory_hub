@@ -8,7 +8,7 @@ from inventory_hub.access import admin_access, operator_access
 from inventory_hub.database import get_session
 from inventory_hub.routers.stock_settings import NoStoreRoute
 from inventory_hub.services import supplier_availability as service
-from inventory_hub.services import supplier_links, supplier_publication_profile
+from inventory_hub.services import northfinder_supplier_codes, supplier_links, supplier_publication_profile
 from inventory_hub.services.supplier_availability_source import AvailabilityError
 from inventory_hub.supplier_availability_types import (
     SupplierPublicationProfileInput, SupplierAvailabilityInput, SupplierAvailabilityRunInput, SupplierLinkReconcileInput, SupplierAvailabilityRecheckInput,
@@ -101,6 +101,11 @@ async def reconcile_links(supplier: SupplierCode, payload: SupplierLinkReconcile
     """Attach exact existing supplier identities using only local downloaded data."""
     return await _call(supplier_links.reconcile_supplier_links(
         db, supplier, after_product_id=payload.after_product_id, limit=payload.limit, match_catalog=True))
+
+
+@router.get("/northfinder/links/identifier-preview", dependencies=[Depends(admin_access)])
+async def preview_northfinder_identifiers(db: AsyncSession = Depends(get_session)):
+    return await _call(northfinder_supplier_codes.preview(db))
 
 
 @router.post("/{supplier}/links/confirmed-codes", dependencies=[Depends(admin_access)])
