@@ -5,6 +5,8 @@ import { accessRevision, hubUser } from '../api/access';
 import { billingPreview, billingSettings, configureBilling, creditBilling, issueBilling, recoverBilling, switchBilling,
   type BillingCredit, type BillingIssue, type BillingIssuer, type BillingPreview, type BillingPreviewInput,
   type BillingResult, type BillingSettings } from '../api/salesBilling';
+import { BillingDraftEditor } from './BillingDraftEditor';
+import { creditOptions, type CreditBalance } from '../api/salesBilling';
 import { invoiceMoney } from '../pages/invoiceArchiveUi';
 
 const issuerFields = ['name', 'street', 'city', 'postal_code', 'company_id', 'tax_id', 'vat_id', 'registry_entry', 'iban'] as const;
@@ -36,14 +38,18 @@ function useIssuance<T extends { request_id: string }>(key: string, send: (body:
     const access = accessRevision();
     active.current = true; setBusy(true); setError(''); setResult(null);
     try {
-      const data = JSON.stringify(body);
+      // An interrupted request can be located by UUID without persisting the buyer's address.
+      const data = JSON.stringify('edits' in body && body.edits ? { request_id:body.request_id } : body);
       sessionStorage.setItem(storage, data);
       if (sessionStorage.getItem(storage) !== data) throw { code: 'recovery_storage_unavailable' };
       setPending(body);
       let saved: BillingResult | undefined;
       if (check) {
         try { saved = await recoverBilling(body.request_id); }
-        catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+        catch (error) {
+          if ((error as { status?: number }).status !== 404) throw error;
+          if (Object.keys(body).length === 1) throw {code:'draft_preview_required', knownUnapplied:true};
+        }
       }
       if (access !== accessRevision()) return;
       saved ??= await send(body);
@@ -91,6 +97,7 @@ export function AtomerBillingPanel({ onIssued = () => {}, configure = false }: {
   const order = query.get('order') || '';
   const [params, setParams] = useState(() => ({...emptyPreview, order_number: /^[1-9][0-9]{0,19}$/.test(order) ? order : ''}));
   const [preview, setPreview] = useState<BillingPreview | null>(null);
+  const [editing, setEditing] = useState(false);
   const [confirmed, setConfirmed] = useState(false), [error, setError] = useState('');
   const working = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -125,7 +132,7 @@ export function AtomerBillingPanel({ onIssued = () => {}, configure = false }: {
   }
   useEffect(() => { void perform(billingSettings, adopt); }, []);
   return <section id="billing" className="panel atomer-panel"><h2 data-testid="atomer-billing-open">{label(configure ? 'settings' : 'title')}</h2>
-    <p className="muted small">{label('scope')}</p>
+
     {error && <p role="alert" className="notice error">{label('errors.' + error)}</p>}
     {busy && <p role="status">{t('common.loading')}</p>}
     <OperationResult action={issuance} />
@@ -163,13 +170,19 @@ export function AtomerBillingPanel({ onIssued = () => {}, configure = false }: {
         {previewFields.map(key => <label key={key}>{label('field.' + key)}
           <input required data-testid={'billing-' + key} type={key === 'order_number' ? 'text' : 'date'} inputMode={key === 'order_number' ? 'numeric' : undefined}
             pattern={key === 'order_number' ? '[1-9][0-9]{0,19}' : undefined} value={params[key]}
-            onChange={event => { setParams({ ...params, [key]: event.target.value }); setPreview(null); setConfirmed(false); }} />
+            onChange={event => { setParams({ ...params, [key]: event.target.value, ...(key==='order_number' ? {edits:undefined} : {}) }); setEditing(false); setPreview(null); setConfirmed(false); }} />
         </label>)}
       </div><footer><button type="submit" data-testid="billing-preview">{label('preview')}</button></footer></fieldset></form>}
     </>}
-    {preview && <section aria-label={label('preview')}>
+    {!configure && (preview || error === 'sales_billing_business_case_review') && !editing && <button type="button" disabled={locked} onClick={() => {setEditing(true);setConfirmed(false);}}>{t('xtrek.editDraft')}</button>}
+    {editing && <BillingDraftEditor preview={preview} previous={params.edits} busy={locked} cancel={()=>setEditing(false)} apply={edits=>{
+      const next={...params,edits}; setParams(next);setConfirmed(false);setPreview(null);
+      void perform(()=>billingPreview(next), value=>{setPreview(value);setEditing(false);});
+    }}/>}
+    {preview && !editing && <section aria-label={label('preview')}>
       <h3>{label('preview')}</h3>
       <p>{preview.buyer.lines.join(' · ')}</p>
+      {preview.buyer.ids && <p>{Object.entries(preview.buyer.ids).map(([key,v])=>key+' '+v).join(' · ')}</p>}
       {preview.has_proforma && <p className="notice warning">{label('proforma')}</p>}
       <div className="table-scroll"><table><thead><tr>
         {['description', 'quantity', 'net', 'tax', 'gross'].map(key => <th key={key} scope="col">{label('field.' + key)}</th>)}
@@ -182,7 +195,7 @@ export function AtomerBillingPanel({ onIssued = () => {}, configure = false }: {
           onChange={event => setConfirmed(event.target.checked)} />{label('confirmIssue')}</label>
         <button type="button" className="primary" data-testid="billing-issue" disabled={!confirmed} onClick={() => {
           void issuance.submit({ ...params, request_id: crypto.randomUUID(), preview_hash: preview.preview_hash,
-            customer_type: 'consumer', delivered_and_advance_checked: true }, false);
+            customer_type: preview.customer_type || 'consumer', delivered_and_advance_checked: true }, false);
         }}>{label('issue')}</button>
       </fieldset>}
     </section>}
@@ -193,18 +206,34 @@ export function AtomerBillingCredit({ invoice }: { invoice: number }) {
   const { t } = useTranslation();
   const [note, setNote] = useState(''), [confirmed, setConfirmed] = useState(false);
   const action = useIssuance('credit:' + invoice, (body: BillingCredit) => creditBilling(invoice, body));
-  return <details className="panel">
-    <summary>{t('salesBilling.credit')}</summary>
+  const [open, setOpen] = useState(false), [all, setAll] = useState(true);
+  const [balance, setBalance] = useState<CreditBalance[] | null>(null), [failed, setFailed] = useState(false);
+  const [selected, setSelected] = useState<Record<number,string>>({});
+  const [attempt,setAttempt] = useState(0);
+  useEffect(()=>{
+    if (!open) return;
+    let current=true; setFailed(false);
+    creditOptions(invoice).then(v=>{if(current)setBalance(v);}).catch(()=>{if(current)setFailed(true);});
+    return ()=>{current=false;};
+  },[invoice,open,attempt,action.result]);
+  const lines = Object.entries(selected).filter(([,qty])=>Number(qty)>0).map(([k,quantity])=>({position:Number(k),quantity}));
+  if (!open && !action.pending) return <button type="button" onClick={()=>setOpen(true)}>{t('xtrek.createCredit')}</button>;
+  return <section className="panel"><h3>{t('xtrek.createCredit')}</h3>
     <OperationResult action={action} />
-    {!action.result && <form onSubmit={event => {
+    {failed && <p role="alert">{t('xtrek.creditLoadFailed')} <button onClick={()=>setAttempt(v=>v+1)}>{t('atomerAvailability.refresh')}</button></p>}
+    {!action.result && balance && <form onSubmit={event => {
       event.preventDefault();
-      if (confirmed) void action.submit({ request_id: crypto.randomUUID(), reason: note.trim(), confirmed: true }, false);
+      if (confirmed) void action.submit({ request_id:crypto.randomUUID(), reason:note.trim(), confirmed:true,...(all?{}:{lines}) },false);
     }}><fieldset disabled={action.busy || !!action.pending}>
-      <label>{t('salesBilling.creditReason')}<input required minLength={3} maxLength={250} value={note}
-        onChange={event => setNote(event.target.value)} /></label>
-      <label className="check"><input type="checkbox" checked={confirmed}
-        onChange={event => setConfirmed(event.target.checked)} />{t('salesBilling.confirmCredit')}</label>
-      <button type="submit" className="primary" disabled={!confirmed}>{t('salesBilling.issueCredit')}</button>
+      <label>{t('xtrek.creditScope')}<select value={all?'all':'some'} onChange={e=>{setAll(e.target.value==='all');setConfirmed(false);}}>
+        <option value="all">{t('xtrek.creditAll')}</option><option value="some">{t('xtrek.creditSome')}</option>
+      </select></label>
+      {!all && balance.filter(r=>Number(r.remaining)>0).map(r=><label key={r.position}>{r.description} · {t('xtrek.creditBalance',{qty:r.remaining})}
+        <input type="number" min="0" max={r.remaining} step="0.001" value={selected[r.position]??''}
+          onChange={e=>{setSelected({...selected,[r.position]:e.target.value});setConfirmed(false);}}/></label>)}
+      <label>{t('salesBilling.creditReason')}<input required minLength={3} maxLength={250} value={note} onChange={e=>{setNote(e.target.value);setConfirmed(false);}}/></label>
+      <label className="check"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>{t('xtrek.confirmCredit')}</label>
+      <button type="submit" className="primary" disabled={!confirmed || !balance.some(r=>Number(r.remaining)>0) || !all && !lines.length}>{t('salesBilling.issueCredit')}</button>
     </fieldset></form>}
-  </details>;
+  </section>;
 }

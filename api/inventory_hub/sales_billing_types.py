@@ -1,6 +1,7 @@
 """Inputs for controlled issuance and an independent, opt-in shop cutover."""
 import re
 from datetime import date
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -56,20 +57,64 @@ class BillingSwitch(BillingInput):
     old_issuer_stopped: StrictBool = False
 
 
+class BuyerEdit(BillingInput):
+    name: StrictStr = Field(min_length=2, max_length=160)
+    street: StrictStr = Field(min_length=2, max_length=160)
+    postal_city: StrictStr = Field(min_length=4, max_length=160)
+    company_id: StrictStr | None = Field(default=None, pattern=r'^\d{8}$')
+    tax_id: StrictStr | None = Field(default=None, pattern=r'^\d{10}$')
+    vat_id: StrictStr | None = Field(default=None, pattern=r'^SK\d{10}$')
+
+    @model_validator(mode='after')
+    def readable(self):
+        if not all(value.isprintable() for value in (self.name, self.street, self.postal_city)):
+            raise ValueError('Invalid buyer address')
+        return self
+
+
+class LineEdit(BillingInput):
+    position: StrictInt = Field(ge=1, le=260)
+    description: StrictStr = Field(min_length=1, max_length=250)
+    quantity: Decimal = Field(gt=0, max_digits=10, decimal_places=3)
+    unit_net: Decimal = Field(ge=0, max_digits=12, decimal_places=4)
+    rate: Literal[5, 19, 23]
+
+
+class DraftEdit(BillingInput):
+    reason: StrictStr = Field(min_length=3, max_length=250)
+    buyer: BuyerEdit | None = None
+    lines: list[LineEdit] = Field(default_factory=list, max_length=260)
+
+    @model_validator(mode='after')
+    def unique_changes(self):
+        if (not self.buyer and not self.lines or len({r.position for r in self.lines}) != len(self.lines)
+                or not self.reason.isprintable() or any(not r.description.isprintable() for r in self.lines)):
+            raise ValueError('Invalid draft changes')
+        return self
+
+
 class InvoicePreview(BillingInput):
     order_number: OrderNumber
     delivered_on: date
     due_on: date
+    edits: DraftEdit | None = None
 
 
 class InvoiceIssue(InvoicePreview):
     request_id: UUID
     preview_hash: Hash
-    customer_type: Literal['consumer']
+    customer_type: Literal['consumer', 'business']
     delivered_and_advance_checked: Literal[True]
 
 
+class CreditLine(BillingInput):
+    position: StrictInt = Field(ge=1, le=260)
+    quantity: Decimal = Field(gt=0, max_digits=10, decimal_places=3)
+
+
 class CreditIssue(BillingInput):
+    lines: list[CreditLine] | None = Field(default=None, min_length=1, max_length=260)
+
     request_id: UUID
     reason: StrictStr = Field(min_length=3, max_length=250)
     confirmed: Literal[True]

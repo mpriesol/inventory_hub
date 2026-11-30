@@ -83,6 +83,22 @@ class BillingEvidenceTests(unittest.TestCase):
             with self.subTest(error=error), self.assertRaisesRegex(source.BillingOrderError, error):
                 service.snapshot(source.parse(html, ORDER), settings(), input_preview(), DATE)
 
+    def test_business_identifiers_manual_draft_and_source_preservation(self):
+        html = order_html().replace('never-copy@example.test', 'IČO: 12345678<br>DIČ: 1023456789<br>IČ DPH: SK1023456789')
+        order = source.parse(html, ORDER)
+        payload = input_preview().model_dump()
+        payload['edits'] = {'reason':'Dohodnutá cena', 'lines':[{'position':1,'description':'Bunda L',
+            'quantity':'2','unit_net':'9.45','rate':23}]}
+        result = service.snapshot(order, settings(), InvoicePreview(**payload), DATE)
+        self.assertEqual(result['customer_type'], 'business')
+        self.assertEqual(result['gross'], Decimal('25.71'))
+        self.assertEqual(order['gross'], Decimal('27.06'))
+        html = pdf.render_html(result,'TEST-2026-000001')
+        self.assertIn('IČO 12345678', html)
+        self.assertIn('SK1023456789', html)
+        with self.assertRaisesRegex(source.BillingOrderError, 'electronic_delivery_required'):
+            service.require_delivery_support('business', date(2027,1,1))
+
     def test_pdf_layout_prints_original_facts_and_preserves_slovak_characters(self):
         from playwright.sync_api import sync_playwright
 
@@ -141,6 +157,9 @@ class HubSalesDatabaseTests(InvoiceDatabaseCase):
             migration = Path(__file__).resolve().parents[2] / 'infra/db-init/069_hub_sales_invoicing.sql'
             await raw.execute(migration.read_text())
             await raw.execute(migration.read_text())
+            partial = migration.with_name('070_partial_sales_credits.sql').read_text()
+            await raw.execute(partial)
+            await raw.execute(partial)
             self.shop_id = await connection.scalar(text("SELECT id FROM shops WHERE code='xtrek'"))
         async with self.sessions() as db:
             status = await service.configure(db, BillingProfileInput(revision=0, issuer=ISSUER, series='TEST',
@@ -205,6 +224,30 @@ class HubSalesDatabaseTests(InvoiceDatabaseCase):
                 self.assertEqual(len(pdfs), 2)
                 self.assertEqual(zip_file.read(next(name for name in pdfs if first['number'] in name)),
                                  Path(original['file_path']).read_bytes())
+        await self.assert_no_inventory_effects()
+
+    async def test_partial_return_and_remaining_credit_include_exact_discount(self):
+        await self.fixture_enable()
+        invoice = (await self.issue(await self.request()))['invoice_id']
+        async def issue_credit(request):
+            async with self.sessions() as db:
+                result = await service.credit(db, invoice, request, 'fixture', renderer=self.render)
+                await db.commit()
+                return result
+        first = CreditIssue(request_id=uuid4(), confirmed=True, reason='Vrátený jeden kus',
+                            lines=[{'position':1,'quantity':'1'}])
+        same = await asyncio.gather(issue_credit(first), issue_credit(first))
+        self.assertEqual(*same)
+        async with self.sessions() as db:
+            options = await service.credit_options(db, invoice)
+            self.assertEqual(options[0]['remaining'], 1)
+        with self.assertRaisesRegex(source.BillingOrderError,'credit_quantity'):
+            await issue_credit(CreditIssue(request_id=uuid4(),confirmed=True,reason='Vrátené dva kusy',
+                                           lines=[{'position':1,'quantity':'2'}]))
+        await issue_credit(CreditIssue(request_id=uuid4(),confirmed=True,reason='Vrátenie zvyšku'))
+        self.assertEqual(await self.scalar('SELECT sum(total_with_vat) FROM uploaded_invoices'),0)
+        self.assertEqual(await self.scalar('SELECT sum(total_without_vat) FROM uploaded_invoices'),0)
+        self.assertEqual(await self.scalar('SELECT count(*) FROM hub_sales_issued_documents'),3)
         await self.assert_no_inventory_effects()
 
     async def test_changed_source_fails_without_consuming_a_number(self):

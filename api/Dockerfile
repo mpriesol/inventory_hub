@@ -89,6 +89,7 @@ COPY infra/db-init/066_atomer_order_exports.sql /app/inventory_hub/migrations/06
 COPY infra/db-init/067_atomer_inventory.sql /app/inventory_hub/migrations/067_atomer_inventory.sql
 COPY infra/db-init/068_atomer_warehouse_sync.sql /app/inventory_hub/migrations/068_atomer_warehouse_sync.sql
 COPY infra/db-init/069_hub_sales_invoicing.sql /app/inventory_hub/migrations/069_hub_sales_invoicing.sql
+COPY infra/db-init/070_partial_sales_credits.sql /app/inventory_hub/migrations/070_partial_sales_credits.sql
 COPY api/pl_pdf_invoice_extractor.py /app/pl_pdf_invoice_extractor.py
 
 EXPOSE 8000

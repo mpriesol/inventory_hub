@@ -59,6 +59,11 @@ async def issue(payload: InvoiceIssue, request: Request, db: AsyncSession = Depe
     return await call(db, service.issue(db, payload, actor(request)), commit=True)
 
 
+@router.get('/invoices/{invoice_id}/credit')
+async def credit_options(invoice_id: int, db: AsyncSession = Depends(get_session)):
+    return await call(db, service.credit_options(db, invoice_id))
+
+
 @router.post('/invoices/{invoice_id}/credit')
 async def credit(invoice_id: int, payload: CreditIssue, request: Request, db: AsyncSession = Depends(get_session)):
     return await call(db, service.credit(db, invoice_id, payload, actor(request)), commit=True)

@@ -22,3 +22,11 @@ Správcovská cesta je **/api/atomer-billing**. Odpovede majú zakázané uklada
 Migrácia 069 vytvorí prázdne tabuľky nastavení, číselných radov a vydaných dokladov. Vystavovanie je po nasadení vypnuté. Testy používajú syntetickú objednávku, izolovaný PostgreSQL a Chromium. Overujú súčet objednávky, DPH a zľavu, opakovanie pri súbehu, zmenu náhľadu, ochranu vystaveného dokladu a sklad po vystavení dobropisu.
 
 Operators find sales billing under xTrek → Billing. Order review links carry the order number. Issuer configuration lives under Settings → Connections → Atomer.
+
+## Tuzemské firmy a čiastočné opravy
+
+Pred vystavením možno opraviť odberateľa, adresu a identifikátory, množstvo, názov, sadzbu a jednotkovú cenu riadka. Nový náhľad počíta sumy v desatinných číslach a pri vystavení znovu preverí zdroj aj úpravy. V archíve zostáva dôvod a odtlačok zdrojových údajov. Pri príznaku firmy treba potvrdiť firemnú identitu. Pre tuzemské firemné plnenia v podporovanom režime od 1. januára 2027 vyžaduje Hub pripojenie digitálneho poštára. Kým nie je k dispozícii, vystavenie takého dokladu sa zastaví pred pridelením čísla.
+
+Na detaile vydanej faktúry otvorte **Vystaviť dobropis**. Vyberte zostávajúcu sumu alebo konkrétne položky a množstvá. Zľava na objednávke sa rozdelí podľa vrátenej hodnoty tovaru v príslušnej sadzbe DPH. Pri viacerých vratkách sa centové rozdiely vyrovnajú oproti celku pôvodného riadka. Vydanie dobropisu nezakladá fyzickú vratku. Pôvodný doklad a PDF zostávajú v archíve. Každý dobropis má vlastné číslo a väzbu na originál.
+
+Pred produkčným prechodom overte vystavovateľa, číselný rad a skúšobné PDF s účtovníčkou. Podmienky eFaktúry uvádza [Finančná správa SR](https://www.financnasprava.sk/sk/podnikatelia/dane/dan-z-pridanej-hodnoty).
