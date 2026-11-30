@@ -84,9 +84,9 @@ export async function changeNorthfinderFeedAccess(expectedRevision: number, enab
   return value;
 }
 export const saveAtomerAvailabilityOptions = (body: AtomerAvailabilityConfigure) => hubRequest<AtomerAvailabilityOptions>(`${base}/configure`, body);
-export function uploadAtomerAvailabilityAdmin(file: File, complete: boolean) {
+export function uploadAtomerAvailabilityAdmin(file: File, complete: boolean, signal?: AbortSignal) {
   const body = new FormData(); body.append('file', file); body.append('complete', String(complete));
-  return hubUpload<{ source_sha256: string; imported_at: string; complete: boolean }>(`${base}/source/admin`, body);
+  return hubUpload<{ source_sha256: string; imported_at: string; complete: boolean }>(`${base}/source/admin`, body, signal);
 }
 export const listAtomerAvailabilityRuns = (signal?: AbortSignal) => hubRequest<{ items: AtomerAvailabilityRun[] }>(`${base}/runs`, undefined, signal);
 export const createAtomerAvailabilityRun = async (body: AtomerAvailabilityCreate) => checkedRun(await hubRequest<AtomerAvailabilityRun>(`${base}/runs`, body), body.request_id);

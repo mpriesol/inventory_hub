@@ -96,8 +96,11 @@ class BillingEvidenceTests(unittest.TestCase):
         html = pdf.render_html(result,'TEST-2026-000001')
         self.assertIn('IČO 12345678', html)
         self.assertIn('SK1023456789', html)
+        january = date(2027, 1, 3)
+        december = InvoicePreview(**{**payload, 'due_on': january, 'delivered_on': date(2026,12,31)})
+        self.assertEqual(service.snapshot(order, settings(), december, january)['customer_type'], 'business')
         with self.assertRaisesRegex(source.BillingOrderError, 'electronic_delivery_required'):
-            service.require_delivery_support('business', date(2027,1,1))
+            service.snapshot(order, settings(), december.model_copy(update={'delivered_on': january}), january)
 
     def test_pdf_layout_prints_original_facts_and_preserves_slovak_characters(self):
         from playwright.sync_api import sync_playwright
@@ -252,6 +255,18 @@ class HubSalesDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual(await self.scalar('SELECT sum(total_without_vat) FROM uploaded_invoices'),0)
         self.assertEqual(await self.scalar('SELECT count(*) FROM hub_sales_issued_documents'),3)
         await self.assert_no_inventory_effects()
+
+    async def test_january_partial_credit_for_prior_year_domestic_business_pdf(self):
+        await self.fixture_enable()
+        self.order['buyer'].update(ids={'IČO':'12345678'}, business_hint=True)
+        request=(await self.request()).model_copy(update={'customer_type':'business'})
+        original=await self.issue(request)
+        with patch.object(service,'today',return_value=date(2027,1,3)):
+            async with self.sessions() as db:
+                partial=await service.credit(db,original['invoice_id'],CreditIssue(request_id=uuid4(),
+                    reason='Vrátený jeden kus',confirmed=True,lines=[{'position':1,'quantity':1}]),'fixture',renderer=self.render)
+                self.assertIn('2027', partial['number'])
+                self.assertEqual((await service.credit_options(db,original['invoice_id']))[0]['remaining'],1)
 
     async def test_reissue_after_full_credit_preserves_original_and_tracks_each_generation(self):
         await self.fixture_enable()

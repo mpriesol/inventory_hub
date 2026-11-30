@@ -5,7 +5,7 @@ const { JSDOM } = require('jsdom');
 const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://hub.example.test/sync/atomer' });
 global.window = dom.window; global.document = dom.window.document; global.sessionStorage = dom.window.sessionStorage;
 Object.defineProperty(global, 'navigator', { value: dom.window.navigator, configurable: true });
-global.HTMLElement = dom.window.HTMLElement; global.IS_REACT_ACT_ENVIRONMENT = true;
+global.FormData = dom.window.FormData; global.HTMLElement = dom.window.HTMLElement; global.IS_REACT_ACT_ENVIRONMENT = true;
 for (const ext of ['.ts', '.tsx']) require.extensions[ext] = (module, filename) => module._compile(ts.transpileModule(
   fs.readFileSync(filename, 'utf8').replace(/import\.meta\.env/g, '{}'),
   { compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, filename);
@@ -65,7 +65,7 @@ function ready(id, receiving = null) { return { id, status: 'ready', revision: 2
   created_at: '2026-11-16T15:00:00Z', source_fetched_at: '2026-11-16T15:00:01Z', source_sha256: 'a'.repeat(64), completed_at: null, error: null,
   summary: { total: 3, changed: 2, exportable: 2, blocked: 0, unmatched: 1, ...(receiving ? { quantity_exportable: 1, quantity_blocked: 1 } : {}) }, download_available: false, coverage: { kind: 'buyers_only', hidden_rows: 2, missing_parents: 0 }, warnings: [] }; }
 let downloads = 0, orderDownloads = 0, loseOrderResponse = false;
-const orderCalls = [], orderRuns = [];
+const orderCalls = [], orderRuns = [], catalogUploads = [];
 const orderSettings = { enabled:false, revision:0, next_run_at:null, checkpoint_at:null, paused_reason:null, credentials_configured:false, latest_run:null };
 function orderEndpoint(path, body, method) {
   orderCalls.push({path, body, method});
@@ -160,6 +160,13 @@ global.fetch = async (path, init = {}) => {
   assert(path.startsWith('/api/atomer-availability/'), 'Only the local Atomer export API may be called');
   calls.push({ path, body, method: init.method || 'GET' });
   const url = new URL(path, dom.window.location.href);
+  if (url.pathname.endsWith('/source/admin')) {
+    assert.equal(init.method, 'POST');
+    const file = init.body.get('file'), complete = init.body.get('complete');
+    catalogUploads.push({name: file.name, complete});
+    if (file.name === 'wrong.csv') return response({detail: {code:'atomer_availability_admin_availability_missing'}}, 422);
+    return response({source_sha256:'a'.repeat(64), imported_at:'2026-11-30T10:00:00Z', complete:complete === 'true'});
+  }
   if (url.pathname.endsWith('/delivery/settings')) return response({revision: 0, daily: false});
   if (url.pathname.endsWith('/delivery')) {
     if (init.method === 'POST') {
@@ -451,6 +458,39 @@ async function input(id, value) { await act(async () => { const target = require
   assert.equal(manual.rows[0].qty_available, null, 'Availability editing does not invent a confirmed zero quantity');
   await click('xtrek-send-changes');
   assert.equal(deliveryReports.get('/api/atomer-availability/runs/'+manual.id+'/delivery').counts.queued,1);
+  const oldReceipt = runs.find(r => r.receiving_batch_id === batch);
+  const beforeCatalog = () => calls.filter(c => c.method === 'POST' && c.path.endsWith('/runs')).length;
+  const beforeFile = beforeCatalog();
+  async function openCatalog() {
+    await act(async () => { required('atomer-coverage').querySelector('button').click(); await tick(); });
+  }
+  async function chooseFile(name) {
+    await act(async () => {
+      const control = required('atomer-admin-file');
+      Object.defineProperty(control, 'files', { configurable:true, value:[new dom.window.File(['test'],name,{type:'text/csv'})] });
+      control.dispatchEvent(new dom.window.Event('change',{bubbles:true})); await tick();
+    });
+  }
+  await render('manual-catalog', '/xtrek/availability?receiving_batch='+batch+'&run='+oldReceipt.id);
+  await openCatalog();
+  const sourceGuide = required('atomer-catalog-guide');
+  assert.equal(sourceGuide.querySelector('a').href,'https://www.atomer.com/admin/index.php?modul=eshop-tovar-kategorie');
+  assert(sourceGuide.textContent.includes('Exportovať všetko') && sourceGuide.textContent.includes('Stiahnuť súbor'));
+  await chooseFile('wrong.csv'); await click('atomer-upload-admin');
+  assert(sourceGuide.querySelector('[role=alert]').textContent.includes('Dodacia doba'));
+  assert.equal(beforeCatalog(),beforeFile,'Rejected file does not replace the current receipt preview');
+  await chooseFile('products.csv'); await click('atomer-file-complete'); await click('atomer-upload-admin');
+  assert.deepEqual(catalogUploads.at(-1),{name:'products.csv',complete:'true'});
+  assert.equal(beforeCatalog(),beforeFile+1);
+  assert.equal(calls.filter(c => c.method === 'POST' && c.path.endsWith('/runs')).at(-1).body.receiving_batch_id,batch);
+  assert(!find('atomer-catalog-guide'));
+  options.admin_source_configured = true; options.admin_complete = true;
+  await render('automatic-catalog','/xtrek/availability?run='+manual.id);
+  assert(required('atomer-coverage').textContent.includes('Načítať zoznam z Atomeru'));
+  await openCatalog();
+  assert.equal(beforeCatalog(),beforeFile+2,'A configured source starts exactly one fresh preview');
+  assert(!find('atomer-catalog-guide'));
+  options.admin_source_configured = false; options.admin_complete = false;
   await render('stock','/xtrek/stock','stock');
   assert(required('atomer-inventory-adopt').disabled);
   await click('atomer-inventory-confirm'); await click('atomer-inventory-adopt');
@@ -464,6 +504,11 @@ async function input(id, value) { await act(async () => { const target = require
   assert.equal(required('atomer-warehouse-mode').textContent, i18n.t('atomerWarehouse.hubOnly'));
   assert(!find('atomer-warehouse-disable'));
   await act(async () => { setHubUser({ id: 20, username: 'operator', display_name: 'Operator', role: 'operator', active: true }); await tick(); });
+  await render('staff-catalog', '/xtrek/availability?run='+manual.id);
+  await openCatalog();
+  assert(required('atomer-catalog-guide').textContent.includes('správcovi'));
+  assert(!find('atomer-upload-admin'),'Operators can read the guide without changing the shared source');
+  await click('atomer-close-catalog');
   await render('operator','/xtrek/orders','operator');
   assert(!find('atomer-order-settings')); assert(!document.querySelector('[data-testid^="atomer-order-download-"]'));
   assert(!required('atomer-order-changes').disabled,'An operator can obtain order counts and trigger checks');

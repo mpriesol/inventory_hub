@@ -130,8 +130,8 @@ def domestic_buyer(buyer):
     return 'business'
 
 
-def require_delivery_support(customer_type, day):
-    if customer_type == 'business' and day >= date(2027, 1, 1):
+def require_delivery_support(customer_type, supplied_on):
+    if customer_type == 'business' and supplied_on >= date(2027, 1, 1):
         raise BillingOrderError('electronic_delivery_required')
 
 
@@ -178,7 +178,7 @@ def snapshot(order, current, request, day):
     if request.edits:
         order = edited_order(order, request.edits)
     customer_type = domestic_buyer(order['buyer'])
-    require_delivery_support(customer_type, day)
+    require_delivery_support(customer_type, request.delivered_on)
     if not order['lines'] or order['gross'] <= 0:
         raise BillingOrderError('tax_case_review')
     rates = vat_groups(order['lines'])
@@ -410,7 +410,8 @@ async def credit(db, invoice_id, request, actor, *, renderer=sales_invoice_pdf.r
     if facts['issuer']['vat_id'] != current['issuer']['vat_id']:
         raise BillingOrderError('issuer_changed')
     day = today()
-    require_delivery_support(facts.get('customer_type', 'consumer'), day)
+    # Hub-origin PDFs follow the original supply period, including a later credit.
+    require_delivery_support(facts.get('customer_type', 'consumer'), date.fromisoformat(facts['delivered_on']))
     items = credit_items(rows, request.lines)
     correction = {'id': original['request_id'], 'invoice_id': invoice_id, 'number': original['document_number'],
                   'issued_on': original['invoice_date'], 'reason': request.reason}

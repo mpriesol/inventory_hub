@@ -34,6 +34,16 @@ Správca zadá buyers XML do osobitnej súkromnej konfigurácie `shops/xtrek/con
 
 Buyers parser používa presné `PRODUCT_ID`, `PARENT_ID`, `EAN`, `PRODUCT_NAME`, `MAIN_IMAGE`, `AVAILABILITY` a `VISIBILITY`. Nepoužíva `COUNT_ON_STOCK` ako vlastnú zásobu. Každý nový náhľad stiahne zdroj znovu; to nie je dôkaz, že Atomer práve nanovo vygeneroval obsah. Porovnáva sa zdroj s aktuálnym Hubom, nikdy predchádzajúce CSV s Hubom. Nevyskytujúci sa produkt sa nepovažuje za skrytý, nulový ani odstránený.
 
+### Kde vziať zoznam produktov xTreku
+
+V **xTrek → Dostupnosť** otvorí upozornenie **Ako načítať zoznam produktov** priamo v aktuálnom príjme. Ide o katalóg e-shopu s viditeľnosťou rodín a variantov a so stĺpcom Dodacia doba. Fyzické kusy sa naďalej preberajú osobitne z fakturačného skladu.
+
+1. Otvorte [E-shop → Tovar a kategórie v Atomeri](https://www.atomer.com/admin/index.php?modul=eshop-tovar-kategorie).
+2. Pod zoznamom vyberte **Exportovať všetko**. Nad zoznamom sa objaví **Stiahnuť súbor**. CSV nájdete v stiahnutých súboroch prehliadača.
+3. Správca Hubu vyberie CSV v tom istom okne. Pri úplnom zozname vrátane skrytých položiek označí voľbu **Vybral som „Exportovať všetko“** a klikne na **Nahrať CSV a obnoviť náhľad**. Nový náhľad zachová konkrétny príjem. Pri nejednoznačných kódoch môže spracovať overiteľné riadky čiastočného zdroja. Obsluha bez práva meniť spoločný podklad vidí postup aj komu súbor odovzdať.
+
+Ak správca uloží priamu adresu CSV v **Nastavenia → Pripojenia → Atomer**, Hub pri ručnom aj naplánovanom náhľade zoznam sám stiahne. V upozornení sa vtedy ponúkne **Načítať zoznam z Atomeru**. Uložený odkaz musí vracať samotný súbor. Odkaz na prihlasovaciu stránku na tento účel nefunguje. Na prácu s lokálnym súborom možno priamu adresu vypnúť. [Postup exportu v Atomeri](https://podpora.shoptet.sk/prevod-dat-z-atomeru-do-shoptetu/#export-produktov-z-atomeru).
+
 Administratívny export môže byť UTF-8 alebo CP1250; duplicitné nesúvisiace charakteristiky neprekážajú. Používa existujúci parser a katalógové číslo. Očakáva `Kat. číslo`, `Kat. číslo rodiča`, `Interné číslo`, `Viditeľný`, `Názov tovaru`, `Dodacia doba` a ideálne `EAN kód` a `Obrázky`. Zdroj musí obsahovať aj materské riadky. Voľbu **celý katalóg** treba zvoliť iba pri exporte vrátane skrytých produktov a variantov. Hub cez existujúci index overí aj referencie rodičov interným ID; v CSV zachová presnú pôvodnú rodičovskú bunku. Historické rodiče bez adresovateľného katalógového čísla a rozdielne raw spellings zostanú blokované, bez náhrady SKU interným ID. Neplatné/quarantined riadky bránia prijatiu zdroja ako celého katalógu. Hub skontroluje existenciu rodičov; sám nedokáže dokázať úplnosť externého katalógu. Náhľad uvádza aj počet blokovaných zdrojových riadkov; úplný katalóg neznamená, že každý jeho riadok možno bezpečne exportovať. Aktuálne administratívne obchodné hodnoty majú prednosť pred periodickým buyers súborom; rozpor EAN ostáva blokovaný.
 
 CSV možno aj nahrať cez `POST /api/atomer-availability/source/admin`; uloží sa súkromne v PostgreSQL. Nahratý podklad je použiteľný 24 hodín. Starší podklad sa na stav dostupnosti/viditeľnosti nepoužije a výsledok uvedie upozornenie. Automaticky stiahnutý admin export má prednosť. Prázdna hodnota `admin_export_url` odstráni toto voliteľné napojenie; prázdne `feed_url` zachová buyers URL.

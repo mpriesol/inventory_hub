@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Link, useSearchParams, useNavigate } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Download, RefreshCw } from 'lucide-react';
 import { accessRevision, hubUnlocked, hubUser, subscribeAccess, unlockHub } from '../api/access';
@@ -12,6 +12,7 @@ import { AtomerOrderExportsPanel } from '../components/AtomerOrderExportsPanel';
 import { XtrekDeliveryRun } from '../components/XtrekDelivery';
 import { AtomerAvailabilityEditor } from './AtomerAvailabilityEditor';
 import { StockCardLink } from '../components/product/StockCardLink';
+import { AtomerCatalogDialog } from '../components/AtomerCatalogSource';
 import { AtomerReviewNotices } from './AtomerReviewNotices';
 import './AtomerAvailabilityPage.css';
 
@@ -53,7 +54,7 @@ function ReceiptQuantities({ run, busy, showRows, download }: {
 
 export function AtomerAvailabilityPage() {
   const { t, i18n } = useTranslation(), [params, setParams] = useSearchParams();
-  const navigate = useNavigate();
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const access = useSyncExternalStore(subscribeAccess, accessRevision, accessRevision);
   const batch = params.get('receiving_batch') || '', selectedId = params.get('run') || '';
   const invalidBatch = !!batch && !uuid.test(batch);
@@ -75,6 +76,8 @@ export function AtomerAvailabilityPage() {
   const receiptOrders = run?.receiving_batch_id && ['ready', 'exported'].includes(run.status) &&
     <AtomerOrderExportsPanel key={access + ':' + run.id} admin={canConfigure} receiptRunId={run.id} />;
   const dirty = Object.keys(overrides).length > 0;
+  const canCreate = !!options?.source_configured && (!!batch || !!warehouse) && !active(run) && !busy && !dirty && !pendingExport && !pendingRun && !pendingEdit && !invalidBatch;
+  const canFetchCatalog = !!options?.admin_source_configured && !(run?.coverage?.kind === 'admin_partial' && !options.admin_complete) && run?.coverage?.kind !== 'admin_complete';
   const date = (value?: string | null) => value ? new Date(value).toLocaleString(i18n.language) : t('atomerAvailability.notYet');
   const message = (code: string) => t(`atomerAvailability.errors.${code}`, { defaultValue: t('atomerAvailability.requestFailed') });
 
@@ -128,7 +131,7 @@ export function AtomerAvailabilityPage() {
   }
   useEffect(() => {
     generation.current++; request.current?.abort(); inFlight.current = false; readingRows.current = false;
-    setOptions(null); setRun(null); setRuns([]); setOverrides({}); setPendingExport(null); setBusy(false); setError(''); setNotice(''); setPendingEdit(null); setEditMissing(false);
+    setCatalogOpen(false); setOptions(null); setRun(null); setRuns([]); setOverrides({}); setPendingExport(null); setBusy(false); setError(''); setNotice(''); setPendingEdit(null); setEditMissing(false);
     const saved = stored<AtomerAvailabilityCreate>(pendingKey); setPendingRun(saved && uuid.test(saved.request_id) ? saved.request_id : '');
     setExportRecovered(false); setCreationMissing(false);
     if (hubUnlocked() && !invalidBatch) refresh();
@@ -147,7 +150,7 @@ export function AtomerAvailabilityPage() {
   }, [dirty, pendingExport, pendingRun, pendingEdit]);
 
   function createPreview() {
-    if (inFlight.current || (!batch && !warehouse) || dirty || pendingExport || pendingRun || pendingEdit || invalidBatch) return;
+    if (inFlight.current || !canCreate) return;
     const id = crypto.randomUUID(), body = { request_id: id, ...(batch ? { receiving_batch_id: batch } : { warehouse_code: warehouse }) };
     setPendingRun(id); remember(pendingKey, body); setNotice(''); setCreationMissing(false);
     operation(() => createAtomerAvailabilityRun(body),
@@ -215,7 +218,7 @@ export function AtomerAvailabilityPage() {
           {!options.source_configured && <p className="atomer-notice">{t('atomerAvailability.sourceMissing')} <Link to="/settings/connections/atomer#source">{t('xtrek.openSource')}</Link></p>}
           {options.last_error && <p role="alert" className="atomer-error">{message(options.last_error)}</p>}
 
-          <div className="atomer-actions"><Button disabled={busy || !options.source_configured || (!batch && !warehouse) || active(run) || dirty || !!pendingExport || !!pendingRun || !!pendingEdit} onClick={createPreview} data-testid="atomer-create">{t(batch ? 'atomerAvailability.createReceivingPreview' : 'atomerAvailability.createPreview')}</Button>
+          <div className="atomer-actions"><Button disabled={!canCreate} onClick={createPreview} data-testid="atomer-create">{t(batch ? 'atomerAvailability.createReceivingPreview' : 'atomerAvailability.createPreview')}</Button>
             {dirty && !pendingExport && <Button variant="secondary" disabled={busy} onClick={discard} data-testid="atomer-discard">{t('atomerAvailability.discard')}</Button>}
           </div>
         </>}
@@ -228,7 +231,10 @@ export function AtomerAvailabilityPage() {
         <div className="atomer-heading"><h2>{t(run.status === 'exported' ? 'atomerAvailability.csvDetail' : 'atomerAvailability.editablePreview')}</h2><span className="atomer-status" data-testid="atomer-run-status">{t(`atomerAvailability.runStatus.${run.status === 'ready' && active(run) ? 'exporting' : run.status}`)}</span></div>
         <p className="atomer-muted">{t('atomerAvailability.sourceDate', { date: date(run.source_fetched_at) })}</p>
         <AtomerReviewNotices run={run} showIssues={() => loadRows({view: 'issues'})} showPending={() => loadRows({view: 'unconfirmed'})}
-          openSource={() => navigate('/settings/connections/atomer#source')} />
+          automatic={canFetchCatalog} canRefresh={canCreate}
+          openSource={() => canFetchCatalog ? createPreview() : setCatalogOpen(true)} />
+        {catalogOpen && <AtomerCatalogDialog canUpload={canConfigure} disabled={!canCreate} configured={options?.admin_source_configured} withPreview
+          close={() => setCatalogOpen(false)} onSaved={() => { setCatalogOpen(false); createPreview(); }} />}
         {!!run.missing_products?.length && <div className="atomer-notice" data-testid="atomer-missing-products"><strong>{t('atomerAvailability.missingProducts')}</strong><ul>{run.missing_products.map(product => <li key={product.id}><StockCardLink productId={product.id} sku={product.sku}>{product.sku} - {product.name}</StockCardLink></li>)}</ul></div>}
         {run.error && <p role="alert" className="atomer-error">{message(run.error)}</p>}
         {run.summary && <dl className="atomer-counts">{(['total', 'changed', 'exportable', 'blocked', 'unmatched'] as const).map(key => <div key={key}><dt>{t(`atomerAvailability.counts.${key}`)}</dt><dd>{run.summary[key] ?? (key === 'exportable' ? run.summary.changed : 0)}</dd></div>)}</dl>}
