@@ -40,6 +40,9 @@ class OrderItemsTests(unittest.TestCase):
         self.assertEqual((filtered['source_total'], filtered['matched_total'], len(filtered['items'])), (5, 3, 1))
         self.assertEqual(filtered['items'][0], page['items'][1])
         self.assertEqual(items.page_from_original(content, 2, {'case'}, 0, 50)['matched_total'], 1)
+        exact_order = items.page_from_original(content, 2, {'001'}, 0, 10, order_number='102')
+        self.assertEqual([(row['order_number'], row['quantity']) for row in exact_order['items']], [('102', '1')])
+        self.assertEqual(items.page_from_original(content, 2, set(), 0, 50, order_number='100')['matched_total'], 0)
 
     def test_ambiguous_or_missing_values_are_reported_even_if_filtered_out(self):
         content = source(order(11, line('A', '0', '<ID>B</ID><EAN_CODE>private-malformed</EAN_CODE>') +

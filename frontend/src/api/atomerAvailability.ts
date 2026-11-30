@@ -18,6 +18,7 @@ export interface AtomerAvailabilityOptions {
   warehouses: { code: string; name: string; is_default?: boolean }[];
   admin_source_configured?: boolean; admin_complete?: boolean;
   admin_upload?: { imported_at: string; complete: boolean; fresh: boolean } | null;
+  saved_source_at?: string | null;
   latest_run?: AtomerAvailabilityRun | null;
 }
 export interface AtomerAvailabilityRun {
@@ -26,6 +27,7 @@ export interface AtomerAvailabilityRun {
   trigger: string; created_at: string; source_fetched_at: string | null; source_sha256: string | null;
   completed_at: string | null; error: string | null; download_available: boolean;
   receiving_batch_id?: string | null; warehouse_code?: string;
+  uses_saved_source?: boolean;
   summary: { total: number; changed: number; blocked: number; unmatched: number; exportable?: number;
     unconfirmed?: number; pending_products?: number; pending_linked?: number; pending_availability?: number; pending_visibility?: number; pending_unknown?: number;
     quantity_exportable?: number; quantity_blocked?: number; quantity_excluded?: number };
@@ -47,7 +49,7 @@ export interface AtomerAvailabilityRow {
   supplier_status?: string | null; supplier_reason?: string | null; supplier_source?: string | null; warnings?: string[];
   availability_override?: { label?: string; visible?: boolean; source?: string; updated_at?: string; actor?: string } | null;
 }
-export type AtomerAvailabilityView = 'all' | 'changes' | 'issues' | 'unconfirmed' | 'source_issues' | 'supplier_issues';
+export type AtomerAvailabilityView = 'all' | 'receipt' | 'changes' | 'issues' | 'unconfirmed' | 'source_issues' | 'supplier_issues';
 export interface AtomerAvailabilityFilter {
   view: AtomerAvailabilityView; search?: string; kind?: 'all' | 'parent' | 'variant' | 'standalone';
   status?: 'all' | AtomerAvailabilityRow['status']; visibility?: 'all' | 'visible' | 'hidden' | 'unknown';
@@ -69,7 +71,7 @@ export interface AtomerAvailabilityDetail extends AtomerAvailabilityRun {
 }
 export interface AtomerAvailabilityOverride { code: string; visibility?: boolean; availability?: string }
 export interface AtomerAvailabilityExport { expected_revision: number; overrides: AtomerAvailabilityOverride[] }
-export interface AtomerAvailabilityCreate { request_id: string; warehouse_code?: string; receiving_batch_id?: string }
+export interface AtomerAvailabilityCreate { request_id: string; warehouse_code?: string; receiving_batch_id?: string; use_saved_source?: true }
 export interface AtomerAvailabilityConfigure {
   request_id: string; expected_revision: number; enabled: boolean; warehouse_code: string;
   feed_url?: string; admin_export_url?: string; admin_complete?: boolean;
@@ -102,7 +104,8 @@ export function uploadAtomerAvailabilityAdmin(file: File, complete: boolean, sig
   const body = new FormData(); body.append('file', file); body.append('complete', String(complete));
   return hubUpload<{ source_sha256: string; imported_at: string; complete: boolean }>(`${base}/source/admin`, body, signal);
 }
-export const listAtomerAvailabilityRuns = (signal?: AbortSignal) => hubRequest<{ items: AtomerAvailabilityRun[] }>(`${base}/runs`, undefined, signal);
+export const listAtomerAvailabilityRuns = (signal?: AbortSignal, batch?: string) => hubRequest<{ items: AtomerAvailabilityRun[] }>(
+  `${base}/runs${batch ? '?' + new URLSearchParams({ receiving_batch_id: batch }) : ''}`, undefined, signal);
 export const createAtomerAvailabilityRun = async (body: AtomerAvailabilityCreate) => checkedRun(await hubRequest<AtomerAvailabilityRun>(`${base}/runs`, body), body.request_id);
 export const getAtomerAvailabilityRun = async (id: string, offset = 0, signal?: AbortSignal, query: AtomerAvailabilityQuery | AtomerAvailabilityView = 'all') => {
   const filter = typeof query === 'string' ? { view: query } : query;

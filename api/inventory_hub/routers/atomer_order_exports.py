@@ -102,9 +102,10 @@ ItemCode = Annotated[str, StringConstraints(min_length=1, max_length=100, patter
 
 @router.get('/runs/{run_id}/items', response_model=OrderItemPage)
 async def order_items(run_id: UUID, code: Annotated[list[ItemCode] | None, Query(max_length=100)] = None,
+                      order_number: Annotated[ItemCode | None, Query()] = None,
                       offset: Annotated[int, Query(ge=0)] = 0,
                       limit: Annotated[int, Query(ge=1, le=200)] = 50, db: AsyncSession = Depends(get_session)):
-    return await atomer_order_items.page(db, run_id, codes=code or [], offset=offset, limit=limit)
+    return await atomer_order_items.page(db, run_id, codes=code or [], offset=offset, limit=limit, order_number=order_number)
 
 
 @router.get('/runs/{run_id}/comparison', response_model=OrderComparisonPage)

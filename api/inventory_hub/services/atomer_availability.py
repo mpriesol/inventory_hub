@@ -19,12 +19,13 @@ from inventory_hub.atomer_availability_models import (
     AtomerAvailabilityAdminSource as AdminSource,
 )
 from inventory_hub.atomer_availability_types import ExportInput, Override, RowFilter
-from inventory_hub.db_models import Product, Warehouse
+from inventory_hub.db_models import IdentifierType, Product, ProductIdentifier, Warehouse
 from inventory_hub.db_models_ext import StockBalance, ShopProduct
 from inventory_hub.services import catalog, supplier_availability, availability_catalog, atomer_daily_feed, atomer_delivery_check
 from inventory_hub.services import atomer_catalog_opening
 from inventory_hub.services.atomer_availability_review import editable, filter_rows, selected_rows
-from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index
+from inventory_hub.services.canonical_products import effective_product_ids
+from inventory_hub.services.product_identity import RemoteIdentity, VERIFIED_BARCODE_TYPES, barcode_keys, load_identity_index
 from inventory_hub.services.stock_evidence import physical_stock_evidence
 from inventory_hub.services.atomer_availability_source import (
     ExportError,
@@ -94,6 +95,7 @@ def dto(run):
         created_at=run.created_at,
         source_fetched_at=run.source_fetched_at,
         source_sha256=run.source_sha256,
+        uses_saved_source=bool(doc.get("source_origin_run_id")),
         completed_at=run.completed_at,
         error=run.error,
         summary=doc.get("summary") or {},
@@ -134,8 +136,21 @@ def metadata_query():
             Run.document["warnings"],
             "missing_products",
             Run.document["missing_products"],
+            "source_origin_run_id",
+            Run.document["source_origin_run_id"],
         ).label("document"),
     )
+
+
+async def latest_saved_source(db, config_hash):
+    return (await db.execute(
+        select(Run.id, Run.source_fetched_at).where(
+            Run.status.in_(("ready", "exported")), Run.trigger != "opening",
+            Run.source_fetched_at.is_not(None), Run.document.has_key("source"),
+            ~Run.document.has_key("source_origin_run_id"),
+            Run.document["source_config_hash"].astext == config_hash,
+        ).order_by(Run.source_fetched_at.desc(), Run.created_at.desc(), Run.id.desc()).limit(1)
+    )).first()
 
 
 async def options(db):
@@ -147,6 +162,7 @@ async def options(db):
     ).first()
     target = wh or await db.scalar(select(Warehouse).where(Warehouse.is_default.is_(True), Warehouse.is_active.is_(True)))
     opening = await db.scalar(select(Run.document["opening"]).where(Run.id == atomer_catalog_opening.opening_id(target.id))) if target else None
+    saved_source = await latest_saved_source(db, digest(cfg)) if cfg.get("export_url") else None
     values = dict(
         opening=opening,
         northfinder_feed_access=atomer_daily_feed.access_info(await db.get(AtomerFeedAccess, 1)),
@@ -159,6 +175,7 @@ async def options(db):
         source_format="buyers",
         interval_seconds=86400,
         latest_run=dto(latest) if latest else None,
+        saved_source_at=saved_source.source_fetched_at if saved_source else None,
         warehouses=[
             dict(code=w.code, name=w.name)
             for w in await db.scalars(
@@ -265,13 +282,14 @@ async def enqueue(db, payload, trigger="manual", *, actor=None):
     identifier = str(payload.request_id)
     # Serialize duplicate request creation and replay across API processes.
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SETTINGS_LOCK})
-    request_hash = digest(payload.model_dump(mode="json"))
+    request_hash = digest(payload.model_dump(mode="json", exclude=set() if payload.use_saved_source else {"use_saved_source"}))
     old = await db.get(Run, identifier)
     if old:
         if old.request_hash != request_hash:
             raise ExportError("atomer_availability_request_conflict")
         return dto(old)
-    if not source_config().get("export_url"):
+    cfg = source_config()
+    if not cfg.get("export_url"):
         raise ExportError("atomer_availability_source_missing", 422)
     ids = payload.product_ids
     code = payload.warehouse_code
@@ -283,6 +301,9 @@ async def enqueue(db, payload, trigger="manual", *, actor=None):
             raise ExportError("atomer_availability_receipt_scope_invalid", 422)
         ids, code = scope["product_ids"], scope["warehouse_code"]
         trigger = "receiving"
+    saved = await latest_saved_source(db, digest(cfg)) if payload.use_saved_source else None
+    if payload.use_saved_source and not saved:
+        raise ExportError("atomer_availability_saved_source_missing", 422)
     setting = await db.get(Settings, 1)
     wh = await warehouse(
         db, code, setting.warehouse_id if setting and not code else None
@@ -298,24 +319,24 @@ async def enqueue(db, payload, trigger="manual", *, actor=None):
         product_ids=ids,
         status="queued",
         revision=1,
-        document={},
+        document={"source_origin_run_id": saved.id} if saved else {},
         created_at=now(),
     )
     db.add(run)
     await db.flush()
-    if trigger == "receiving" and actor:
+    if trigger == "receiving" and actor and not saved:
         from inventory_hub.services.atomer_order_exports import enqueue_for_receipt_if_enabled
         await enqueue_for_receipt_if_enabled(db, receipt_run_id=run.id, actor=actor)
     return dto(run)
 
 
-async def list_runs(db, limit=30):
+async def list_runs(db, limit=30, *, receiving_batch_id=None):
+    history = metadata_query().order_by(Run.created_at.desc(), Run.id.desc()).limit(limit)
+    if receiving_batch_id:
+        rows = (await db.execute(history.where(Run.receiving_batch_id == receiving_batch_id))).all()
+        return {"items": [dto(r) for r in rows]}
     rows = list(
-        (
-            await db.execute(
-                metadata_query().order_by(Run.created_at.desc()).limit(limit)
-            )
-        ).all()
+        (await db.execute(history)).all()
     )
     successful = (
         metadata_query()
@@ -451,19 +472,41 @@ async def edit(db, identifier, payload, actor="operator-token"):
     return result
 
 
-async def projections(db, source, warehouse_id):
+async def receipt_leaves(db, leaves, product_ids):
+    """Find candidates by the same local SKU and GTIN evidence as the resolver."""
+    owners = await effective_product_ids(db, product_ids)
+    codes = {sku.strip().casefold() for sku in await db.scalars(select(Product.sku).where(Product.id.in_(owners)))}
+    barcodes = set()
+    for kind, value in await db.execute(select(ProductIdentifier.identifier_type, ProductIdentifier.value).where(
+        ProductIdentifier.product_id.in_(owners),
+        ProductIdentifier.identifier_type.in_((*VERIFIED_BARCODE_TYPES, IdentifierType.internal_sku)),
+    )):
+        if kind == IdentifierType.internal_sku:
+            codes.add(value.casefold())
+        else:
+            barcodes.update(barcode_keys((value,)))
+    return {code: row for code, row in leaves.items()
+            if code.strip().casefold() in codes or barcodes and barcodes.intersection(barcode_keys((row["ean"],)))}
+
+
+async def projections(db, source, warehouse_id, receipt_product_ids=None):
     parents = {
         r["parent_code"]
         for r in source.values()
         if r["parent_code"] and r["parent_code"] != r["code"]
     }
     leaves = {k: r for k, r in source.items() if k not in parents}
+    if receipt_product_ids is not None:
+        leaves = await receipt_leaves(db, leaves, receipt_product_ids)
     identities = [
         RemoteIdentity(shop_id=0, code=k, barcodes=(r["ean"],))
         for k, r in leaves.items()
     ]
     index = await load_identity_index(db, 0, identities, local=True)
     resolved = {identity.code: index.resolve(identity) for identity in identities}
+    if receipt_product_ids is not None:
+        scope = set(receipt_product_ids)
+        resolved = {code: result for code, result in resolved.items() if result.product_id in scope}
     product_ids = sorted({r.product_id for r in resolved.values() if r.product_id})
     balances = {}
     shared = set()
@@ -623,7 +666,44 @@ async def prepare(db, run, raws, source_at, config_hash):
         warnings.append("hidden_catalog_coverage_unverified")
     if missing:
         warnings.append("parent_visibility_unverified")
-    values = await projections(db, source, run.warehouse_id)
+    provenance = dict(
+        buyers_count=buyers_count,
+        coverage=dict(
+            kind=("admin_complete" if admin_raw and complete else "admin_partial" if admin_raw else "buyers_only"),
+            hidden_rows=sum(r["current_visibility"] is False for r in source.values()),
+            source_blocked_rows=source_blocked_rows,
+            missing_parents=len(missing),
+            admin_source_at=admin_at.isoformat() if admin_at else None,
+        ),
+        admin_source_sha256=hashlib.sha256(admin_raw).hexdigest() if admin_raw else None,
+        source_config_hash=config_hash,
+        admin_upload_sha=admin_upload_sha,
+    )
+    await prepare_preview(db, run, source, source_at, sha, provenance, warnings, capture)
+
+
+async def prepare_from_saved(db, run):
+    origin_id = run.document["source_origin_run_id"]
+    origin = await db.get(Run, origin_id)
+    if not origin or not origin.source_fetched_at or not origin.document.get("source"):
+        raise ExportError("atomer_availability_saved_source_missing")
+    document = origin.document
+    if document.get("source_config_hash") != digest(source_config()):
+        raise ExportError("atomer_availability_source_changed")
+    provenance = {key: document.get(key) for key in (
+        "buyers_count", "coverage", "admin_source_sha256", "source_config_hash", "admin_upload_sha",
+    )}
+    provenance["coverage"] = provenance["coverage"] or {}
+    provenance["source_origin_run_id"] = origin_id
+    warnings = [key for key in document.get("warnings", []) if key in {
+        "admin_upload_stale", "source_rows_blocked", "hidden_catalog_coverage_unverified", "parent_visibility_unverified",
+    }]
+    source = {row["code"]: row for row in document["source"]}
+    await prepare_preview(db, run, source, origin.source_fetched_at, origin.source_sha256, provenance, warnings)
+
+
+async def prepare_preview(db, run, source, source_at, sha, provenance, warnings, capture=None):
+    values = await projections(db, source, run.warehouse_id, run.product_ids if run.receiving_batch_id else None)
     if capture is not None:
         capture["input_hash"] = digest({code: atomer_catalog_opening.inputs(state) for code, state in values.items()})
     rows = assemble(source, values, run.product_ids)
@@ -648,30 +728,14 @@ async def prepare(db, run, raws, source_at, config_hash):
         else []
     )
     run.document = dict(
+        **provenance,
         source=list(source.values()),
-        buyers_count=buyers_count,
         catalog_capture=capture,
         rows=rows,
         summary=summarize(rows),
         warnings=warnings,
         missing_products=missing_products,
-        coverage=dict(
-            kind=(
-                "admin_complete"
-                if admin_raw and complete
-                else "admin_partial" if admin_raw else "buyers_only"
-            ),
-            hidden_rows=sum(r["current_visibility"] is False for r in source.values()),
-            source_blocked_rows=source_blocked_rows,
-            missing_parents=len(missing),
-            admin_source_at=admin_at.isoformat() if admin_at else None,
-        ),
         projection_hash=projection_hash(values, run.product_ids),
-        admin_source_sha256=(
-            hashlib.sha256(admin_raw).hexdigest() if admin_raw else None
-        ),
-        source_config_hash=config_hash,
-        admin_upload_sha=admin_upload_sha,
         missing_product_ids=missing_ids,
     )
     unconfirmed = await atomer_delivery_check.observe(db, run, rows, source_at, run.document["coverage"])
@@ -817,7 +881,7 @@ async def receipt_quantities(db, identifier, payload):
         raise ExportError("atomer_receipt_warehouse_mismatch", 422)
 
     source = {r["code"]: r for r in run.document["source"]}
-    current = await projections(db, source, run.warehouse_id)
+    current = await projections(db, source, run.warehouse_id, run.product_ids)
     scope = set(run.product_ids)
     snapshot = {
         r["code"]: (r["product_id"], r["sku"], r["qty_available"])
@@ -853,7 +917,8 @@ async def export(db, identifier, payload, actor="operator-token"):
         raise ExportError("atomer_availability_preview_changed")
     await validate_preview_source(db, run)
     original = {r["code"]: r for r in run.document["source"]}
-    values = await projections(db, original, run.warehouse_id)
+    receipt_scope = run.product_ids if run.receiving_batch_id else None
+    values = await projections(db, original, run.warehouse_id, receipt_scope)
     if projection_hash(values, run.product_ids) != run.document["projection_hash"]:
         raise ExportError("atomer_availability_stock_changed")
     await validate_labels(db, [o.availability for o in payload.overrides if o.availability is not None])
@@ -894,7 +959,7 @@ async def export(db, identifier, payload, actor="operator-token"):
     run.document = {
         **run.document,
         "rows": rows,
-        "publication_hash": (projection_hash(await projections(db, original, run.warehouse_id), run.product_ids)
+        "publication_hash": (projection_hash(await projections(db, original, run.warehouse_id, receipt_scope), run.product_ids)
                              if persistent else run.document["projection_hash"]),
         "summary": {**summarize(rows), **({"unconfirmed": run.document["delivery_check"]} if "delivery_check" in run.document else {})},
         "overrides": [o.model_dump(exclude_none=True) for o in payload.overrides],

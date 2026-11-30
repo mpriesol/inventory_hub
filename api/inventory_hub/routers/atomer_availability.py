@@ -109,8 +109,8 @@ async def enqueue(payload: RunInput, request: Request, db: AsyncSession = Depend
 
 
 @router.get("/runs")
-async def list_runs(db: AsyncSession = Depends(get_session)):
-    return await call(service.list_runs(db))
+async def list_runs(receiving_batch_id: UUID | None = None, db: AsyncSession = Depends(get_session)):
+    return await call(service.list_runs(db, receiving_batch_id=str(receiving_batch_id) if receiving_batch_id else None))
 
 
 @router.get("/runs/{run_id}")

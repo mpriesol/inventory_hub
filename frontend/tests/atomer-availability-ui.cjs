@@ -25,6 +25,7 @@ const required = id => { const element = find(id); assert(element, `${id} exists
 const clone = value => JSON.parse(JSON.stringify(value));
 const response = (value, status = 200) => ({ ok: status < 400, status, json: async () => clone(value) });
 const batch = '33333333-3333-4333-8333-333333333333';
+const cachedBatch = '33333333-3333-4333-8333-333333333334';
 let options = { revision: 1, enabled: true, warehouse_code: 'main', source_configured: true, source_format: 'buyers', interval_seconds: 86400,
   last_started_at: null, last_completed_at: null, last_error: null, next_run_at: null,
   northfinder_feed_access: { revision: 0, enabled: false, path: '/api/atomer-feeds/northfinder/availability.csv' },
@@ -43,7 +44,7 @@ const rows = [
 ];
 function editable(row) { return row.manualAllowed || !['unmatched', 'blocked'].includes(row.status); }
 function matches(row, filter) {
-  const byView = { changes: row.status === 'changed', issues: ['blocked', 'unmatched'].includes(row.status) || !!row.warnings?.length,
+  const byView = { receipt: row.kind !== 'parent' || row.status !== 'context', changes: row.status === 'changed', issues: ['blocked', 'unmatched'].includes(row.status) || !!row.warnings?.length,
     unconfirmed: !!row.unconfirmed_export_at, source_issues: row.reasons.some(r => r.startsWith('source_')),
     supplier_issues: !!row.warnings?.includes('supplier_evidence_unknown') };
   return (filter.view === 'all' || !filter.view || byView[filter.view])
@@ -57,7 +58,7 @@ function detail(run, params) {
   const offset = Number(params.get('offset') || 0), filter = Object.fromEntries(params), view = params.get('view') || 'all';
   const all = clone(run.rows || rows), selected = all.filter(row => matches(row, filter));
   const parents = new Set(selected.map(row => row.parent_code).filter(Boolean));
-  const filtered = all.filter(row => selected.includes(row) || row.kind === 'parent' && parents.has(row.code));
+  const filtered = all.filter(row => selected.includes(row) || view !== 'receipt' && row.kind === 'parent' && parents.has(row.code));
   if (params.get('direction') === 'desc') filtered.reverse();
   return { ...clone(run), rows: filtered.slice(offset, offset + 100).map(row => ({ ...row, matches_filter: selected.includes(row),
     editable: run.status === 'ready' && run.trigger !== 'daily' && editable(row), include_in_export: row.include_in_export !== false })),
@@ -65,7 +66,7 @@ function detail(run, params) {
     filter_options: { availability: labels }, availability_options: labels };
 }
 function ready(id, receiving = null) { return { id, status: 'ready', revision: 2, trigger: receiving ? 'receiving' : 'manual', receiving_batch_id: receiving,
-  created_at: '2026-11-16T15:00:00Z', source_fetched_at: '2026-11-16T15:00:01Z', source_sha256: 'a'.repeat(64), completed_at: null, error: null,
+  created_at: '2026-11-16T15:00:00Z', source_fetched_at: receiving ? new Date().toISOString() : '2026-11-16T15:00:01Z', source_sha256: 'a'.repeat(64), completed_at: null, error: null,
   summary: { total: 3, changed: 2, exportable: 2, blocked: 0, unmatched: 1, ...(receiving ? { quantity_exportable: 1, quantity_blocked: 1 } : {}) }, download_available: false, coverage: { kind: 'buyers_only', hidden_rows: 2, missing_parents: 0 }, warnings: [] }; }
 let downloads = 0, orderDownloads = 0, loseOrderResponse = false;
 const orderCalls = [], orderRuns = [], catalogUploads = [];
@@ -98,10 +99,10 @@ function orderEndpoint(path, body, method) {
   }
   if (resource.pathname.endsWith('/items')) {
     const run = orderRuns.find(row => row.id === resource.pathname.split('/').at(-2));
-    const filtered = resource.searchParams.get('code');
+    const filtered = resource.searchParams.get('code'), number = resource.searchParams.get('order_number');
     const all = [{order_number:'TEST-1',state:'Vyexpedovaná',line_ref:1,code:'AA-M',ean:'1234567890128',quantity:'2',issues:[]},
       {order_number:'TEST-2',state:'Storno',line_ref:1,code:'AA-L',ean:null,quantity:null,issues:['quantity_invalid']}];
-    const items=filtered ? all.filter(row => row.code===filtered) : all;
+    const items = all.filter(row => (!filtered || row.code === filtered) && (!number || row.order_number === number));
     return response({run_id:run.id,source_sha256:'a'.repeat(64),offset:0,limit:50,source_total:all.length,matched_total:items.length,
       issue_count:1,complete:false,items});
   }
@@ -137,6 +138,12 @@ const deliveryReports = new Map();
 const warehouseStatus = { configured: true, revision: 2, enabled: true, counts: { outbound_uncertain: 1 }, events: [] };
 let switchedToHub = false;
 global.fetch = async (path, init = {}) => {
+  if (path.startsWith('/api/receiving/batches/')) {
+    const id = path.split('/').at(-1);
+    return new Response(JSON.stringify({id, status:'completed', total_qty:'1', scans:[], invoices:[], blockers:[], items:[
+      {title:'Jacket M', sku:'BR-JACKET-M', product_id:10, qty:'1', stock_quantity:'1', stock_unit:'pcs', warnings:[], shops:[]},
+    ]}), {headers:{'Content-Type':'application/json'}});
+  }
   const body = init.body && typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
   const headers = new Headers(init.headers);
   assert.equal(init.credentials, 'same-origin'); assert.equal(init.cache, 'no-store'); assert.equal(init.redirect, 'error');
@@ -202,11 +209,20 @@ global.fetch = async (path, init = {}) => {
   }
   if (url.pathname.endsWith('/runs') && init.method === 'POST') {
     assert(body.request_id); const old = runs.find(run => run.id === body.request_id);
-    const value = old || ready(body.request_id, body.receiving_batch_id || null); if (!old) runs.unshift(value);
+    const value = old || ready(body.request_id, body.receiving_batch_id || null);
+    if (!old && body.use_saved_source) {
+      value.uses_saved_source = true; value.source_fetched_at = options.saved_source_at;
+      value.rows = [{...rows[0], status:'context'}, {...rows[1], status:'unchanged', qty_available:'1', receipt_quantity_status:'eligible'}];
+      value.summary = {total:2, changed:0, exportable:0, blocked:0, unmatched:0, quantity_exportable:1};
+    }
+    if (!old) runs.unshift(value);
     if (createMode === 'lost') { createMode = 'ok'; throw new TypeError('Synthetic lost create response'); }
     return response(value);
   }
-  if (url.pathname.endsWith('/runs')) return response({ items: runs });
+  if (url.pathname.endsWith('/runs')) {
+    const scope = url.searchParams.get('receiving_batch_id');
+    return response({ items: scope ? runs.filter(run => run.receiving_batch_id === scope) : runs });
+  }
   const match = /^\/api\/atomer-availability\/runs\/([^/]+)(?:\/(opening|export|download|receipt-quantities|edit|edits\/[^/]+))?$/.exec(url.pathname);
   assert(match, path); const run = runs.find(item => item.id === match[1]);
   if (!run) return response({ detail: { code: 'atomer_availability_run_missing' } }, 404);
@@ -330,6 +346,9 @@ async function input(id, value) { await act(async () => { const target = require
   await click('atomer-refresh');
   assert.equal(calls.filter(call => call.method === 'POST').length, changes, 'Refresh only reads Hub data');
   await render('receiving', `/sync/atomer?receiving_batch=${batch}`);
+  assert(required('atomer-receipt-local').textContent.includes('Jacket M'));
+  assert(required('atomer-receipt-summary').textContent.includes(i18n.t('atomerAvailability.receiptReceived', {quantity:'1'})));
+  assert.equal(calls.filter(call => call.method === 'POST').length, changes, 'Received items render before preparing a catalogue preview');
   createMode = 'lost'; await click('atomer-create');
   const original = calls.findLast(call => call.method === 'POST' && call.path.endsWith('/runs'));
   assert.deepEqual(Object.keys(original.body).sort(), ['receiving_batch_id', 'request_id']);
@@ -365,7 +384,8 @@ async function input(id, value) { await act(async () => { const target = require
   assert(!required('atomer-row-PARENT').textContent.includes(i18n.t('atomerAvailability.manualOverride')), 'Draft-only parent edit is not described as a saved stock-card override');
   assert(!find('atomer-visible-VARIANT-M')); await editRow('VARIANT-M');
   assert.equal(required('atomer-availability-VARIANT-M').tagName, 'SELECT', 'Availability is chosen from the dictionary, not arbitrary text');
-  assert.equal(required('atomer-view').value, 'changes'); assert(!find('atomer-row-UNKNOWN'));
+  assert.equal(required('atomer-view').value, 'receipt');
+  await input('atomer-view', 'changes'); assert(!find('atomer-row-UNKNOWN'));
   await input('atomer-view', 'issues'); assert(!find('atomer-edit-UNKNOWN'));
   await input('atomer-view', 'changes');
   await click('atomer-include-VARIANT-M');
@@ -572,6 +592,11 @@ async function input(id, value) { await act(async () => { const target = require
   await input('atomer-order-filter', 'AA-M'); await click('atomer-order-search');
   assert(orderCalls.at(-1).path.includes('code=AA-M'));
   assert(required('atomer-order-items').textContent.includes('TEST-1')); assert(!required('atomer-order-items').textContent.includes('TEST-2'));
+  await input('atomer-order-filter', ''); await input('atomer-order-number-filter', 'TEST-2'); await click('atomer-order-search');
+  assert(orderCalls.at(-1).path.includes('order_number=TEST-2'));
+  assert(required('atomer-order-items').textContent.includes('TEST-2')); assert(!required('atomer-order-items').textContent.includes('TEST-1'));
+  await input('atomer-order-number-filter', 'TEST-MISSING'); await click('atomer-order-search');
+  assert(required('atomer-order-items').textContent.includes(i18n.t('atomerOrders.orderMissingFromExport', {number:'TEST-MISSING'})));
   await act(async () => { setHubUser({id: 1, username: 'admin', display_name: 'Admin', role: 'admin', active: true}); await tick(); });
   const initial = ready(crypto.randomUUID());
   initial.coverage.kind = 'admin_complete'; runs.unshift(initial);
@@ -580,6 +605,21 @@ async function input(id, value) { await act(async () => { const target = require
   assert.equal(required('atomer-run-status').textContent, i18n.t('xtrek.openingSaved'));
   assert(!find('atomer-export') && !find('atomer-adopt-opening'));
   assert(find('atomer-preview').textContent.includes(i18n.t('xtrek.noNewChanges')));
+  options.saved_source_at = new Date(Date.now() - 45 * 60 * 1000).toISOString();
+  const beforeCachedPreview = beforeCatalog(), beforeCachedOrders = orderCalls.filter(call => call.method === 'POST').length;
+  await render('from-saved-source', '/xtrek/availability?receiving_batch=' + cachedBatch);
+  assert.equal(beforeCatalog(), beforeCachedPreview + 1, 'Opening a receipt starts one local preview');
+  const cachedRequest = calls.findLast(call => call.method === 'POST' && call.path.endsWith('/runs')).body;
+  assert(cachedRequest.use_saved_source && cachedRequest.receiving_batch_id === cachedBatch);
+  assert.equal(orderCalls.filter(call => call.method === 'POST').length, beforeCachedOrders);
+  assert(required('atomer-last-source').textContent.includes(i18n.t('atomerAvailability.receiptLastSource', {date:''}).trim()));
+  assert(required('atomer-row-VARIANT-M').textContent.includes('1'));
+  assert(!find('atomer-row-PARENT'), 'An unchanged catalogue parent is context only');
+  assert.equal(required('atomer-receipt-orders').open, false);
+  assert(required('atomer-receipt-source-expired') && required('atomer-receipt-quantities').disabled);
+  await click('atomer-create');
+  const freshRequest = calls.findLast(call => call.method === 'POST' && call.path.endsWith('/runs')).body;
+  assert(freshRequest.receiving_batch_id === cachedBatch && !freshRequest.use_saved_source, 'Fetching is an explicit separate action');
   const late = {}; delayedRead = late; await render('late-response');
   await act(async () => { setHubUser(null); await tick(); late.resolve(); await tick(); });
   assert(required('atomer-unlock')); assert(!find('atomer-preview')); assert(!find('atomer-feed-url'));
