@@ -25,6 +25,8 @@ from inventory_hub.product_consolidation_models import ProductCanonicalAlias, Pr
 from inventory_hub.fifo_models import FifoLayer, FifoState
 from inventory_hub.product_editor_types import ProductEditorSaveRequest, ProductCardCreateRequest
 from inventory_hub.services import product_editor as service
+from inventory_hub.services import supplier_links
+from inventory_hub.supplier_availability_types import VerifiedSupplierLinksInput
 from stock_tracking_fixture import confirmed_inventory
 
 
@@ -464,6 +466,39 @@ class ProductEditorDatabaseTests(unittest.IsolatedAsyncioTestCase):
                         sku="BIKE-2", supplier_id=self.supplier_id, supplier_sku=code, eans=["5901234123457"]))
             self.assertEqual(error.exception.code, reason)
             self.assertEqual(await self.snapshot(), before)
+
+    async def test_northfinder_identifier_ignores_colour_spacing_but_checks_variant_and_gtin(self):
+        ean = "4000000000006"
+        async with self.transaction() as db:
+            product = Product(sku="NF-FIXTURE-DARKBLUE", name="Verified card", brand="Northfinder")
+            supplier = Supplier(code="northfinder", name="Northfinder fixture")
+            db.add_all([product, supplier])
+            await db.flush()
+            db.add_all([
+                ProductIdentifier(product_id=product.id, identifier_type=IdentifierType.ean, value=ean),
+                ProductVariantAttribute(product_id=product.id, attribute_name="Farba", attribute_value="Dark blue"),
+                ProductVariantAttribute(product_id=product.id, attribute_name="Veľkosť", attribute_value="XS"),
+            ])
+            items = []
+            for code, colour, size, source_ean in (
+                ("SUP-ALIGNED", "darkblue", "XS", ean),
+                ("SUP-WRONG-COLOUR", "lightblue", "XS", ean),
+                ("SUP-WRONG-SIZE", "darkblue", "S", ean),
+                ("SUP-WRONG-GTIN", "darkblue", "XS", "5901234123457"),
+            ):
+                axes = [{"name": "FARBA", "value": colour}, {"name": "VEĽKOSŤ", "value": size}]
+                db.add(SupplierProduct(supplier_id=supplier.id, supplier_sku=code, name="Fixture", brand="Northfinder",
+                                       ean=source_ean, attributes={"catalog": {"variant_attributes": axes}}))
+                items.append({"product_id": product.id, "hub_sku": product.sku, "supplier_sku": code, "ean": ean})
+            await db.flush()
+            request = VerifiedSupplierLinksInput(confirmed=True, identifiers_only=True, items=items)
+            result = await supplier_links.link_verified_codes(db, supplier.code, request, actor="fixture")
+            aligned, wrong_colour, wrong_size, wrong_gtin = result["items"]
+            self.assertTrue(aligned["created_identifier"])
+            self.assertEqual(wrong_colour["error"], "variant_axes_conflict")
+            self.assertEqual(wrong_size["error"], "variant_axes_conflict")
+            self.assertEqual(wrong_gtin["error"], "supplier_card_links_source_ean_conflict")
+            self.assertIsNone(await db.scalar(select(ProductSupplySource).where(ProductSupplySource.product_id == product.id)))
 
     async def test_activity_change_retains_links_and_uses_revision_audit(self):
         before = await self.snapshot()
