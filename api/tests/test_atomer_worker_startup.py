@@ -27,6 +27,7 @@ WORKERS = {
     "atomer_availability_worker": "atomer-availability",
     "atomer_order_export_worker": "atomer-order-exports",
     "atomer_warehouse_worker": "atomer-warehouse-sync",
+    "xtrek_delivery": "xtrek-delivery",
 }
 ATOMER_WORKERS = {"atomer_catalog_engine", "atomer_catalog_source_cards"}
 

@@ -8,7 +8,7 @@ from inventory_hub.access import admin_access
 from inventory_hub.adapters.atomer_invoice_order import BillingOrderError
 from inventory_hub.database import get_session
 from inventory_hub.routers.fifo import NoStoreRoute
-from inventory_hub.sales_billing_types import BillingProfileInput, BillingSwitch, CreditIssue, InvoiceIssue, InvoicePreview
+from inventory_hub.sales_billing_types import BillingProfileInput, BillingSwitch, CreditIssue, InvoiceIssue, InvoicePreview, OrderNumber
 from inventory_hub.services import atomer_order_credentials, invoice_archive, sales_billing as service
 
 
@@ -49,6 +49,12 @@ async def switch(payload: BillingSwitch, request: Request, db: AsyncSession = De
     return await call(db, service.switch(db, payload, actor(request)), commit=True)
 
 
+@router.get('/orders/{order_number}/invoice')
+async def order_invoice(order_number: OrderNumber, db: AsyncSession = Depends(get_session)):
+    identifier = await call(db, service.shop_id(db))
+    return await service.current_order_invoice(db, identifier, order_number)
+
+
 @router.post('/preview')
 async def preview(payload: InvoicePreview, db: AsyncSession = Depends(get_session)):
     return await call(db, service.preview(db, payload))
@@ -57,6 +63,11 @@ async def preview(payload: InvoicePreview, db: AsyncSession = Depends(get_sessio
 @router.post('/issue')
 async def issue(payload: InvoiceIssue, request: Request, db: AsyncSession = Depends(get_session)):
     return await call(db, service.issue(db, payload, actor(request)), commit=True)
+
+
+@router.get('/invoices/{invoice_id}/credit')
+async def credit_options(invoice_id: int, db: AsyncSession = Depends(get_session)):
+    return await call(db, service.credit_options(db, invoice_id))
 
 
 @router.post('/invoices/{invoice_id}/credit')
@@ -71,3 +82,27 @@ async def operation(request_id: UUID, db: AsyncSession = Depends(get_session)):
     if result is None:
         raise HTTPException(404, detail={'code': 'sales_billing_operation_not_found'})
     return result
+
+@router.post('/invoices/{invoice_id}/atomer')
+async def attach_linked_order(invoice_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    return await call(db, service.link_existing(db, invoice_id, actor(request)), commit=True)
+
+
+@router.get('/invoices/{invoice_id}/atomer')
+async def linked_order(invoice_id: int, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.xtrek_delivery import note_status
+    return await note_status(db, invoice_id)
+
+
+@router.post('/invoices/{invoice_id}/atomer/check')
+async def check_linked_order(invoice_id: int, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.xtrek_delivery import note_status, verify_again
+    await verify_again(db,invoice_id=invoice_id)
+    return await note_status(db,invoice_id)
+
+
+@router.post('/invoices/{invoice_id}/atomer/retry')
+async def retry_linked_order(invoice_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.xtrek_delivery import note_status, resolve_review
+    await resolve_review(db, actor(request), invoice_id=invoice_id)
+    return await note_status(db,invoice_id)

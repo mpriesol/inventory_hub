@@ -278,6 +278,41 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(service.ExportError, "access_required"):
                 await feed.download(db, hashlib.sha256(new_auth["password"].encode()).hexdigest())
 
+    async def test_outbound_queue_is_scoped_replayable_and_rechecks_physical_stock(self):
+        from sqlalchemy import text
+        from inventory_hub.db_models import Product
+        from inventory_hub.services import xtrek_delivery as delivery
+
+        root = Path(__file__).resolve().parents[2] / "infra/db-init"
+        async with self.sessions() as db:
+            connection = await db.connection()
+            raw_connection = await connection.get_raw_connection()
+            await raw_connection.driver_connection.execute((root / "071_xtrek_delivery.sql").read_text())
+            product = await db.get(Product, self.product_id)
+            product.brand = "Northfinder"
+            await db.commit()
+        await self.configure()
+        await self.stock()
+        ready = await self.ready(buyers(
+            {"PRODUCT_ID": "RECEIPT-A", "MANUFACTURER": "Northfinder", "AVAILABILITY": "overíme", "VISIBILITY": "1"},
+            {"PRODUCT_ID": "OTHER", "MANUFACTURER": "Other", "AVAILABILITY": "overíme", "VISIBILITY": "1"}))
+        async with self.sessions() as db:
+            self.assertFalse((await delivery.settings(db))["daily"])
+            with patch.object(delivery, "require_login"):
+                result = await delivery.queue_catalog(db, ready["id"], "fixture", revision=ready["revision"])
+                self.assertEqual(result["counts"], {"queued": 1})
+                self.assertEqual(await delivery.queue_catalog(db, ready["id"], "fixture"), result)
+            record = (await db.execute(text("SELECT target,payload FROM xtrek_deliveries"))).one()
+            self.assertEqual(record.target, "RECEIPT-A")
+            self.assertEqual(record.payload["after"], {"availability": "SKLADOM"})
+            balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == self.product_id))
+            balance.qty_reserved += 1
+            await db.flush()
+            self.assertEqual(await delivery.claim(db), {"skip": True})
+            result = await delivery.catalog_status(db, ready["id"])
+            self.assertEqual(result["issues"][0]["error"], "hub_changed")
+            self.assertIsNone(await delivery.claim(db))
+
     async def test_receipt_quantity_download_tracks_two_receipts_and_intervening_reservation(self):
         from inventory_hub.mixed_receiving_types import BatchCreate, BatchFinalize, BatchManualScan
         from inventory_hub.services import mixed_receiving

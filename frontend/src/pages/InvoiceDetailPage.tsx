@@ -12,6 +12,7 @@ import { invoiceDate, invoiceError, invoiceMoney, InvoicePaymentBadge } from './
 import { todayDate } from '../utils/format';
 import { InvoiceProcessingPanel } from '../components/InvoiceProcessingPanel';
 import { InvoiceProductLines } from '../components/InvoiceProductLines';
+import { InvoiceAtomerLink } from '../components/XtrekDelivery';
 import { AtomerBillingCredit } from '../components/AtomerBillingPanel';
 import './invoiceArchive.css';
 
@@ -323,10 +324,12 @@ export function InvoiceDetailPage() {
           </Link>
         </li>)}</ul> : !invoice.processing?.receipts.length && !!invoice.receiving_session_id && invoice.receiving_invoice_number && invoice.supplier_code && <Link data-testid="invoice-receiving-link" to={`/receiving/${encodeURIComponent(invoice.receiving_invoice_number)}?supplier=${encodeURIComponent(invoice.supplier_code)}&session=${encodeURIComponent(invoice.receiving_session_id)}`}>{t('invoiceArchive.openReceiving')}</Link>}
       </section>}</div></div>
+      {facts?.replaces && <p>{t('xtrek.replacesInvoice')} <Link to={'/invoices/'+facts.replaces.invoice_id}>{facts.replaces.number}</Link></p>}
       {facts?.correction && <p>{t('salesBilling.originalInvoice')}{' '}
         <Link to={`/invoices/${facts.correction.invoice_id}`}>{facts.correction.number}</Link></p>}
+      {facts?.issued_by_hub && (!hubUser() || hubUser()?.role === 'admin') && <InvoiceAtomerLink invoice={invoice.id}/>}
       {facts?.issued_by_hub && invoice.document_type === 'invoice' && (!hubUser() || hubUser()?.role === 'admin') &&
-        <AtomerBillingCredit key={`${access}:${invoice.id}`} invoice={invoice.id} />}
+        <AtomerBillingCredit key={`${access}:${invoice.id}`} invoice={invoice.id} order={facts.order_number} />}
       <InvoiceProcessingPanel key={invoice.id} invoice={invoice} disabled={busy || !!pending || conflict || editing}
         onLockChange={setProcessingLocked} onChange={async result => {
           setInvoice(old => old ? { ...old, processing_revision: result.processing_revision,

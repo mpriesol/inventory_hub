@@ -47,6 +47,7 @@ async function render(path) {
   await act(async () => {
     root.unmount(); document.getElementById('root').innerHTML = ''; root = createRoot(document.getElementById('root'));
     router = createMemoryRouter([
+      { path: '/xtrek/billing', element: React.createElement(require('../src/components/AtomerBillingPanel').AtomerBillingPanel) },
       { path: '/invoices', element: React.createElement(InvoicesPage) },
       { path: '/invoices/:invoiceId', element: React.createElement(InvoiceDetailPage) },
       { path: '/receiving/invoices', element: React.createElement(LegacyInvoiceListRedirect) },
@@ -84,7 +85,11 @@ const processingOperations = new Map(), processingAttempts = new Map();
 const billingOperations = new Map();
 global.URL.createObjectURL = blob => { assert(blob instanceof Blob); return 'blob:https://hub.example.test/synthetic-download'; };
 global.URL.revokeObjectURL = () => {};
-dom.window.HTMLAnchorElement.prototype.click = function() { if (this.download) downloads.push({ href: this.href, filename: this.download }); };
+const originalAnchorClick = dom.window.HTMLAnchorElement.prototype.click;
+dom.window.HTMLAnchorElement.prototype.click = function() {
+  if (this.download) downloads.push({ href: this.href, filename: this.download });
+  else originalAnchorClick.call(this);
+};
 function applyPayment(id, body, paymentId) {
   const invoice = invoices.get(id), current = invoice.finance;
   assert.equal(body.expected_revision, current.payment_revision);
@@ -121,6 +126,9 @@ global.fetch = async (path, init = {}) => {
   const body = init.body && typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
   calls.push({ path, method: init.method || 'GET', body: clone(body || null) });
   const url = new URL(path, dom.window.location.href);
+  if (/^\/api\/atomer-billing\/orders\/\d+\/invoice$/.test(url.pathname))
+    return reply(billingOperations.size ? {invoice_id:95,number:'TEST-2026-000017'} : null);
+  if (/^\/api\/atomer-billing\/invoices\/\d+\/atomer$/.test(url.pathname)) return reply({status:'verified',error:null});
   if (url.pathname === '/api/atomer-billing/settings') return reply({ revision: 2, enabled: true, source_configured: true });
   if (url.pathname === '/api/atomer-billing/preview') return reply({ ...body, preview_hash: 'a'.repeat(64),
     issued_on: '2026-11-29', currency: 'EUR', gross: '12.30', buyer: { lines: ['Fixture consumer'] },
@@ -419,7 +427,8 @@ global.fetch = async (path, init = {}) => {
   await click('invoice-upload-close');
   await click('invoice-calendar-toggle');
   await click('invoice-direction-sale'); assert(element('invoice-row-13')); assert(!element('invoice-upload-open'));
-  await click('atomer-billing-open');
+  await click('atomer-billing-open'); await act(async () => { await tick(); await tick(); });
+  assert.equal(router.state.location.pathname, '/xtrek/billing', document.body.textContent.slice(-180));
   await input('billing-order_number', '90242'); await input('billing-delivered_on', '2026-11-29'); await input('billing-due_on', '2026-11-29');
   await click('billing-preview');
   assert(required('billing-issue').disabled, 'Issuance requires an explicit confirmation');
@@ -428,6 +437,8 @@ global.fetch = async (path, init = {}) => {
   await click('billing-recover');
   assert(document.querySelector('a[href="/invoices/95"]'));
   assert.equal(calls.filter(call => call.path === '/api/atomer-billing/issue').length, 1);
+  await act(async () => { await router.navigate(-1); await tick(); });
+  if (!element('invoice-row-13')) await click('invoice-direction-sale');
   assert(!element('invoice-calendar-toggle')); assert(!element('calendar-main-grid'), 'Shop invoices do not display the due calendar');
   await click('invoice-sync-open'); await input('sync-shop', 'biketrek'); await input('sync-date_from', '2026-10-01'); await input('sync-date_to', '2026-10-22'); await click('invoice-sync-start');
   assert.equal(calls.filter(call => call.path.includes('/sync/shop/')).length, 1);
@@ -696,6 +707,14 @@ global.fetch = async (path, init = {}) => {
   assert.deepEqual(chunks[1], [1501], 'Repeated SKU already assigned by the previous draft is not selected again');
   assert.equal(router.state.location.pathname, '/invoices/25');
   assert(!element('invoice-select-products') && element('invoice-resume-product-1501'));
+  await render('/xtrek/billing?order=90242&replace=95');
+  assert.equal(required('billing-order_number').value, '90242');
+  assert(required('billing-order_number').readOnly, 'A replacement stays on its original order');
+  await input('billing-delivered_on', '2026-11-27'); await input('billing-due_on', '2026-11-30');
+  await input('billing-replace-reason', 'Corrected invoice address'); await click('billing-preview');
+  const revision = calls.filter(call=>call.path === '/api/atomer-billing/preview').at(-1).body;
+  assert.deepEqual(revision.replacement,{invoice_id:95,reason:'Corrected invoice address'});
+  assert(required('billing-issue').disabled, 'Previewing the replacement does not authorize issuing it');
   await act(async () => root.unmount());
   console.log('invoice UI: suppliers, financial overview, original uploads/exports, payment recovery, reasoned processing/archive, exact UUID retries, archived filters and receipt safeguards passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

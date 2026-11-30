@@ -21,7 +21,7 @@ from inventory_hub.atomer_availability_models import (
 from inventory_hub.atomer_availability_types import ExportInput, Override, RowFilter
 from inventory_hub.db_models import Product, Warehouse
 from inventory_hub.db_models_ext import StockBalance, ShopProduct
-from inventory_hub.services import catalog, supplier_availability, availability_catalog, atomer_daily_feed
+from inventory_hub.services import catalog, supplier_availability, availability_catalog, atomer_daily_feed, atomer_delivery_check
 from inventory_hub.services.atomer_availability_review import editable, filter_rows, selected_rows
 from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index
 from inventory_hub.services.stock_evidence import physical_stock_evidence
@@ -344,6 +344,12 @@ async def get_run(db, identifier, offset=0, limit=100, view="all", filters=None,
             "quantity_blocked": counts["blocked"],
             "quantity_excluded": counts["excluded"],
         }
+    if run.source_fetched_at and "delivery_check" not in (run.document or {}):
+        all_rows = [dict(row) for row in all_rows]
+        result["summary"] = {**result["summary"], "unconfirmed": await atomer_delivery_check.observe(
+            db, run, all_rows, run.source_fetched_at, result["coverage"])}
+    elif run.source_fetched_at:
+        result["summary"] = {**result["summary"], "unconfirmed": run.document["delivery_check"]}
     rows, matching = filter_rows(all_rows, filters, sort, direction)
     can_edit = run.status == "ready" and run.trigger != "daily"
     matched_codes = {r["code"] for r in matching}
@@ -401,6 +407,8 @@ async def edit(db, identifier, payload, actor="operator-token"):
     changes = payload.changes.model_dump(exclude_none=True)
     if "availability" in changes:
         await validate_labels(db, [changes["availability"]])
+    if payload.selection.all_filtered and payload.selection.filter.view == "unconfirmed" and "delivery_check" not in doc:
+        doc["delivery_check"] = await atomer_delivery_check.observe(db, run, doc["rows"], run.source_fetched_at, doc.get("coverage", {}))
     chosen = selected_rows(doc.get("rows", []), payload.selection)
     if not payload.selection.all_filtered and {r["code"] for r in chosen} != set(payload.selection.codes) - set(payload.selection.excluded_codes):
         raise ExportError("atomer_availability_override_blocked", 422)
@@ -636,6 +644,9 @@ async def prepare(db, run, raws, source_at, config_hash):
         admin_upload_sha=admin_upload_sha,
         missing_product_ids=missing_ids,
     )
+    unconfirmed = await atomer_delivery_check.observe(db, run, rows, source_at, run.document["coverage"])
+    run.document = {**run.document, "delivery_check": unconfirmed,
+                    "summary": {**run.document["summary"], "unconfirmed": unconfirmed}}
     run.source_fetched_at, run.source_sha256, run.status = source_at, sha, "ready"
     run.revision += 1
     await db.flush()
@@ -853,7 +864,9 @@ async def export(db, identifier, payload, actor="operator-token"):
     run.document = {
         **run.document,
         "rows": rows,
-        "summary": summarize(rows),
+        "publication_hash": (projection_hash(await projections(db, original, run.warehouse_id), run.product_ids)
+                             if persistent else run.document["projection_hash"]),
+        "summary": {**summarize(rows), **({"unconfirmed": run.document["delivery_check"]} if "delivery_check" in run.document else {})},
         "overrides": [o.model_dump(exclude_none=True) for o in payload.overrides],
         "warnings": [w for w in run.document.get("warnings", [])
                      if w != "supplier_evidence_unknown" or any("supplier_evidence_unknown" in r.get("warnings", []) for r in rows)],

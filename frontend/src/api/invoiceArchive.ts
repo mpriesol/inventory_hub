@@ -50,6 +50,7 @@ export interface ArchivedInvoiceLine {
 }
 export interface InvoiceDocumentFacts {
   issued_by_hub?: boolean;
+  replaces?: { invoice_id: number; number: string; issued_on: string; reason: string };
   correction?: { invoice_id: number; number: string; issued_on: string; reason: string };
   order_number?: string; delivery_date?: string; delivery_method?: string;
   referenced_invoice_numbers?: string[];

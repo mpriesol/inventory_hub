@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { readOrderComparison, readOrderItems, type OrderReviewPage, type OrderComparison } from '../api/atomerOrderExports';
+import { hubUser } from '../api/access';
 import { Button } from './ui/Button.new';
 
 export function AtomerOrderItems({ runId, compare }: { runId: string; compare: boolean }) {
   const { t } = useTranslation();
+  const canBill = !hubUser() || hubUser()?.role === 'admin';
   const label = (name: string, values = {}) => t('atomerOrders.' + name, values);
   const [input, setInput] = useState(''), [query, setQuery] = useState({ code: '', offset: 0 });
   const [page, setPage] = useState<OrderReviewPage | null>(null), [comparison, setComparison] = useState<OrderComparison | null>(null);
@@ -48,7 +51,7 @@ export function AtomerOrderItems({ runId, compare }: { runId: string; compare: b
           <div className="atomer-table-scroll"><table className="atomer-table"><caption>{label('itemCount', { count: page.matched_total, total: page.source_total })}</caption>
             <thead><tr>{['orderNumber','orderState','code','ean','quantity'].map(key => <th scope="col" key={key}>{label(key)}</th>)}</tr></thead>
             <tbody>{page.items.map((item, index) => <tr key={page.offset + index}>
-              <td>{item.order_number || '–'}{item.issues.length > 0 && <small>{label('checkItem')}</small>}</td><td>{item.state || '–'}</td>
+              <td>{item.order_number && canBill && /^[1-9][0-9]{0,19}$/.test(item.order_number) ? <Link to={'/xtrek/billing?order=' + encodeURIComponent(item.order_number)}>{item.order_number} · {t('xtrek.invoiceOrder')}</Link> : item.order_number || '–'}{item.issues.length > 0 && <small>{label('checkItem')}</small>}</td><td>{item.state || '–'}</td>
               <td>{item.code || '–'}</td><td>{item.ean || '–'}</td><td>{item.quantity ?? '–'}</td>
             </tr>)}</tbody>
           </table></div>

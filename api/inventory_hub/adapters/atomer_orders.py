@@ -202,6 +202,26 @@ def guard_redirects(context, page, allowed=redirect_ok):
     return session
 
 
+def login_fields(page):
+    page.goto(LOGIN, wait_until="domcontentloaded")
+    password = page.locator('input[type="password"][name="password"]:visible')
+    if password.count() != 1:
+        raise AtomerOrderSourceError("authentication_failed")
+    form = password.locator("xpath=ancestor::form[1]")
+    if form.count() != 1 or (form.get_attribute("method") or "get").lower() != "post":
+        raise AtomerOrderSourceError("authentication_failed")
+    target = form.evaluate("(f) => f.action")
+    if target != LOGIN:
+        raise AtomerOrderSourceError("authentication_failed")
+    if page.locator('iframe[src*="captcha" i]:visible, [class*="captcha" i]:visible').count():
+        raise AtomerOrderSourceError("authentication_failed")
+    email = form.locator('input[type="text"][name="email"]:visible')
+    submit = form.locator('input[type="submit"][name="btnAdminLogin"]:visible')
+    if email.count() != 1 or submit.count() != 1:
+        raise AtomerOrderSourceError("authentication_failed")
+    return email, password, submit
+
+
 def collect(context, credentials, date_from, date_to, *, order_number=None):
     deadline = time.monotonic() + MAX_SECONDS
     context.set_default_timeout(15000)
@@ -250,22 +270,8 @@ def collect(context, credentials, date_from, date_to, *, order_number=None):
     context.route("**/*", route_request)
     guarded = [guard_redirects(context, page)]
     try:
-        page.goto(LOGIN, wait_until="domcontentloaded")
-        password = page.locator('input[type="password"][name="password"]:visible')
-        if password.count() != 1:
-            raise AtomerOrderSourceError("authentication_failed")
-        form = password.locator("xpath=ancestor::form[1]")
-        if form.count() != 1 or (form.get_attribute("method") or "get").lower() != "post":
-            raise AtomerOrderSourceError("authentication_failed")
-        login_target = form.evaluate("(f) => f.action")
-        if login_target != LOGIN:
-            raise AtomerOrderSourceError("authentication_failed")
-        if page.locator('iframe[src*="captcha" i]:visible, [class*="captcha" i]:visible').count():
-            raise AtomerOrderSourceError("authentication_failed")
-        email = form.locator('input[type="text"][name="email"]:visible')
-        submit = form.locator('input[type="submit"][name="btnAdminLogin"]:visible')
-        if email.count() != 1 or submit.count() != 1:
-            raise AtomerOrderSourceError("authentication_failed")
+        email, password, submit = login_fields(page)
+        login_target = LOGIN
         phase = "login"
         email.fill(credentials["username"])
         password.fill(credentials["password"])

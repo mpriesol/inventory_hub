@@ -1,10 +1,10 @@
 # Atomer: denný export dostupnosti
 
-Stránka `/sync/atomer` pripravuje CSV pre **ručný import do katalógu pôvodného Atomeru xTrek**. Export nemení množstvá v Hube, neodosiela požiadavky na zápis do Atomeru ani Upgates a nezakladá produkty. Technický kód `xtrek` a jeho existujúce Upgates pripojenie zostávajú zachované.
+Stránka `/xtrek/availability` pripravuje CSV pre **ručný import do katalógu pôvodného Atomeru xTrek**. Samotné vytvorenie súboru je oddelené od priameho odoslania do Atomeru. Technický kód `xtrek` a jeho existujúce Upgates pripojenie zostávajú zachované.
 
 ## Prevzatie počtov z fakturačného skladu xTrek
 
-V **Fakturačný sklad Atomer** správca nastaví konkrétneho dodávateľa, sklad v Hube a presný názov externého skladu. Pre xTrek otvor v Atomer Extranete **Fakturácia → Sklad → Zoznam skladových kariet → Exportovať do Excelu**. Podklad so záhlavím `Katalógové číslo`, `Názov`, `Sklad`, `Počet`, `Merná jednotka` je odlišný od počtu kusov v katalógu e-shopu. Aktuálny export XLSX aj CSV s týmto záhlavím možno nahrať do Hubu. Over čas vytvorenia exportu. Pri názve z natívneho exportu ho formulár predvyplní v bratislavskom čase. [Oficiálny návod k fakturačnému skladu](https://help.atomer.com/e-shop/objednavky/skladovy-system/).
+V **Nastavenia → Pripojenia → Atomer** správca nastaví konkrétneho dodávateľa, sklad v Hube a presný názov externého skladu. Pre xTrek otvor v Atomer Extranete **Fakturácia → Sklad → Zoznam skladových kariet → Exportovať do Excelu**. Podklad so záhlavím `Katalógové číslo`, `Názov`, `Sklad`, `Počet`, `Merná jednotka` je odlišný od počtu kusov v katalógu e-shopu. Aktuálny export XLSX aj CSV s týmto záhlavím možno nahrať do Hubu. Over čas vytvorenia exportu. Pri názve z natívneho exportu ho formulár predvyplní v bratislavskom čase. [Oficiálny návod k fakturačnému skladu](https://help.atomer.com/e-shop/objednavky/skladovy-system/).
 
 Profil je predvolene vypnutý a jeden profil má rozsah jedného dodávateľa. Aktívne karty sa zahrnú podľa väzby na dodávateľa alebo výslovne povolenej značky. Pre kartu bez značky a dodávateľa možno overiť rozsah z názvu v exporte vo formáte `Značka | Názov`. Kód z výkazu sa musí presne zhodovať s kódom v prepojení xTrek alebo s evidovaným SKU tej istej karty, ktorá má jednoznačné prepojenie xTrek bez prepočtu predajných balení. Hub preverí aj zhodu s lokálnou identitou a existujúce dodávateľské väzby. Každý samostatný produkt a variant sa rieši podľa presného katalógového čísla, jednoznačne registrovaného aliasu alebo presného kódu dodávateľa v tomto rozsahu. Cudzí sklad, dvojznačná identita, duplicitný riadok a nesúlad jednotiek sa vynechajú. Záporný počet sa v náhľade prevedie na nulu a pôvodná hodnota ostane viditeľná. Chýbajúci počet sa vynechá.
 
@@ -33,6 +33,16 @@ Migrácia `068_atomer_warehouse_sync.sql` pridáva schválený rozsah a denník 
 Správca zadá buyers XML do osobitnej súkromnej konfigurácie `shops/xtrek/config.json`, vetva `atomer_availability.export_url`. Voliteľné `admin_export_url` dopĺňa plný administratívny CSV export. URL sa cez API nevydávajú; prehliadač dostáva iba príznak nakonfigurovania. Žiadna adresa s privátnym kľúčom nie je predvoľbou v Gite.
 
 Buyers parser používa presné `PRODUCT_ID`, `PARENT_ID`, `EAN`, `PRODUCT_NAME`, `MAIN_IMAGE`, `AVAILABILITY` a `VISIBILITY`. Nepoužíva `COUNT_ON_STOCK` ako vlastnú zásobu. Každý nový náhľad stiahne zdroj znovu; to nie je dôkaz, že Atomer práve nanovo vygeneroval obsah. Porovnáva sa zdroj s aktuálnym Hubom, nikdy predchádzajúce CSV s Hubom. Nevyskytujúci sa produkt sa nepovažuje za skrytý, nulový ani odstránený.
+
+### Kde vziať zoznam produktov xTreku
+
+V **xTrek → Dostupnosť** otvorí upozornenie **Ako načítať zoznam produktov** priamo v aktuálnom príjme. Ide o katalóg e-shopu s viditeľnosťou rodín a variantov a so stĺpcom Dodacia doba. Fyzické kusy sa naďalej preberajú osobitne z fakturačného skladu.
+
+1. Otvorte [E-shop → Tovar a kategórie v Atomeri](https://www.atomer.com/admin/index.php?modul=eshop-tovar-kategorie).
+2. Pod zoznamom vyberte **Exportovať všetko**. Nad zoznamom sa objaví **Stiahnuť súbor**. CSV nájdete v stiahnutých súboroch prehliadača.
+3. Správca Hubu vyberie CSV v tom istom okne. Pri úplnom zozname vrátane skrytých položiek označí voľbu **Vybral som „Exportovať všetko“** a klikne na **Nahrať CSV a obnoviť náhľad**. Nový náhľad zachová konkrétny príjem. Pri nejednoznačných kódoch môže spracovať overiteľné riadky čiastočného zdroja. Obsluha bez práva meniť spoločný podklad vidí postup aj komu súbor odovzdať.
+
+Ak správca uloží priamu adresu CSV v **Nastavenia → Pripojenia → Atomer**, Hub pri ručnom aj naplánovanom náhľade zoznam sám stiahne. V upozornení sa vtedy ponúkne **Načítať zoznam z Atomeru**. Uložený odkaz musí vracať samotný súbor. Odkaz na prihlasovaciu stránku na tento účel nefunguje. Na prácu s lokálnym súborom možno priamu adresu vypnúť. [Postup exportu v Atomeri](https://podpora.shoptet.sk/prevod-dat-z-atomeru-do-shoptetu/#export-produktov-z-atomeru).
 
 Administratívny export môže byť UTF-8 alebo CP1250; duplicitné nesúvisiace charakteristiky neprekážajú. Používa existujúci parser a katalógové číslo. Očakáva `Kat. číslo`, `Kat. číslo rodiča`, `Interné číslo`, `Viditeľný`, `Názov tovaru`, `Dodacia doba` a ideálne `EAN kód` a `Obrázky`. Zdroj musí obsahovať aj materské riadky. Voľbu **celý katalóg** treba zvoliť iba pri exporte vrátane skrytých produktov a variantov. Hub cez existujúci index overí aj referencie rodičov interným ID; v CSV zachová presnú pôvodnú rodičovskú bunku. Historické rodiče bez adresovateľného katalógového čísla a rozdielne raw spellings zostanú blokované, bez náhrady SKU interným ID. Neplatné/quarantined riadky bránia prijatiu zdroja ako celého katalógu. Hub skontroluje existenciu rodičov; sám nedokáže dokázať úplnosť externého katalógu. Náhľad uvádza aj počet blokovaných zdrojových riadkov; úplný katalóg neznamená, že každý jeho riadok možno bezpečne exportovať. Aktuálne administratívne obchodné hodnoty majú prednosť pred periodickým buyers súborom; rozpor EAN ostáva blokovaný.
 
@@ -134,3 +144,17 @@ Migrácia `055_atomer_availability.sql` pridáva tri tabuľky. Modul `atomer_ava
 Po siedmich dňoch, iba ak existuje novší úspešný export, sa starý celý zdrojový snapshot zhutní na exportované zmeny. Hashy, súhrn, audit, ručné rozhodnutia a dátumy zostávajú; posledný úspešný export zostáva plný. Historický detail uvádza toto zhutnenie.
 
 Migrácia **064_atomer_feed_access.sql** pridáva evidenciu revízie a odtlačku pre tento čítací profil. Žiadny údaj o prístupe sa nevytvorí automaticky.
+
+Najnovší globálny beh sa otvorí ako prvý. Dokončené CSV zobrazuje uložené hodnoty. Filter **Nepotvrdené Atomerom** porovnáva dotknuté polia jednoznačných identít s predchádzajúcim globálnym CSV rovnakého skladu. Pri staršom administratívnom zdroji používa čas tohto podkladu. Chýbajúci kód ani zmena návrhu nepotvrdzujú neúspešný import.
+
+## xTrek workspace
+
+Use xTrek → Availability to review the latest snapshot. Open an individual row with Edit, or select results across all filtered pages. Preparing and downloading a CSV creates a file. The independent observation in a later source shows whether the published field still differs. Stock adoption, order exports and billing have their own tabs. Only administrators configure incoming sources and credentials in Settings → Connections → Atomer. The old availability URL redirects with its query intact. The Atomer pull-access credentials are no longer offered in the UI.
+
+## Priamy prenos z Hubu
+
+V dostupnosti vytvorte čerstvý náhľad a skontrolujte zmeny. Pri priamom odoslaní si Hub uloží presnú verziu exportu. **Odoslať zmeny Northfinder do xTrek** zaradí potvrdené riadky pre pilot do frontu. V nastaveniach pripojenia možno zapnúť aj denný zápis z nasledujúcich denných behov. Predvoľba je vypnutá. Atomer pri tejto ceste nepotrebuje API prístup do Hubu.
+
+Hub skontroluje skladovú kartu, aktuálnu zásobu a kód konkrétneho variantu v administrácii xTrek, potom upraví len zmenené pole dostupnosti alebo viditeľnosti a znova ho prečíta. Po prerušení overí uložený výsledok. Ak sa medzitým zmenila hodnota v obchode alebo v Hube, vytvorte nový náhľad. Fyzické počty riadi osobitný profil fakturačného skladu. Vypnutie denného zápisu zastaví čakajúce automatické riadky, už odosielaná zmena sa dooverí.
+
+Po neistej odpovedi zvoľte **Overiť výsledok v Atomeri**. Ak spätné čítanie nepotvrdí zmenu, konkrétny pokus môžete uzavrieť bez zápisu a pripraviť aktuálny náhľad. Hub eviduje, kto tento krok urobil.

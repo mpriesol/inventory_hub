@@ -22,6 +22,8 @@ def normalize(value):
 
 
 def matches(row, filters):
+    if filters.view == "unconfirmed" and not row.get("unconfirmed_export_at"):
+        return False
     if filters.view == "changes" and row["status"] != "changed":
         return False
     if filters.view == "issues" and row["status"] not in ("blocked", "unmatched") and not row.get("warnings"):

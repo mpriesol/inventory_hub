@@ -43,8 +43,7 @@ async def configure_access(db, payload, actor):
     return result
 
 
-async def daily_snapshot(db, rows):
-    from inventory_hub.services.atomer_availability import csv_bytes
+async def eligible_codes(db, rows):
     ids = sorted({r["product_id"] for r in rows if r.get("product_id")})
     cards = set()
     brand = func.lower(func.btrim(func.coalesce(Product.brand, "")))
@@ -81,6 +80,12 @@ async def daily_snapshot(db, rows):
         # A verified leaf can be updated without publishing a synthetic parent.
         if parent and not reference_only and any(needs_visible_parent(r) for r in scoped):
             accepted.add(parent["code"])
+    return accepted
+
+
+async def daily_snapshot(db, rows):
+    from inventory_hub.services.atomer_availability import csv_bytes
+    accepted = await eligible_codes(db, rows)
     if not accepted:
         return None
     content = csv_bytes(r for r in rows if r["code"] in accepted)

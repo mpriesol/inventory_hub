@@ -83,6 +83,25 @@ class BillingEvidenceTests(unittest.TestCase):
             with self.subTest(error=error), self.assertRaisesRegex(source.BillingOrderError, error):
                 service.snapshot(source.parse(html, ORDER), settings(), input_preview(), DATE)
 
+    def test_business_identifiers_manual_draft_and_source_preservation(self):
+        html = order_html().replace('never-copy@example.test', 'IČO: 12345678<br>DIČ: 1023456789<br>IČ DPH: SK1023456789')
+        order = source.parse(html, ORDER)
+        payload = input_preview().model_dump()
+        payload['edits'] = {'reason':'Dohodnutá cena', 'lines':[{'position':1,'description':'Bunda L',
+            'quantity':'2','unit_net':'9.45','rate':23}]}
+        result = service.snapshot(order, settings(), InvoicePreview(**payload), DATE)
+        self.assertEqual(result['customer_type'], 'business')
+        self.assertEqual(result['gross'], Decimal('25.71'))
+        self.assertEqual(order['gross'], Decimal('27.06'))
+        html = pdf.render_html(result,'TEST-2026-000001')
+        self.assertIn('IČO 12345678', html)
+        self.assertIn('SK1023456789', html)
+        january = date(2027, 1, 3)
+        december = InvoicePreview(**{**payload, 'due_on': january, 'delivered_on': date(2026,12,31)})
+        self.assertEqual(service.snapshot(order, settings(), december, january)['customer_type'], 'business')
+        with self.assertRaisesRegex(source.BillingOrderError, 'electronic_delivery_required'):
+            service.snapshot(order, settings(), december.model_copy(update={'delivered_on': january}), january)
+
     def test_pdf_layout_prints_original_facts_and_preserves_slovak_characters(self):
         from playwright.sync_api import sync_playwright
 
@@ -141,6 +160,12 @@ class HubSalesDatabaseTests(InvoiceDatabaseCase):
             migration = Path(__file__).resolve().parents[2] / 'infra/db-init/069_hub_sales_invoicing.sql'
             await raw.execute(migration.read_text())
             await raw.execute(migration.read_text())
+            partial = migration.with_name('070_partial_sales_credits.sql').read_text()
+            await raw.execute(partial)
+            await raw.execute(partial)
+            await raw.execute(migration.with_name('055_atomer_availability.sql').read_text())
+            await raw.execute(migration.with_name('071_xtrek_delivery.sql').read_text())
+            await raw.execute(migration.with_name('072_sales_invoice_replacements.sql').read_text())
             self.shop_id = await connection.scalar(text("SELECT id FROM shops WHERE code='xtrek'"))
         async with self.sessions() as db:
             status = await service.configure(db, BillingProfileInput(revision=0, issuer=ISSUER, series='TEST',
@@ -206,6 +231,109 @@ class HubSalesDatabaseTests(InvoiceDatabaseCase):
                 self.assertEqual(zip_file.read(next(name for name in pdfs if first['number'] in name)),
                                  Path(original['file_path']).read_bytes())
         await self.assert_no_inventory_effects()
+
+    async def test_partial_return_and_remaining_credit_include_exact_discount(self):
+        await self.fixture_enable()
+        invoice = (await self.issue(await self.request()))['invoice_id']
+        async def issue_credit(request):
+            async with self.sessions() as db:
+                result = await service.credit(db, invoice, request, 'fixture', renderer=self.render)
+                await db.commit()
+                return result
+        first = CreditIssue(request_id=uuid4(), confirmed=True, reason='Vrátený jeden kus',
+                            lines=[{'position':1,'quantity':'1'}])
+        same = await asyncio.gather(issue_credit(first), issue_credit(first))
+        self.assertEqual(*same)
+        async with self.sessions() as db:
+            options = await service.credit_options(db, invoice)
+            self.assertEqual(options[0]['remaining'], 1)
+        with self.assertRaisesRegex(source.BillingOrderError,'credit_quantity'):
+            await issue_credit(CreditIssue(request_id=uuid4(),confirmed=True,reason='Vrátené dva kusy',
+                                           lines=[{'position':1,'quantity':'2'}]))
+        await issue_credit(CreditIssue(request_id=uuid4(),confirmed=True,reason='Vrátenie zvyšku'))
+        self.assertEqual(await self.scalar('SELECT sum(total_with_vat) FROM uploaded_invoices'),0)
+        self.assertEqual(await self.scalar('SELECT sum(total_without_vat) FROM uploaded_invoices'),0)
+        self.assertEqual(await self.scalar('SELECT count(*) FROM hub_sales_issued_documents'),3)
+        await self.assert_no_inventory_effects()
+
+    async def test_january_partial_credit_for_prior_year_domestic_business_pdf(self):
+        await self.fixture_enable()
+        self.order['buyer'].update(ids={'IČO':'12345678'}, business_hint=True)
+        request=(await self.request()).model_copy(update={'customer_type':'business'})
+        original=await self.issue(request)
+        with patch.object(service,'today',return_value=date(2027,1,3)):
+            async with self.sessions() as db:
+                partial=await service.credit(db,original['invoice_id'],CreditIssue(request_id=uuid4(),
+                    reason='Vrátený jeden kus',confirmed=True,lines=[{'position':1,'quantity':1}]),'fixture',renderer=self.render)
+                self.assertIn('2027', partial['number'])
+                self.assertEqual((await service.credit_options(db,original['invoice_id']))[0]['remaining'],1)
+
+    async def test_reissue_after_full_credit_preserves_original_and_tracks_each_generation(self):
+        await self.fixture_enable()
+        original = await self.issue(await self.request())
+        params = type(input_preview()).model_validate({**input_preview().model_dump(),
+            'replacement': {'invoice_id': original['invoice_id'], 'reason': 'Opravená fakturačná adresa'},
+            'edits': {'reason':'Oprava adresy', 'buyer':{'name':'Firma Test','street':'Nová 21','postal_city':'811 01 Bratislava'}}})
+        async with self.sessions() as db:
+            with self.assertRaisesRegex(source.BillingOrderError, 'credit_original_first'):
+                await service.preview(db, params, source=self.source)
+            await service.credit(db, original['invoice_id'],
+                CreditIssue(request_id=uuid4(), reason='Oprava adresy', confirmed=True), 'fixture', renderer=self.render)
+            await db.commit()
+            preview = await service.preview(db, params, source=self.source)
+            self.assertIn('Nová 21', preview['buyer']['lines'])
+        request = InvoiceIssue(**params.model_dump(), request_id=uuid4(), preview_hash=preview['preview_hash'],
+                               customer_type='consumer', delivered_and_advance_checked=True)
+        first, replay = await asyncio.gather(self.issue(request), self.issue(request))
+        self.assertEqual(first, replay)
+        self.assertNotEqual(first['number'], original['number'])
+        async with self.sessions() as db:
+            current = await service.current_order_invoice(db, await service.shop_id(db), params.order_number)
+            self.assertEqual(current, first)
+            self.assertEqual((await service.credit_options(db, first['invoice_id']))[0]['remaining'], 2)
+            self.assertEqual((await service.credit_options(db, original['invoice_id']))[0]['remaining'], 0)
+            with self.assertRaisesRegex(source.BillingOrderError, 'already_replaced'):
+                await service.preview(db, params, source=self.source)
+        self.assertEqual(await self.scalar('SELECT count(*) FROM hub_sales_issued_documents'), 3)
+        await self.assert_no_inventory_effects()
+
+    async def test_existing_document_can_be_linked_to_its_own_order_once(self):
+        await self.fixture_enable()
+        issue = await self.issue(await self.request())
+        async with self.sessions() as db:
+            for _ in range(2):
+                result = await service.link_existing(db, issue['invoice_id'], 'fixture')
+                self.assertEqual(result['status'], 'queued')
+            with self.assertRaisesRegex(source.BillingOrderError, 'invoice_missing'):
+                await service.link_existing(db, issue['invoice_id'] + 100, 'fixture')
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM xtrek_deliveries')), 1)
+
+    async def test_order_reference_outbox_replays_and_crash_only_verifies(self):
+        from inventory_hub.services import xtrek_delivery as delivery
+        await self.fixture_enable()
+        request=(await self.request()).model_copy(update={'link_to_order':True})
+        result=await self.issue(request)
+        self.assertEqual(await self.issue(request),result)
+        async with self.sessions() as db:
+            pending=await delivery.claim(db)
+            self.assertFalse(pending['verify'])
+            self.assertEqual(pending['payload']['order'],ORDER)
+            await db.commit()
+            restarted=await delivery.claim(db)
+            self.assertTrue(restarted['verify'])
+            self.assertEqual(restarted['id'],pending['id'])
+            await delivery.finish(db, restarted['id'], 'uncertain')
+            self.assertFalse(await delivery.resolve_review(db, 'fixture', invoice_id=result['invoice_id']))
+            await delivery.verify_again(db, invoice_id=result['invoice_id'])
+            self.assertTrue((await delivery.claim(db))['verify'])
+            await delivery.finish(db, restarted['id'], 'not_observed', checked=True)
+            self.assertTrue(await delivery.resolve_review(db, 'fixture', invoice_id=result['invoice_id']))
+            self.assertFalse((await delivery.claim(db))['verify'])
+            await delivery.finish(db,restarted['id'],None)
+            await db.commit()
+            self.assertEqual((await delivery.note_status(db,result['invoice_id']))['status'],'verified')
+            self.assertIsNone(await delivery.claim(db))
+        self.assertEqual(await self.scalar('SELECT count(*) FROM xtrek_deliveries'),1)
 
     async def test_changed_source_fails_without_consuming_a_number(self):
         await self.fixture_enable()

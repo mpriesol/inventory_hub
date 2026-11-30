@@ -111,7 +111,7 @@ class ReceiptQuantityInput(Input):
 
 
 class RowFilter(Input):
-    view: Literal["all", "changes", "issues"] = "all"
+    view: Literal["all", "changes", "issues", "unconfirmed"] = "all"
     search: StrictStr = Field(default="", max_length=255)
     kind: Literal["all", "parent", "variant", "standalone"] = "all"
     status: Literal["all", "changed", "unchanged", "context", "blocked", "unmatched"] = "all"
