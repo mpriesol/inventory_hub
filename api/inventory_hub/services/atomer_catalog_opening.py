@@ -97,6 +97,10 @@ async def adopt(db, identifier, revision, actor):
     if (run.status != "ready" or run.trigger != "manual" or run.product_ids is not None
             or run.receiving_batch_id or run.revision != revision):
         raise ExportError("atomer_availability_preview_changed")
+    setting = await db.get(service.Settings, 1)
+    target = await service.warehouse(db, identifier=setting.warehouse_id if setting else run.warehouse_id)
+    if target.id != run.warehouse_id:
+        raise ExportError("atomer_availability_warehouse_missing", 422)
     await service.validate_preview_source(db, run)
     capture = run.document.get("catalog_capture")
     if not run.document.get("admin_source_sha256") or not capture:

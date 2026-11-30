@@ -75,7 +75,7 @@ class AtomerAvailabilitySourceTests(unittest.TestCase):
 
     def test_opening_waits_for_real_supplier_or_manual_changes(self):
         from inventory_hub.services.atomer_catalog_opening import apply_entries, inputs
-        old = projection(quantity="0", offer={"fresh": True, "available": True, "label": "do 5 dní"})
+        old = {**projection(quantity="0"), "offer": {"fresh": True, "available": True, "label": "do 5 dní"}}
         saved = {"A": {"ean": "", "inputs": inputs(old)}}
         for patch, held in [
             (dict(offer={"fresh": False}), True),

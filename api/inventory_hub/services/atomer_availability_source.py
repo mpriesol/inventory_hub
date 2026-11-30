@@ -335,8 +335,11 @@ def assemble(source, projections, selected_ids=None):
         elif state.get("reason"):
             row["status"] = "blocked"
             row["reasons"] = [state["reason"]]
-        elif row["opening_held"] and row["current_visibility"] is not None and row["current_availability"]:
-            row["status"] = "unchanged"
+        elif row["opening_held"]:
+            if row["current_visibility"] is None or not row["current_availability"]:
+                row.update(status="blocked", reasons=["source_state_unknown"])
+            else:
+                row["status"] = "unchanged"
         else:
             visibility, label, error = desired_values(
                 row, state.get("quantity"), state.get("offer", {}), state.get("availability_override")
