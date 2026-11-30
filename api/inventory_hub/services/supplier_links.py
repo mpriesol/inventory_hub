@@ -200,7 +200,13 @@ async def bind_explicit_supplier_source(db, product_id, supplier_id, supplier_sk
                 source_axes = product_links.axes(catalog["variant_attributes"])
             except product_links.LinkError:
                 raise AvailabilityError("variant_axes_ambiguous", 409) from None
-            if any(local_axes[key] != source_axes[key] for key in local_axes.keys() & source_axes.keys()):
+            shared_axes = local_axes.keys() & source_axes.keys()
+            if (identifier_only and supplier.code == "northfinder" and barcodes and source_eans
+                    and "color" in shared_axes):
+                # Northfinder joins colour names in the feed. The GTIN still has to match.
+                local_axes["color"] = local_axes["color"].replace(" ", "")
+                source_axes["color"] = source_axes["color"].replace(" ", "")
+            if any(local_axes[key] != source_axes[key] for key in shared_axes):
                 raise AvailabilityError("variant_axes_conflict", 409)
     other_sources = select(ProductSupplySource.supplier_product_id).join(SupplierProduct,
         SupplierProduct.id == ProductSupplySource.supplier_product_id).where(
