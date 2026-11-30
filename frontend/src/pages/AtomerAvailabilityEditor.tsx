@@ -28,7 +28,7 @@ interface Props {
   edit: (selection: AtomerAvailabilitySelection, changes: AtomerAvailabilityChanges) => void;
 }
 export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, load, edit }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [search, setSearch] = useState(query.search || '');
   const [selected, setSelected] = useState<Set<string>>(new Set()), [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [allFiltered, setAllFiltered] = useState(false);
@@ -81,7 +81,7 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
         <code>{row.code}</code>{row.sku && row.sku !== row.code && <small>Hub: {row.sku}</small>}
         {row.manual_override && <span className="atomer-status" title={[provenance?.actor, provenance?.updated_at].filter(Boolean).join(' · ')}>{t(cardOverride ? 'atomerAvailability.manualOverride' : 'atomerAvailability.edited')}</span>}
       </div></div></td>
-      <td>{row.qty_available === null ? t('atomerAvailability.unknown') : row.qty_available}
+      <td>{row.qty_available === null ? t('atomerAvailability.unknown') : t('xtrek.pieces', { value: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 3 }).format(Number(row.qty_available)) })}
         {row.receipt_quantity_status && <small className="atomer-before">{t(`atomerAvailability.receiptStatus.${row.receipt_quantity_status}`)}</small>}
         {row.receipt_quantity_status === 'blocked' && row.receipt_quantity_reason && <small className="atomer-row-warning">{t(`atomerAvailability.errors.${row.receipt_quantity_reason}`, { defaultValue: t('atomerAvailability.receiptCheckIdentity') })}</small>}
       </td>
@@ -102,8 +102,9 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
           checked={!!row.apply_to_every_export} disabled={!editable} onChange={event => edit({ codes: [row.code] }, { apply_to_every_export: event.target.checked })} />{t('atomerAvailability.applyEveryExport')}</label>}
       </td>
       <td><span className="atomer-status">{t(`atomerAvailability.rowStatus.${row.status}`)}</span>
-        {!!warnings.length && <div className="atomer-row-warning">{warnings.map(reason => <span key={reason}>{t(`atomerAvailability.errors.${reason}`, { defaultValue: t('atomerAvailability.requestFailed') })}</span>)}</div>}
-        {row.supplier_reason && <small>{t(`productEditor.supplierStatus.${row.supplier_reason === 'supplier_quantity_unknown' ? 'unknown_quantity' : row.supplier_status || 'unknown'}`, { defaultValue: t('atomerAvailability.supplierUncertain') })}</small>}
+        {row.unconfirmed_export_at && <small className="atomer-before">{t('xtrek.pending')}</small>}
+        {query.view === 'issues' && !!warnings.length && <div className="atomer-row-warning">{warnings.map(reason => <span key={reason}>{t(`atomerAvailability.errors.${reason}`, { defaultValue: t('atomerAvailability.requestFailed') })}</span>)}</div>}
+        {query.view === 'issues' && row.supplier_reason && <small>{t(`productEditor.supplierStatus.${row.supplier_reason === 'supplier_quantity_unknown' ? 'unknown_quantity' : row.supplier_status || 'unknown'}`, { defaultValue: t('atomerAvailability.supplierUncertain') })}</small>}
       </td>
     </tr>;
   };
@@ -112,7 +113,7 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
       <label className="atomer-search">{t('atomerAvailability.search')}<input type="search" maxLength={255} value={search} disabled={!canRead} data-testid="atomer-search" onChange={event => setSearch(event.target.value)} /></label>
       <Button type="submit" variant="secondary" disabled={!canRead} data-testid="atomer-search-submit">{t('atomerAvailability.searchAction')}</Button>
       <label>{t('atomerAvailability.viewLabel')}<select value={query.view} disabled={!canRead} data-testid="atomer-view" onChange={event => patchQuery({ view: event.target.value as AtomerAvailabilityQuery['view'] })}>
-        {(['changes', 'all', 'issues'] as const).map(value => <option key={value} value={value}>{t(`atomerAvailability.views.${value}`)}</option>)}
+        {(['changes', 'unconfirmed', 'issues', 'all'] as const).map(value => <option key={value} value={value}>{t(`atomerAvailability.views.${value}`)}</option>)}
       </select></label>
       <label>{t('atomerAvailability.sortBy')}<select value={query.sort || 'code'} disabled={!canRead} data-testid="atomer-sort" onChange={event => patchQuery({ sort: event.target.value as AtomerAvailabilitySort })}>
         {(['code', 'name', 'sku', 'ean', 'qty_available', 'current_visibility', 'proposed_visibility', 'current_availability', 'proposed_availability', 'status', 'include_in_export', 'manual_override'] as const).map(value => <option key={value} value={value}>{t(`atomerAvailability.sorts.${value}`)}</option>)}
@@ -149,7 +150,7 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
       <th><input type="checkbox" data-testid="atomer-select-page" ref={element => { if (element) element.indeterminate = pageRows.some(isSelected) && !pageRows.every(isSelected); }} checked={!!pageRows.length && pageRows.every(isSelected)} disabled={!canEdit || !pageRows.length} aria-label={t('atomerAvailability.selectPage')} onChange={event => selectPage(event.target.checked)} /></th>
       {['product', 'availableQty', 'includeExport', 'visibility', 'availability', 'result'].map(key => <th key={key}>{t(`atomerAvailability.${key}`)}</th>)}</tr></thead>
       {families(run.rows || []).map(([key, family]) => <tbody key={key}>
-        {family.parent ? rowView(family.parent) : family.children[0]?.parent_code && <tr className="atomer-family-row"><td /><td colSpan={6}><div className="atomer-product"><ProductThumb url={family.image} name={family.name} size={48} /><div className="atomer-product-text"><strong>{family.name}</strong><code>{key}</code></div></div></td></tr>}
+        {family.parent && family.parent.matches_filter !== false && family.parent.status === 'changed' ? rowView(family.parent) : (family.parent || family.children[0]?.parent_code) && <tr className="atomer-family-row" data-testid={`atomer-row-${key}`}><td /><td colSpan={6}><div className="atomer-product"><ProductThumb url={family.image} name={family.name} size={48} /><div className="atomer-product-text"><strong>{family.name}</strong><code>{key}</code></div></div></td></tr>}
         {family.children.map(rowView)}
       </tbody>)}
     </table></div>

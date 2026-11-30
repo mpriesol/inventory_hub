@@ -111,7 +111,7 @@ async def get_run(
     run_id: UUID,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
-    view: Literal["all", "changes", "issues"] = "all",
+    view: Literal["all", "changes", "issues", "unconfirmed"] = "all",
     search: Annotated[str, Query(max_length=255)] = "",
     kind: Literal["all", "parent", "variant", "standalone"] = "all",
     status: Literal["all", "changed", "unchanged", "context", "blocked", "unmatched"] = "all",

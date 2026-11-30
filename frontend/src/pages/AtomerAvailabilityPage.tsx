@@ -13,6 +13,7 @@ import { AtomerInventoryPanel } from '../components/AtomerInventoryPanel';
 import { AtomerFeedAccessPanel } from '../components/AtomerFeedAccessPanel';
 import { AtomerAvailabilityEditor } from './AtomerAvailabilityEditor';
 import { StockCardLink } from '../components/product/StockCardLink';
+import { AtomerReviewNotices } from './AtomerReviewNotices';
 import './AtomerAvailabilityPage.css';
 
 const active = (run: AtomerAvailabilityRun | null) => !!run && (['queued', 'fetching'].includes(run.status)
@@ -124,7 +125,7 @@ export function AtomerAvailabilityPage() {
   function refresh() {
     operation(async signal => {
       const [nextOptions, history] = await Promise.all([getAtomerAvailabilityOptions(signal), listAtomerAvailabilityRuns(signal)]);
-      const id = stored<AtomerAvailabilityCreate>(pendingKey)?.request_id || selectedId || (!batch ? history.items.find(item => item.status === 'ready' && item.trigger !== 'daily')?.id : '');
+      const id = stored<AtomerAvailabilityCreate>(pendingKey)?.request_id || selectedId || history.items.find(item => (item.receiving_batch_id || '') === batch)?.id;
       const detail = id && uuid.test(id) ? await getAtomerAvailabilityRun(id, currentRun.current?.id === id && currentRun.current.view === queryRef.current.view ? currentRun.current.offset : 0, signal, queryRef.current) : null;
       return { nextOptions, history, detail };
     }, ({ nextOptions, history, detail }) => {
@@ -232,7 +233,7 @@ export function AtomerAvailabilityPage() {
           <p>{t(options.enabled ? 'atomerAvailability.scheduleOn' : 'atomerAvailability.scheduleOff')} {options.enabled && options.next_run_at && t('atomerAvailability.nextRun', { date: date(options.next_run_at) })}</p>
           {!options.source_configured && <p className="atomer-notice">{t('atomerAvailability.sourceMissing')}</p>}
           {options.last_error && <p role="alert" className="atomer-error">{message(options.last_error)}</p>}
-          <details onToggle={event => setSettingsOpen(event.currentTarget.open)}><summary>{t('atomerAvailability.settings')}</summary>
+          <details id="atomer-source" onToggle={event => setSettingsOpen(event.currentTarget.open)}><summary>{t('atomerAvailability.settings')}</summary>
             <div className="atomer-fields">
               <label>{t('atomerAvailability.warehouse')}<select value={warehouse} disabled={busy || !canConfigure || !!pendingSettings} data-testid="atomer-warehouse" onChange={event => setWarehouse(event.target.value)}><option value="">{t('atomerAvailability.chooseWarehouse')}</option>{options.warehouses.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}</select></label>
               <label className="atomer-feed-field">{t('atomerAvailability.feedUrl')}<input type="password" autoComplete="new-password" value={sourceUrl} disabled={busy || !canConfigure || !!pendingSettings} data-testid="atomer-feed-url"
@@ -265,16 +266,14 @@ export function AtomerAvailabilityPage() {
       {run && <section className="atomer-panel" hidden={section !== 'preview'} data-testid="atomer-preview">
         <div className="atomer-heading"><h2>{t(run.status === 'exported' ? 'atomerAvailability.csvDetail' : 'atomerAvailability.editablePreview')}</h2><span className="atomer-status" data-testid="atomer-run-status">{t(`atomerAvailability.runStatus.${run.status === 'ready' && active(run) ? 'exporting' : run.status}`)}</span></div>
         <p className="atomer-muted">{t('atomerAvailability.sourceDate', { date: date(run.source_fetched_at) })}</p>
-        {run.coverage?.kind && <p className={run.coverage.kind === 'admin_complete' ? 'atomer-muted' : 'atomer-notice'} data-testid="atomer-coverage">{t(`atomerAvailability.coverage.${run.coverage.kind}`, { hidden: run.coverage.hidden_rows, parents: run.coverage.missing_parents })}</p>}
-        {run.status === 'exported' && <p className="atomer-notice">{t('atomerAvailability.immutableHistory')}</p>}
-        {!!run.warnings?.length && <p className="atomer-muted">{t(run.status === 'exported' ? 'atomerAvailability.historicWarnings' : 'atomerAvailability.snapshotWarnings')}</p>}
-        {run.warnings?.map(code => <p className="atomer-notice" key={code}>{message(code)}{code === 'source_rows_blocked' && run.coverage?.source_blocked_rows !== undefined && ` (${run.coverage.source_blocked_rows})`}</p>)}
+        <AtomerReviewNotices run={run} showIssues={() => loadRows({view: 'issues'})} showPending={() => loadRows({view: 'unconfirmed'})}
+          openSource={() => { const panel = document.getElementById('atomer-source') as HTMLDetailsElement | null;
+            if (panel) { panel.open = true; panel.querySelector('input')?.focus(); } }} />
         {!!run.missing_products?.length && <div className="atomer-notice" data-testid="atomer-missing-products"><strong>{t('atomerAvailability.missingProducts')}</strong><ul>{run.missing_products.map(product => <li key={product.id}><StockCardLink productId={product.id} sku={product.sku}>{product.sku} - {product.name}</StockCardLink></li>)}</ul></div>}
         {run.error && <p role="alert" className="atomer-error">{message(run.error)}</p>}
         {run.summary && <dl className="atomer-counts">{(['total', 'changed', 'exportable', 'blocked', 'unmatched'] as const).map(key => <div key={key}><dt>{t(`atomerAvailability.counts.${key}`)}</dt><dd>{run.summary[key] ?? (key === 'exportable' ? run.summary.changed : 0)}</dd></div>)}</dl>}
         {['ready', 'exported'].includes(run.status) && <>
           {run.status === 'ready' && <p className="atomer-muted">{t(active(run) ? 'atomerAvailability.dailyExportHelp' : 'atomerAvailability.editHelp')}</p>}
-          {!!run.summary?.blocked && <p className="atomer-notice">{t('atomerAvailability.blockedHelp')}</p>}
           {pendingExport && <div className="atomer-notice" role="alert"><p>{t('atomerAvailability.exportUncertain')}</p><Button variant="secondary" disabled={busy} onClick={recoverRun} data-testid="atomer-recover-export">{t('atomerAvailability.recover')}</Button></div>}
           {pendingEdit && <div className="atomer-notice" role="alert"><p>{t('atomerAvailability.editUncertain')}</p><Button variant="secondary" disabled={busy} onClick={recoverEdit} data-testid="atomer-recover-edit">{t('atomerAvailability.recover')}</Button>{editMissing && <Button variant="secondary" disabled={busy} onClick={() => submitEdit(run.id, pendingEdit)} data-testid="atomer-retry-edit">{t('atomerAvailability.retryEdit')}</Button>}</div>}
           {dirty && <p className="atomer-notice">{t('atomerAvailability.previousDraft')}</p>}

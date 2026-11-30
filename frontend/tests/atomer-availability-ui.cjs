@@ -349,7 +349,8 @@ async function input(id, value) { await act(async () => { const target = require
   await click('atomer-tab-history'); assert(required('atomer-preview').hidden, 'CSV history is separate from the preview editor');
   await click('atomer-tab-preview'); assert(!required('atomer-preview').hidden);
 
-  await render('settings'); assert(!find('atomer-preview'), 'Default editor does not open an immutable CSV as an editable preview');
+  runs.unshift({ ...ready('f27d27ab-da35-4840-bd1c-000000000023'), status: 'exported', trigger: 'daily', download_available: true });
+  await render('settings'); assert(find('atomer-preview') && !find('atomer-export'), 'The latest CSV opens read-only');
   await input('atomer-feed-url', 'https://source.example.test/private-feed.xml'); settingsMode = 'lost'; await click('atomer-save-settings');
   assert(required('atomer-feed-url').disabled); await click('atomer-save-settings');
   assert.deepEqual(configs[0], configs[1]); assert.equal(required('atomer-feed-url').value, '');
@@ -392,7 +393,7 @@ async function input(id, value) { await act(async () => { const target = require
     { ...clone(rows[1]), code: 'BAD', name: 'Blocked item', parent_code: 'BIG', status: 'blocked', reasons: ['source_identity_invalid'] }];
   paged.summary = { total: 6005, changed: 6002, exportable: 6002, blocked: 1, unmatched: 0 }; runs.unshift(paged);
   await render('paged', `/sync/atomer?run=${paged.id}`);
-  assert(required('atomer-select-BIG').disabled, 'Implicit parent context is not a direct filter match');
+  assert(!find('atomer-select-BIG'), 'Family context has no selection controls');
   await click('atomer-select-LEAF-0'); await click('atomer-next');
   assert(document.querySelector('.atomer-family-row').textContent.includes('Large family'));
   await click('atomer-select-LEAF-100'); await input('atomer-bulk-availability', 'do 7 dní'); await click('atomer-bulk-apply');

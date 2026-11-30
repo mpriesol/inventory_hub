@@ -53,3 +53,10 @@
 .atomer-table select { width: 180px; }
 .atomer-table .atomer-persist { font-size: .75rem; margin-top: .5rem; max-width: 200px; }
 .atomer-table .atomer-visibility { white-space: nowrap; }
+.atomer-review-notices { display:grid; gap:.4rem; margin:.65rem 0; }
+.atomer-review-message { display:flex; align-items:baseline; flex-wrap:wrap; gap:.4rem .7rem; padding:.45rem .7rem; border-inline-start:3px solid var(--color-border-subtle); }
+.atomer-review-message strong { font-size:.78rem; }
+.atomer-review-message button { text-decoration:underline; font-weight:600; }
+.atomer-review-message.review { border-color:var(--color-warning,#d89c20); }
+.atomer-review-message.block,.atomer-review-message.pending { border-color:var(--color-danger,#cd4949); }
+.atomer-table td > small { display:block; margin-top:.25rem; }

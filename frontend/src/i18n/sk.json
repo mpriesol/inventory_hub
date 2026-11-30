@@ -1,4 +1,18 @@
 {
+  "xtrek": {
+    "pending": "Čaká na overenie",
+    "block": "Blokuje riadky",
+    "review": "Treba vyriešiť",
+    "info": "Info",
+    "unconfirmedMessage": "V aktuálnom zdroji stále vidno pôvodnú hodnotu pri {{count}} položkách z predchádzajúceho CSV.",
+    "blockedCodes": "Nejednoznačný kód má {{count}} riadkov. Tieto položky sa vynechajú.",
+    "staleSource": "Export vrátane skrytých položiek je starší ako jeden deň.",
+    "incompleteSource": "Na overenie skrytých produktov a ich variantov treba úplný export katalógu.",
+    "supplierUnknown": "Pri neoverenom sklade dodávateľa zostáva pôvodná dostupnosť.",
+    "showRows": "Ukázať položky",
+    "openSource": "Doplniť zdroj",
+    "pieces": "{{value}} ks"
+  },
   "supplierAvailabilityRecheck": {
     "title": "Opätovná kontrola dostupnosti variantov",
     "reason": "Dôvod odmietnutia",
@@ -377,6 +391,7 @@
     "viewLabel": "Zobraziť",
     "viewHelp": "Filter mení iba zobrazenie. CSV obsahuje všetky zmeny vrátane ručných úprav. Súhrnné počty zahŕňajú celý náhľad.",
     "views": {
+      "unconfirmed": "Nepotvrdené Atomerom",
       "changes": "Zmeny na export",
       "all": "Všetky položky",
       "issues": "Problémy"

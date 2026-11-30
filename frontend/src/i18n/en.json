@@ -1,4 +1,18 @@
 {
+  "xtrek": {
+    "pending": "Awaiting verification",
+    "block": "Rows blocked",
+    "review": "Action needed",
+    "info": "Info",
+    "unconfirmedMessage": "{{count}} rows from the previous CSV still have their original values in the source.",
+    "blockedCodes": "{{count}} rows have ambiguous codes and will be skipped.",
+    "staleSource": "The export covering hidden items is over a day old.",
+    "incompleteSource": "A full catalogue export is needed to verify hidden products and variants.",
+    "supplierUnknown": "The original availability is kept where supplier stock is unverified.",
+    "showRows": "Show items",
+    "openSource": "Update source",
+    "pieces": "{{value}} pcs"
+  },
   "supplierAvailabilityRecheck": {
     "title": "Recheck variant availability",
     "reason": "Rejection reason",
@@ -377,6 +391,7 @@
     "viewLabel": "Show",
     "viewHelp": "The filter only changes the view. The CSV includes all changes and manual edits. Summary counts cover the entire preview.",
     "views": {
+      "unconfirmed": "Unconfirmed by Atomer",
       "changes": "Changes to export",
       "all": "All items",
       "issues": "Issues"

@@ -134,3 +134,5 @@ Migrácia `055_atomer_availability.sql` pridáva tri tabuľky. Modul `atomer_ava
 Po siedmich dňoch, iba ak existuje novší úspešný export, sa starý celý zdrojový snapshot zhutní na exportované zmeny. Hashy, súhrn, audit, ručné rozhodnutia a dátumy zostávajú; posledný úspešný export zostáva plný. Historický detail uvádza toto zhutnenie.
 
 Migrácia **064_atomer_feed_access.sql** pridáva evidenciu revízie a odtlačku pre tento čítací profil. Žiadny údaj o prístupe sa nevytvorí automaticky.
+
+Najnovší globálny beh sa otvorí ako prvý. Dokončené CSV zobrazuje uložené hodnoty. Filter **Nepotvrdené Atomerom** porovnáva dotknuté polia jednoznačných identít s predchádzajúcim globálnym CSV rovnakého skladu. Pri staršom administratívnom zdroji používa čas tohto podkladu. Chýbajúci kód ani zmena návrhu nepotvrdzujú neúspešný import.
