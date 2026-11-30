@@ -1,5 +1,13 @@
 # Atomer: denný export dostupnosti
 
+## Počiatočný stav xTreku v Hube
+
+V administrácii Atomeru otvorte Tovar a kategórie, zrušte filtre tlačidlom **Reset**, skontrolujte počet produktov a zvoľte **Exportovať všetko**. Súbor načítajte v **Nastavenia → Pripojenia → Atomer**. V **xTrek → Dostupnosť** vytvorte čerstvý náhľad a ako správca zvoľte **Prevziať dostupnosti z Atomeru do Hubu**. Ide o jednorazový lokálny zápis. V Hube sa pri každom zdrojovom kóde uloží pozorovaná dodacia doba a viditeľnosť. Prepojená skladová karta ukáže obchodnú dostupnosť xTreku ku dňu prevzatia.
+
+Pri ďalšom porovnaní sa pôvodný stav neprepisuje výpočtom iba preto, že Hub už evidoval vlastné kusy. Nový pohyb, zmena rezervácie, relevantná zmena ponuky pri nulovej zásobe alebo ručná zmena dostupnosti obnovia výpočet dotknutého variantu. Predchádzajúce CSV zostanú v histórii. Overovanie doručenia po prevzatí pracuje s novšími CSV.
+
+Počiatočné fyzické počty sa preberajú samostatne cez **xTrek → Zásoby** zo skladových kariet fakturačného skladu podľa postupu nižšie. Katalógový súbor nemôže meniť fyzické zásoby. Záznam o prevzatí dostupností odkazuje na použitý hromadný skladový import, keď má výsledky všetkých častí.
+
 Stránka `/xtrek/availability` pripravuje CSV pre **ručný import do katalógu pôvodného Atomeru xTrek**. Samotné vytvorenie súboru je oddelené od priameho odoslania do Atomeru. Technický kód `xtrek` a jeho existujúce Upgates pripojenie zostávajú zachované.
 
 ## Prevzatie počtov z fakturačného skladu xTrek

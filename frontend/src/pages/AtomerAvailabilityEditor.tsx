@@ -91,6 +91,7 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
         {row.manual_override && <span className="atomer-status" title={[provenance?.actor, provenance?.updated_at].filter(Boolean).join(' · ')}>{t(cardOverride ? 'atomerAvailability.manualOverride' : 'atomerAvailability.edited')}</span>}
       </div></div></td>
       <td>{row.qty_available === null ? t('atomerAvailability.unknown') : t('xtrek.pieces', { value: new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 3 }).format(Number(row.qty_available)) })}
+        {row.fiscal_quantity != null && <small className="atomer-before">{t('xtrek.fiscalQuantity', {value: Number(row.fiscal_quantity).toLocaleString(i18n.language), unit: row.fiscal_unit === 'pcs' ? t('xtrek.piecesUnit') : row.fiscal_unit})}</small>}
         {row.receipt_quantity_status && <small className="atomer-before">{t(`atomerAvailability.receiptStatus.${row.receipt_quantity_status}`)}</small>}
         {row.receipt_quantity_status === 'blocked' && row.receipt_quantity_reason && <small className="atomer-row-warning">{t(`atomerAvailability.errors.${row.receipt_quantity_reason}`, { defaultValue: t('atomerAvailability.receiptCheckIdentity') })}</small>}
       </td>

@@ -139,6 +139,8 @@ Návrat kódu nevracia databázové migrácie ani už vykonané externé zápisy
 
 [Priebežné odovzdanie](docs/warehouse-launch-continuation.md) zaznamenáva potvrdené rozhodnutia, stav implementácie, reset testovacích dokladov, prevzatie počiatočných zásob a presný postup pokračovania. Samotná prítomnosť týchto zmien vo vetve neznamená vykonaný reset ani zapnutú skladovú autoritu. Migrácie 051 a 052 pridávajú audit spracovania/archivácie faktúr a opráv príjemiek bez automatickej zmeny skladových množstiev.
 
+A warehouse can adopt a one-time xTrek availability opening through the availability workspace. It stores observed catalogue values in Hub and keeps the fiscal warehouse ledger independent. See [Atomer availability](docs/atomer-availability.md).
+
 The xTrek workspace lives at `/xtrek` (availability, warehouse stock, orders and sales billing). The old `/sync/atomer` URL preserves receipt and run links. Credentials and schedules live at `/settings/connections/atomer`.
 
 Outbound Atomer worker owns the durable `xtrek_deliveries` queue. Administrator-approved Northfinder catalogue updates and internal references to issued documents use native Atomer forms and fresh read-back. The catalogue schedule is opt-in.

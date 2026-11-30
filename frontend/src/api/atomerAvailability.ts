@@ -5,7 +5,12 @@ import { hubFetchInit } from './transport';
 export interface AtomerFeedAccess { enabled: boolean; revision: number; path: string }
 export interface AtomerIssuedFeedAccess extends AtomerFeedAccess { username?: string; password?: string }
 export const northfinderFeedPath = '/api/atomer-feeds/northfinder/availability.csv';
+export interface AtomerCatalogOpening {
+  id: string; warehouse_id: number; source_run: string; saved_at: string; codes: number; labels: number; cards: number;
+  fiscal: { id: string; at: string; warehouse: string; rows: number } | null;
+}
 export interface AtomerAvailabilityOptions {
+  opening?: AtomerCatalogOpening | null;
   northfinder_feed_access?: AtomerFeedAccess;
   revision: number; enabled: boolean; warehouse_code: string | null; source_configured: boolean;
   source_format: string | null; interval_seconds: number; last_started_at: string | null;
@@ -16,7 +21,8 @@ export interface AtomerAvailabilityOptions {
   latest_run?: AtomerAvailabilityRun | null;
 }
 export interface AtomerAvailabilityRun {
-  id: string; status: 'queued' | 'fetching' | 'ready' | 'exported' | 'failed'; revision: number;
+  id: string; warehouse_id?: number; status: 'queued' | 'fetching' | 'ready' | 'exported' | 'failed'; revision: number;
+  opening?: AtomerCatalogOpening | null;
   trigger: string; created_at: string; source_fetched_at: string | null; source_sha256: string | null;
   completed_at: string | null; error: string | null; download_available: boolean;
   receiving_batch_id?: string | null; warehouse_code?: string;
@@ -36,6 +42,7 @@ export interface AtomerAvailabilityRow {
   proposed_visibility: boolean | null; proposed_availability: string; qty_available: string | null;
   status: 'changed' | 'unchanged' | 'blocked' | 'unmatched' | 'context'; reasons: string[];
   editable?: boolean; matches_filter?: boolean; include_in_export?: boolean; manual_override?: boolean; apply_to_every_export?: boolean;
+  fiscal_quantity?: string; fiscal_unit?: string;
   receipt_quantity_status?: 'eligible' | 'excluded' | 'blocked'; receipt_quantity_reason?: string | null;
   supplier_status?: string | null; supplier_reason?: string | null; supplier_source?: string | null; warnings?: string[];
   availability_override?: { label?: string; visible?: boolean; source?: string; updated_at?: string; actor?: string } | null;
@@ -69,6 +76,11 @@ export interface AtomerAvailabilityConfigure {
 }
 
 const base = '/api/atomer-availability';
+export const adoptAtomerCatalogOpening = (id: string, revision: number, signal?: AbortSignal) =>
+  hubRequest<AtomerAvailabilityRun>(`${base}/runs/${id}/opening`, { expected_revision: revision }, signal);
+export const getProductAtomerOpening = (productId: number, warehouse: string, signal: AbortSignal) =>
+  hubRequest<{saved_at: string | null; items: {code: string; availability: string; visible: boolean | null; fiscal_quantity?: string; fiscal_unit?: string}[]}>(
+    `${base}/products/${productId}/opening?warehouse=${encodeURIComponent(warehouse)}`, undefined, signal);
 function checkedRun(value: AtomerAvailabilityRun, id: string): AtomerAvailabilityRun {
   if (!value || value.id !== id || !['queued', 'fetching', 'ready', 'exported', 'failed'].includes(value.status)
       || !Number.isSafeInteger(value.revision) || value.revision < 1 || typeof value.download_available !== 'boolean') {

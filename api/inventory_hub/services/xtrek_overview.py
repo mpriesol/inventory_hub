@@ -17,6 +17,10 @@ async def overview(db):
     if latest and 'unconfirmed' not in exported['summary']:
         # Older snapshots predate the compact observation count.
         exported['summary'] = (await availability.get_run(db, latest.id, limit=1))['summary']
+    review = (await db.execute(availability.metadata_query().where(
+        Run.receiving_batch_id.is_(None), Run.product_ids.is_(None), Run.status.in_(("ready", "exported"))
+    ).order_by(Run.created_at.desc(), Run.id.desc()).limit(1))).first()
+    pending = availability.dto(review)["summary"].get("unconfirmed") if review else None
     movements = select(func.max(Event.updated_at)).where(
         Event.supplier_id == Supplier.id, Event.status == 'applied').correlate(Supplier).scalar_subquery()
     profiles = (await db.execute(select(Supplier.code, Supplier.name, Sync.enabled, Sync.last_checked_at,
@@ -30,7 +34,7 @@ async def overview(db):
             raise
         billing = {'enabled': False, 'source_configured': orders['credentials_configured']}
     direct = await xtrek_delivery.settings(db)
-    return dict(direct_daily=direct['daily'], daily=cfg['enabled'], next_run_at=cfg['next_run_at'], last_csv=exported,
+    return dict(direct_daily=direct['daily'], daily=cfg['enabled'], next_run_at=cfg['next_run_at'], last_csv=exported, pending=pending,
                 suppliers=[dict(code=r.code, name=r.name, automatic=bool(r.enabled),
                                 last_checked_at=r.last_checked_at, last_movement_at=r.last_movement_at) for r in profiles],
                 orders=dict(configured=orders['credentials_configured'], enabled=orders['enabled'],

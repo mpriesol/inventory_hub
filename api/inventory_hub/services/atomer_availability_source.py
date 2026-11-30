@@ -117,7 +117,7 @@ def parse_buyers(raw):
     return digest, rows
 
 
-def apply_admin(buyers, raw, complete):
+def apply_admin(buyers, raw, complete, *, capture=None):
     """The administrative export supplies exact catalog codes and parent state.
 
     Its current commercial cells take precedence over the periodically generated
@@ -139,12 +139,15 @@ def apply_admin(buyers, raw, complete):
     if header.count("Dodacia doba") != 1:
         raise ExportError("atomer_availability_admin_availability_missing", 422)
     cells, native_cells = defaultdict(list), defaultdict(list)
+    native_rows = []
     for row in _csv(raw):
         code = native_catalog_code(
             named(row, "Kat. číslo"),
             named(row, "Kat. číslo rodiča"),
             named(row, "EAN kód"),
         )
+        if capture is not None:
+            native_rows.append((code, row))
         if code:
             cells[code].append(row)
         native = named(row, "Interné číslo").strip()
@@ -193,7 +196,7 @@ def apply_admin(buyers, raw, complete):
             parent = refs.get(parent, parent)
         if parent is None:
             problems.append("source_parent_unknown")
-        value = next(iter(availability), "")
+        value = next(iter(availability)) if len(availability) == 1 else ""
         if not safe_text(value, 100):
             problems.append("source_availability_invalid")
         export_parent = (
@@ -222,6 +225,22 @@ def apply_admin(buyers, raw, complete):
         )
     ):
         raise ExportError("atomer_availability_admin_incomplete", 422)
+    if capture is not None:
+        # Preserve individually identifiable observations when a legacy catalogue
+        # code cannot represent its native rows faithfully (including codes absent from the index).
+        capture["native_rows"] = len(native_rows)
+        capture["native_labels"] = sum(bool(named(row, "Dodacia doba").strip()) for _, row in native_rows)
+        def cell(row, name):
+            value = named(row, name)
+            # Some legacy cells contain interleaved NULs. JSONB cannot store U+0000.
+            return {"utf8_hex": value.encode().hex()} if "\x00" in value else value
+
+        capture["exceptions"] = [
+            dict(native=cell(row, "Interné číslo"), code=cell(row, "Kat. číslo"),
+                 parent=cell(row, "Kat. číslo rodiča"), ean=cell(row, "EAN kód"),
+                 availability=cell(row, "Dodacia doba"), visible=cell(row, "Viditeľný"))
+            for code, row in native_rows if not code or code not in result or result[code]["reasons"]
+        ]
     return result
 
 
@@ -260,6 +279,8 @@ def desired_values(row, quantity, offer, override=None):
 
 
 def needs_visible_parent(row):
+    if row.get("opening_held") and "visibility" not in row.get("manual_fields", {}):
+        return False
     if (row["status"] in ("blocked", "unmatched") or not row.get("include_in_export", True)
             or row["proposed_visibility"] is not True):
         return False
@@ -298,6 +319,7 @@ def assemble(source, projections, selected_ids=None):
             manual_override=any(k in (state.get("availability_override") or {}) for k in ("label", "visible")),
             availability_override=state.get("availability_override"),
             apply_to_every_export=False,
+            opening_held=bool(state.get("opening_held")),
             supplier_suggested_visibility=(state.get("offer", {}).get("suggested_visibility")
                                            if state.get("offer", {}).get("fresh") else None),
             supplier_status=state.get("offer", {}).get("status"),
@@ -313,6 +335,8 @@ def assemble(source, projections, selected_ids=None):
         elif state.get("reason"):
             row["status"] = "blocked"
             row["reasons"] = [state["reason"]]
+        elif row["opening_held"] and row["current_visibility"] is not None and row["current_availability"]:
+            row["status"] = "unchanged"
         else:
             visibility, label, error = desired_values(
                 row, state.get("quantity"), state.get("offer", {}), state.get("availability_override")

@@ -207,9 +207,19 @@ global.fetch = async (path, init = {}) => {
     return response(value);
   }
   if (url.pathname.endsWith('/runs')) return response({ items: runs });
-  const match = /^\/api\/atomer-availability\/runs\/([^/]+)(?:\/(export|download|receipt-quantities|edit|edits\/[^/]+))?$/.exec(url.pathname);
+  const match = /^\/api\/atomer-availability\/runs\/([^/]+)(?:\/(opening|export|download|receipt-quantities|edit|edits\/[^/]+))?$/.exec(url.pathname);
   assert(match, path); const run = runs.find(item => item.id === match[1]);
   if (!run) return response({ detail: { code: 'atomer_availability_run_missing' } }, 404);
+  if (match[2] === 'opening') {
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(body, {expected_revision: run.revision});
+    const openingId = crypto.randomUUID();
+    options.opening = {id: openingId, warehouse_id: 1, source_run: run.id, codes: 3, labels: 3, cards: 2, saved_at: run.created_at, fiscal: null};
+    const opening = {...ready(openingId), warehouse_id: 1, opening: options.opening, trigger: 'opening',
+      summary: {total: 3, changed: 0, exportable: 0, blocked: 0, unmatched: 1, unconfirmed: 0}};
+    runs.unshift(opening);
+    return response(opening);
+  }
   if (match[2]?.startsWith('edits/')) {
     const result = editResults.get(match[2].slice(6));
     return result ? response(result) : response({ detail: { code: 'atomer_availability_edit_missing', known_unapplied: true } }, 404);
@@ -546,6 +556,14 @@ async function input(id, value) { await act(async () => { const target = require
   await input('atomer-order-filter', 'AA-M'); await click('atomer-order-search');
   assert(orderCalls.at(-1).path.includes('code=AA-M'));
   assert(required('atomer-order-items').textContent.includes('TEST-1')); assert(!required('atomer-order-items').textContent.includes('TEST-2'));
+  await act(async () => { setHubUser({id: 1, username: 'admin', display_name: 'Admin', role: 'admin', active: true}); await tick(); });
+  const initial = ready(crypto.randomUUID());
+  initial.coverage.kind = 'admin_complete'; runs.unshift(initial);
+  await render('opening', '/sync/atomer?run=' + initial.id);
+  await click('atomer-adopt-opening');
+  assert.equal(required('atomer-run-status').textContent, i18n.t('xtrek.openingSaved'));
+  assert(!find('atomer-export') && !find('atomer-adopt-opening'));
+  assert(find('atomer-preview').textContent.includes(i18n.t('xtrek.noNewChanges')));
   const late = {}; delayedRead = late; await render('late-response');
   await act(async () => { setHubUser(null); await tick(); late.resolve(); await tick(); });
   assert(required('atomer-unlock')); assert(!find('atomer-preview')); assert(!find('atomer-feed-url'));

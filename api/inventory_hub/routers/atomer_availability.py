@@ -22,7 +22,7 @@ from inventory_hub.access import admin_access, operator_access
 from inventory_hub.database import get_session
 from inventory_hub.routers.stock_publication import NoStoreRoute
 from inventory_hub.atomer_availability_types import Configure, RunInput, ExportInput, EditInput, RowFilter, ReviewView, ReceiptQuantityInput, FeedAccessInput
-from inventory_hub.services import atomer_availability as service, atomer_daily_feed as feed, xtrek_delivery as delivery
+from inventory_hub.services import atomer_catalog_opening, atomer_availability as service, atomer_daily_feed as feed, xtrek_delivery as delivery
 
 router = APIRouter(
     prefix="/atomer-availability",
@@ -152,6 +152,20 @@ def actor(request):
 @router.post("/northfinder-feed/access", dependencies=[Depends(admin_access)])
 async def configure_northfinder_feed(payload: FeedAccessInput, request: Request, db: AsyncSession = Depends(get_session)):
     return await call(feed.configure_access(db, payload, actor(request)))
+
+
+class OpeningInput(BaseModel):
+    expected_revision: int = Field(strict=True, ge=1)
+
+
+@router.post("/runs/{run_id}/opening", dependencies=[Depends(admin_access)])
+async def adopt_opening(run_id: UUID, payload: OpeningInput, request: Request, db: AsyncSession = Depends(get_session)):
+    return await call(atomer_catalog_opening.adopt(db, str(run_id), payload.expected_revision, actor(request)))
+
+
+@router.get("/products/{product_id}/opening")
+async def product_opening(product_id: int, warehouse: str | None = None, db: AsyncSession = Depends(get_session)):
+    return await call(atomer_catalog_opening.product(db, product_id, warehouse))
 
 
 @router.post("/runs/{run_id}/edit")
