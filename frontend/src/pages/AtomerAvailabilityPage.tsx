@@ -222,7 +222,7 @@ export function AtomerAvailabilityPage() {
       {error && <p role="alert" className="atomer-error">{message(error)}</p>}
       {notice && <p role="status">{t(`atomerAvailability.${notice}`)}</p>}
       <section className="atomer-panel" hidden={section !== 'preview'}>
-        <div className="atomer-heading"><h2>{t('atomerAvailability.previewTitle')}</h2><Button variant="secondary" icon={<RefreshCw size={16} />} disabled={busy} onClick={refresh} data-testid="atomer-refresh">{t('atomerAvailability.refresh')}</Button></div>
+        <div className="atomer-heading"><h2>{t('atomerAvailability.previewTitle')}</h2><Button variant="secondary" icon={<RefreshCw size={16} />} disabled={busy} onClick={refresh} data-testid="atomer-refresh">{t('atomerAvailability.refreshView')}</Button></div>
         <p className="atomer-muted">{t(batch ? 'atomerAvailability.receivingScope' : 'atomerAvailability.allScope')}</p>
         {options && <>
           <p>{t(options.enabled ? 'atomerAvailability.scheduleOn' : 'atomerAvailability.scheduleOff')} {options.enabled && options.next_run_at && t('atomerAvailability.nextRun', { date: date(options.next_run_at) })}</p>

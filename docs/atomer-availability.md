@@ -1,5 +1,7 @@
 # Atomer: denný export dostupnosti
 
+Na stránke **xTrek → Dostupnosť** tlačidlo **Obnoviť zobrazenie** načíta výsledok, ktorý už je v Hube. **Porovnať s Atomerom** stiahne podklady z nastaveného zdroja a vytvorí nový náhľad. Nové porovnanie je potrebné po zmene údajov v Atomeri. Výsledné CSV sa pripravuje samostatnou akciou.
+
 ## Počiatočný stav xTreku v Hube
 
 V administrácii Atomeru otvorte Tovar a kategórie, zrušte filtre tlačidlom **Reset**, skontrolujte počet produktov a zvoľte **Exportovať všetko**. Súbor načítajte v **Nastavenia → Pripojenia → Atomer**. V **xTrek → Dostupnosť** vytvorte čerstvý náhľad a ako správca zvoľte **Prevziať dostupnosti z Atomeru do Hubu**. Ide o jednorazový lokálny zápis. V Hube sa pri každom zdrojovom kóde uloží pozorovaná dodacia doba a viditeľnosť. Prepojená skladová karta ukáže obchodnú dostupnosť xTreku ku dňu prevzatia.
@@ -100,12 +102,13 @@ Nová snímka môže obsahovať tú istú objednávku po zmene. V natívnom XML 
 
 ## Objednávky xTrek pred importom a po ňom
 
-Správca môže v **Synchronizácia → Atomer** nastaviť prístup k objednávkam xTrek. Hub otvorí administráciu ako obsluha, vyberie rozsah podľa **dátumu poslednej zmeny** a vyžiada si bežný XML export označených objednávok. Dnešný deň sa počíta v časovom pásme Bratislavy. Zahŕňa aj staršiu objednávku upravenú počas dnešného dňa. V prípade výpadku sa pri najbližšej kontrole od posledného úspechu zopakuje aj hraničný deň.
+Správca nastaví prístup v **Nastavenia → Pripojenia → Atomer → Prístup k objednávkam**. Ručné stiahnutie je na **xTrek → Objednávky**. Hub otvorí administráciu ako obsluha, vyberie rozsah podľa **dátumu poslednej zmeny** a vyžiada si bežný XML export označených objednávok. Dnešný deň sa počíta v časovom pásme Bratislavy. Zahŕňa aj staršiu objednávku upravenú počas dnešného dňa. V prípade výpadku sa pri najbližšej kontrole od posledného úspechu zopakuje aj hraničný deň.
 
 - **Dnes** slúži na jednorazovú kontrolu. Pre priebežnú evidenciu zapni denné načítavanie. Pri vytvorení nového náhľadu príjmu sa so zapnutou automatikou vyžiada aj kontrola pred importom.
 - Po dokončení ručného importu CSV v Atomeri môžeš v náhľade zopakovať kontrolu. Tým zachytíš objednávky upravené počas importu. Dokončenie ručného importu potvrdzuje obsluha.
 - V histórii vidíš obdobie, výsledok a počet objednávok. Pri stiahnutí Hub porovná čísla objednávok v XML s výberom z administrácie. Obsluha môže skontrolovať stav objednávky, katalógový kód, dostupný EAN a počet priamo v Hube. Originál s osobnými údajmi je dostupný iba správcovi počas siedmich dní. Pri kontrole ďalšieho výdaja porovnaj číslo objednávky, stav a konkrétny variant s evidenciou v Hube, aj keď sa rovnaká objednávka objaví vo viacerých exportoch.
-- Ak Atomer žiada interaktívne overenie alebo odmietne prihlásenie, skontroluj prístup. Počas riešenia môže obsluha stiahnuť objednávky priamo z Atomeru podľa postupu vyššie.
+- Pri odmietnutom prihlásení otvor **Nastaviť pripojenie**. Po kontrole prístupu správca obnoví sťahovanie. Pri prerušení alebo nerozpoznanej stránke je obnovenie dostupné priamo pri poslednom pokuse. **Povoliť ručné stiahnutie** ponechá denné sťahovanie vypnuté.
+- Rozhranie Atomeru zobrazuje voľbu `exportovať do XML...`. Hub vyžaduje presnú natívnu akciu XML a kontroluje výber objednávok v prijatom súbore. Pri chybe ukáže príčinu a ponechá čas posledného úspešného stiahnutia.
 
 Po kontrole po importe môžeš porovnať výsledok s poslednou skoršou úspešnou kontrolou pred importom toho istého príjmového náhľadu. Porovnanie ukáže zmenený stav alebo množstvo a prvý výskyt objednávky. Keď objednávka v druhom časovom výbere chýba, obsluha overí jej stav v Atomeri. V overenej stornovanej objednávke zostali pôvodné riadky s kladným množstvom.
 

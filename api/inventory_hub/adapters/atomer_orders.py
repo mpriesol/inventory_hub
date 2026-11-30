@@ -335,8 +335,9 @@ def collect(context, credentials, date_from, date_to, *, order_number=None):
         if action not in (page.url, ORDERS) or not order_location(action):
             raise AtomerOrderSourceError("unexpected_page")
         options = bulk.select('select[name="cbAkcii"] option[value="35"]')
-        if len(options) != 1 or options[0].get_text(strip=True).casefold() != "exportovať do xml":
-            raise AtomerOrderSourceError("unexpected_page")
+        if len(options) != 1 or not re.fullmatch(r"exportovať do xml(?:\s*(?:\.{3}|…))?",
+                                                  options[0].get_text(" ", strip=True).casefold()):
+            raise AtomerOrderSourceError("xml_action_missing")
         selection.update(rows)
         boxes = page.locator('input[type="checkbox"][name^="chbOznacObjednavka"]')
         boxes.evaluate_all("(xs) => xs.forEach(x => { if (!x.checked) x.click(); })")

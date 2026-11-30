@@ -56,7 +56,8 @@ class NativeExportTest(unittest.TestCase):
         cls.playwright.stop()
 
     def run_fixture(self, *, count=2, wrong_project=False, response_numbers=("6101", "6102"),
-                    change_filter=False, immediate=False, paged=False, fraudulent=False, footer=False, paging=False):
+                    change_filter=False, immediate=False, paged=False, fraudulent=False, footer=False, paging=False,
+                    xml_label="exportovať do XML..."):
         from datetime import date
         from urllib.parse import parse_qs, urlsplit
 
@@ -77,13 +78,14 @@ class NativeExportTest(unittest.TestCase):
             let ids = [...document.querySelectorAll('input[name^="chbOznacObjednavka"]:checked')].map(x => x.name.slice('chbOznacObjednavka'.length));
             document.querySelector('[name="hIdObjednavok"]').value = ids.join('|');
           }</script>"""
+        bulk = bulk.replace("Exportovať do XML", xml_label)
         # Checkbox IDs and order numbers are entirely synthetic.
         if immediate:
             bulk += """<script>const form=document.querySelector('#formularAkcii');
             form.querySelector('button').style.display='none';
             form.querySelector('select').onchange=()=>form.requestSubmit();</script>"""
         if fraudulent:
-            bulk = bulk.replace("Exportovať do XML", "Zmeniť objednávku podľa XML")
+            bulk = bulk.replace(xml_label, "Zmeniť objednávku podľa XML")
         def fixture(route):
             req = route.request
             path = urlsplit(req.url).path
@@ -135,9 +137,9 @@ class NativeExportTest(unittest.TestCase):
         return result
 
     def test_signed_in_window_and_native_popup_export_exact_selected_orders(self):
-        for immediate in (True, False):
-            with self.subTest(immediate=immediate):
-                result = self.run_fixture(immediate=immediate)
+        for immediate, label in ((True, "exportovať do XML..."), (False, "Exportovať do XML"), (True, "exportovať do XML…")):
+            with self.subTest(immediate=immediate, label=label):
+                result = self.run_fixture(immediate=immediate, xml_label=label)
                 self.assertEqual(result.order_count, 2)
                 self.assertIn(b"<ORDER_NUMBER>6102</ORDER_NUMBER>", result.content)
 
@@ -157,7 +159,7 @@ class NativeExportTest(unittest.TestCase):
 
     def test_wrong_shop_date_and_missing_or_duplicate_order_fail(self):
         for kwargs, failure in (({"wrong_project": True}, "wrong_shop"), ({"change_filter": True}, "incomplete"),
-                                ({"fraudulent": True}, "unexpected_page"),
+                                ({"fraudulent": True}, "xml_action_missing"),
                                 ({"response_numbers": ("6101",)}, "incomplete"),
                                 ({"response_numbers": ("6102", "6102")}, "incomplete")):
             with self.subTest(kwargs=kwargs), self.assertRaisesRegex(adapter.AtomerOrderSourceError, failure):
