@@ -59,7 +59,7 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
             )
             root = Path(__file__).resolve().parents[2] / "infra/db-init"
             for filename in ("015_stock_sync.sql", "025_stock_native.sql", "026_stock_delta.sql",
-                             "036_stock_sync_dirty.sql", "057_setting_catalogs.sql", "063_stock_sync_supplier_scope.sql", "064_atomer_feed_access.sql"):
+                             "036_stock_sync_dirty.sql", "057_setting_catalogs.sql", "063_stock_sync_supplier_scope.sql", "064_atomer_feed_access.sql", "067_atomer_inventory.sql"):
                 await conn.execute((root / filename).read_text())
         finally:
             await conn.close()
@@ -531,6 +531,58 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
             run = await db.get(Run, ready["id"])
             self.assertEqual(run.status, "ready")
             self.assertIsNone(run.csv_content)
+
+    async def test_local_catalog_opening_replays_keeps_native_promises_and_releases_after_movement(self):
+        from inventory_hub.services import atomer_catalog_opening as opening
+        from inventory_hub.services.atomer_availability_source import ExportError
+
+        await self.configure()
+        await self.stock()
+        before_stock = await self.snapshot()
+        admin = (
+            "Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;EAN kód;Dodacia doba\n"
+            "RECEIPT-A;;1;0;Hidden item;;do 5 dní\n"
+            "UNLINKED;;2;1;Independent catalogue item;;na vyžiadanie\n"
+        ).encode()
+        async with self.sessions() as db:
+            await service.upload_admin(db, admin, True)
+            await db.commit()
+        historical = await self.ready()
+        async with self.sessions() as db:
+            await service.export(db, historical["id"], ExportInput(expected_revision=historical["revision"]))
+            await db.commit()
+        source = await self.ready()
+        self.assertEqual(source["summary"]["changed"], 1)
+        async with self.sessions() as db:
+            saved = await opening.adopt(db, source["id"], source["revision"], "test")
+            await db.commit()
+        self.assertEqual(saved["opening"]["labels"], 2)
+        self.assertEqual(saved["summary"]["changed"], 0)
+        async with self.sessions() as db:
+            self.assertEqual((await opening.adopt(db, source["id"], source["revision"], "test"))["id"], saved["id"])
+            self.assertEqual((await opening.product(db, self.product_id, "receipt-test"))["items"], [
+                dict(code="RECEIPT-A", availability="do 5 dní", visible=False)])
+            record = await db.get(Run, saved["id"])
+            self.assertEqual(record.document["entries"]["UNLINKED"]["availability"], "na vyžiadanie")
+            self.assertIsNone(record.csv_content)
+            with self.assertRaisesRegex(ExportError, "preview_changed"):
+                await service.export(db, saved["id"], ExportInput(expected_revision=1))
+            with self.assertRaisesRegex(ExportError, "stock_changed"):
+                await service.export(db, source["id"], ExportInput(expected_revision=source["revision"]))
+        self.assertEqual(await self.snapshot(), before_stock)
+        again = await self.ready()
+        self.assertEqual(again["summary"]["changed"], 0)
+        self.assertEqual(again["summary"]["unconfirmed"], 0)
+        async with self.sessions() as db:
+            with self.assertRaisesRegex(ExportError, "already_saved"):
+                await opening.adopt(db, again["id"], again["revision"], "test")
+        await self.stock()
+        later = await self.ready()
+        async with self.sessions() as db:
+            detail = await service.get_run(db, later["id"])
+            changed = next(r for r in detail["rows"] if r["code"] == "RECEIPT-A")
+            self.assertEqual((changed["status"], changed["proposed_availability"]), ("changed", "SKLADOM"))
+            self.assertEqual(detail["summary"]["unconfirmed"], 0)
 
     async def test_every_preview_compares_fresh_source_not_last_csv(self):
         await self.stock()

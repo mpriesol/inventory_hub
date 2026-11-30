@@ -367,7 +367,7 @@ export function StockCard({ productId, sku, warehouseCode, initialSection = 'ove
                 </p>
                 {row.supplier_availability.last_error && <p>{c('supplierFeedFailed')}</p>}
               </div>}
-              <ProductAvailabilityActivity key={row.id} productId={row.id} refresh={refresh} />
+              <ProductAvailabilityActivity key={row.id} productId={row.id} warehouse={effectiveWarehouse || ''} refresh={refresh} />
               <div className="stock-card__overview-notes">
                 <section className="stock-card__block"><h4>{c('description')}</h4><p className="stock-card__description">{stockCardDescription(row.common.description) || c('noDescription')}</p></section>
                 <section className="stock-card__block"><h4>{c('internalNote')}</h4><p className="stock-card__description">{row.common.internal_note || c('notSet')}</p></section>

@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getProductAvailabilityActivity, type ProductAvailabilityActivityData } from '../../api/productEditor';
 
-export function ProductAvailabilityActivity({ productId, refresh }: { productId: number; refresh: number }) {
+import { getProductAtomerOpening } from '../../api/atomerAvailability';
+
+export function ProductAvailabilityActivity({ productId, warehouse, refresh }: { productId: number; warehouse: string; refresh: number }) {
   const { t, i18n } = useTranslation();
   const [activity, setActivity] = useState<ProductAvailabilityActivityData | null>(null);
   const [error, setError] = useState(false);
@@ -18,10 +20,24 @@ export function ProductAvailabilityActivity({ productId, refresh }: { productId:
     return () => controller.abort();
   }, [productId, refresh]);
 
+  const [opening, setOpening] = useState<Awaited<ReturnType<typeof getProductAtomerOpening>> | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setOpening(null);
+    if (warehouse) getProductAtomerOpening(productId, warehouse, controller.signal).then(value => {
+      if (!controller.signal.aborted) setOpening(value);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [productId, warehouse, refresh]);
+
   const date = (stamp: string) => new Date(stamp).toLocaleString(i18n.language);
   const state = (kind: string, value: string | null) =>
     value == null ? '—' : kind === 'supplier' ? t(`stockCard.availabilityState.${value}`, { defaultValue: value }) : value;
   return <section className="stock-card__block" data-testid="stock-card-availability-activity">
+    {!!opening?.items.length && <><h4>{t('xtrek.openingTitle')}</h4>
+      <dl className="stock-card__details stock-card__details--compact">{opening.items.map(row =>
+        <div key={row.code}><dt>{row.code}</dt><dd>{row.availability || '—'}{row.fiscal_quantity != null && <small> · {t('xtrek.fiscalQuantity', {value: Number(row.fiscal_quantity).toLocaleString(i18n.language), unit: row.fiscal_unit === 'pcs' ? t('xtrek.piecesUnit') : row.fiscal_unit})}</small>}</dd></div>)}</dl>
+      {opening.saved_at && <time dateTime={opening.saved_at}>{date(opening.saved_at)}</time>}</>}
     <h4>{t('stockCard.lastShopSync')}</h4>
     {error && <p role="status">{t('stockCard.availabilityActivityFailed')}</p>}
     {!error && !activity && <p>{t('stockCard.loading')}</p>}

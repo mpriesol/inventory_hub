@@ -12,7 +12,7 @@ import { AtomerAvailabilityPage } from './AtomerAvailabilityPage';
 import './AtomerAvailabilityPage.css';
 
 interface Overview {
-  direct_daily:boolean; daily: boolean; next_run_at: string | null; last_csv: AtomerAvailabilityRun | null;
+  pending?: number | null; direct_daily:boolean; daily: boolean; next_run_at: string | null; last_csv: AtomerAvailabilityRun | null;
   suppliers: {code: string; name: string; automatic: boolean; last_checked_at: string | null; last_movement_at: string | null}[];
   orders: {configured: boolean; enabled: boolean; paused: boolean; checkpoint: string | null};
   billing: {enabled: boolean; issuer: boolean; series: boolean; source: boolean};
@@ -38,7 +38,7 @@ function OverviewPage() {
   const date = (v: string) => new Date(v).toLocaleString(i18n.language,{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Bratislava'});
   if (error) return <div role="alert">{t('xtrek.loadFailed')} <button onClick={() => setAttempt(n => n + 1)}>{t('atomerAvailability.refresh')}</button></div>;
   if (!data) return <p role="status">{t('common.loading')}</p>;
-  const pending = data.last_csv?.summary.unconfirmed || 0;
+  const pending = data.pending ?? data.last_csv?.summary.unconfirmed ?? 0;
   function card(key: Tab, description: React.ReactNode, action: string, url: string, alert = false) {
     return <section className={'atomer-panel xtrek-card' + (alert ? ' xtrek-attention' : '')}><h2>{t('xtrek.'+key)}</h2>
       <div>{description}</div><Link className="xtrek-action" to={url}>{t('xtrek.'+action)}</Link></section>;

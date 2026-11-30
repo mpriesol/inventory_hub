@@ -3,6 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import cast, func, select
 from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
+from inventory_hub.services.atomer_catalog_opening import opening_id
 from inventory_hub.atomer_availability_models import AtomerAvailabilityRun as Run
 
 
@@ -35,11 +36,13 @@ async def observe(db, run, rows, fetched_at, coverage, *, recorded_only=False):
     # An uploaded admin file may have supplied the catalogue cells well before
     # the buyers download. Only compare against exports preceding both sources.
     observed_at = min(fetched_at, datetime.fromisoformat(coverage["admin_source_at"])) if coverage.get("admin_source_at") else fetched_at
+    cutover = await db.scalar(select(Run.created_at).where(Run.id == opening_id(run.warehouse_id)))
+    after_opening = [Run.completed_at >= cutover] if cutover and fetched_at >= cutover else []
     prior = (await db.execute(select(Run.completed_at,
         func.jsonb_path_query_array(Run.document["rows"], cast('$[*] ? (@.status == "changed")', JSONPATH), type_=JSONB)).where(
         Run.warehouse_id == run.warehouse_id, Run.id != run.id,
         Run.receiving_batch_id.is_(None), Run.product_ids.is_(None), Run.status == "exported",
-        Run.export_hash.is_not(None), Run.completed_at < observed_at,
+        Run.export_hash.is_not(None), Run.completed_at < observed_at, *after_opening,
     ).order_by(Run.completed_at.desc(), Run.id.desc()).limit(1))).first()
     if prior and prior[1]:
         compare(rows, prior[1], prior[0], recorded_only=recorded_only)

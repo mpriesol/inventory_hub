@@ -209,6 +209,33 @@ class AtomerInventoryDatabaseTests(unittest.IsolatedAsyncioTestCase):
             page = await service.page(db, UUID(run['id']), 0, 50, 'blocked')
             self.assertEqual(page['items'][0]['reason'], 'hub_stock_newer')
 
+    async def test_fiscal_family_code_requires_exact_distinct_child_name_barcode_and_live_mapping(self):
+        pid = self.products['SKU-A']
+        stamp = fixture.NOW - timedelta(minutes=3)
+        parent, child = 'MODEL', 'SKU-A'
+        fiscal_name = 'Fixture manufacturer | Speed Black'
+        ean = '4006381333931'
+        native = [dict(code=parent, parent_code='', ean='', name='Fixture manufacturer | Speed', reasons=[]),
+                  dict(code=child, parent_code=parent, ean=ean, name=fiscal_name, reasons=[])]
+        async with self.transaction() as db:
+            shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'xtrek'))
+            db.add(ProductIdentifier(product_id=pid, identifier_type=IdentifierType.ean, value=ean))
+            db.add(ShopProduct(shop_id=shop_id, product_id=pid, external_code=child, external_product_id='201',
+                               external_variant_id='501', is_variant=True, parent_code=parent))
+            db.add(AtomerAvailabilityRun(id='complete-family', request_hash='a'*64, warehouse_id=self.warehouse_id,
+                trigger='manual', status='ready', source_fetched_at=stamp,
+                document={'source': native, 'coverage': {'kind': 'admin_complete', 'admin_source_at': stamp.isoformat()}}))
+        original = await self.prepare([(parent, '1')], names={parent: fiscal_name})
+        async with self.transaction() as db:
+            preview = await service.all_linked_preview(db, UUID(original['id']), 'admin')
+            page = await service.page(db, UUID(preview['id']), 0, 20, 'all')
+            self.assertEqual((page['items'][0]['product_id'], page['items'][0]['status']), (pid, 'ready'))
+            snapshot = await db.get(AtomerAvailabilityRun, 'complete-family')
+            snapshot.document = {**snapshot.document, 'source': [*native, {**native[1], 'code': 'OTHER', 'ean': ''}]}
+        # A second SKU with the same full name makes the former attribution unsafe.
+        result = await self.adopt(preview)
+        self.assertEqual(result['items'][0]['status'], 'rejected')
+
     async def test_unlinked_foreign_brand_parent_and_missing_leaf_in_same_export(self):
         async with self.transaction() as db:
             shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'xtrek'))

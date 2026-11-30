@@ -58,6 +58,36 @@ class AtomerAvailabilitySourceTests(unittest.TestCase):
             next(r for r in rows if r["kind"] == "parent")["current_visibility"], None
         )
 
+    def test_opening_fiscal_counts_keep_distinct_codes_and_exact_units(self):
+        from types import SimpleNamespace
+        from inventory_hub.services.atomer_catalog_opening import attach_fiscal_observations
+        stock = SimpleNamespace(document={"rows": [
+            dict(code="OLD", product_id=7, quantity="1", unit="pcs", status="unchanged"),
+            dict(code="A", product_id=8, quantity="3", unit="pcs", status="blocked"),
+            dict(code="B", product_id=8, quantity="2", unit="pcs", status="blocked"),
+            dict(code="Z", product_id=None, quantity="0", unit="pcs", status="blocked"),
+        ]}, results={})
+        rows = [dict(code=code, product_id=pid) for code, pid in [("NEW", 7), ("A", 8), ("B", 8), ("OTHER", 8), ("Z", None)]]
+        cards = {"7": [dict(code="NEW")]}
+        attach_fiscal_observations(stock, rows, cards)
+        self.assertEqual([r.get("fiscal_quantity") for r in rows], ["1", "3", "2", None, "0"])
+        self.assertEqual(cards["7"][0]["fiscal_quantity"], "1")
+
+    def test_opening_waits_for_real_supplier_or_manual_changes(self):
+        from inventory_hub.services.atomer_catalog_opening import apply_entries, inputs
+        old = {**projection(quantity="0"), "offer": {"fresh": True, "available": True, "label": "do 5 dní"}}
+        saved = {"A": {"ean": "", "inputs": inputs(old)}}
+        for patch, held in [
+            (dict(offer={"fresh": False}), True),
+            (dict(availability_override={"revision": 12}), True),
+            (dict(offer={"fresh": True, "available": False, "label": "overíme"}), False),
+            (dict(availability_override={"label": "na objednávku"}), False),
+            (dict(last_movement_id=2), False),
+        ]:
+            values = {"A": {**old, **patch}}
+            apply_entries(saved, {"A": {}}, values)
+            self.assertEqual(bool(values["A"].get("opening_held")), held)
+
     def test_unknown_stock_does_not_erase_existing_skladom_or_reveal_hidden(self):
         _, catalog = source.parse_buyers(
             buyers({"AVAILABILITY": "SKLADOM", "VISIBILITY": "0"})

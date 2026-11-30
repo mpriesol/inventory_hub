@@ -1,5 +1,13 @@
 # Atomer: denný export dostupnosti
 
+## Počiatočný stav xTreku v Hube
+
+V administrácii Atomeru otvorte Tovar a kategórie, zrušte filtre tlačidlom **Reset**, skontrolujte počet produktov a zvoľte **Exportovať všetko**. Súbor načítajte v **Nastavenia → Pripojenia → Atomer**. V **xTrek → Dostupnosť** vytvorte čerstvý náhľad a ako správca zvoľte **Prevziať dostupnosti z Atomeru do Hubu**. Ide o jednorazový lokálny zápis. V Hube sa pri každom zdrojovom kóde uloží pozorovaná dodacia doba a viditeľnosť. Prepojená skladová karta ukáže obchodnú dostupnosť xTreku ku dňu prevzatia.
+
+Pri ďalšom porovnaní sa pôvodný stav neprepisuje výpočtom iba preto, že Hub už evidoval vlastné kusy. Nový pohyb, zmena rezervácie, relevantná zmena ponuky pri nulovej zásobe alebo ručná zmena dostupnosti obnovia výpočet dotknutého variantu. Predchádzajúce CSV zostanú v histórii. Overovanie doručenia po prevzatí pracuje s novšími CSV.
+
+Počiatočné fyzické počty sa preberajú samostatne cez **xTrek → Zásoby** zo skladových kariet fakturačného skladu podľa postupu nižšie. Katalógový súbor nemôže meniť fyzické zásoby. Záznam o prevzatí dostupností odkazuje na použitý hromadný skladový import, keď má výsledky všetkých častí.
+
 Stránka `/xtrek/availability` pripravuje CSV pre **ručný import do katalógu pôvodného Atomeru xTrek**. Samotné vytvorenie súboru je oddelené od priameho odoslania do Atomeru. Technický kód `xtrek` a jeho existujúce Upgates pripojenie zostávajú zachované.
 
 ## Prevzatie počtov z fakturačného skladu xTrek
@@ -15,6 +23,8 @@ Profil je predvolene vypnutý a jeden profil má rozsah jedného dodávateľa. A
 Náhľad ukáže pôvodný stav Hubu, export aj navrhovaný počet. Potvrdenie prevezme počty vrátane už evidovaných zásob cez existujúce skladové opravy a FIFO. Pôvodné pohyby ani vrstvy neprepisuje. Kladný rozdiel s nedoloženým nákladom má neznámu nákupnú cenu. Rezervácie a karanténa sú chránené. Pri pohybe novšom než export alebo zmene karty či skladu od náhľadu sa riadok zastaví. Následná inventúra používa bežný prepočet na skladovej karte. Príjem pokračuje od prevzatého množstva obvyklým spôsobom.
 
 Pri profile s povolenou značkou sa neprepojený riadok s inou výslovne uvedenou značkou v tvare `Značka | Názov` zobrazí ako **Mimo dodávateľa** v zobrazení **Všetky riadky skladu**. Existujúca overená dodávateľská väzba, konflikt identity aj neznáma značka sa naďalej posudzujú. Ak je neprepojený kód evidovaný iba ako rodič aktívneho variantu xTrek, náhľad vyžiada určenie fyzického variantu podľa EAN. Rodičovský počet sa variantom nepriradí automaticky. Po úprave kariet vytvor nový náhľad.
+
+Pri jednorazovom prevzatí všetkých značiek môže skladový export uvádzať kód rodiny a pritom presným názvom určiť variant. Hub použije iba čerstvý úplný katalóg, v ktorom sa názov líši od názvu rodiča a jednoznačne označuje jedného potomka. Vyžaduje jedinečný platný EAN aj zhodnú aktívnu väzbu variantu vrátane kódu a rodiča. Pri opakovanom nároku na tú istú kartu ostáva fyzický pohyb zablokovaný.
 
 Pri starom kóde variantu s výslovne povolenou značkou môže náhľad použiť už načítaný katalógový zdroj Atomeru z posledných 24 hodín. Vyžaduje presný kód, jedinečný platný EAN, zhodný kód rodiča v aktívnej variantovej väzbe xTrek a jednu skladovú kartu bez prepočtu balenia. Pri potvrdení prevzatia Hub dôkaz znova vyhodnotí. Existujúce SKU, karty ani väzby do e-shopov sa nemenia.
 

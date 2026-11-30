@@ -22,6 +22,7 @@ from inventory_hub.atomer_availability_types import ExportInput, Override, RowFi
 from inventory_hub.db_models import Product, Warehouse
 from inventory_hub.db_models_ext import StockBalance, ShopProduct
 from inventory_hub.services import catalog, supplier_availability, availability_catalog, atomer_daily_feed, atomer_delivery_check
+from inventory_hub.services import atomer_catalog_opening
 from inventory_hub.services.atomer_availability_review import editable, filter_rows, selected_rows
 from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index
 from inventory_hub.services.stock_evidence import physical_stock_evidence
@@ -85,6 +86,7 @@ def dto(run):
     )
     return dict(
         id=run.id,
+        warehouse_id=run.warehouse_id,
         status=run.status,
         revision=run.revision,
         trigger=run.trigger,
@@ -95,6 +97,7 @@ def dto(run):
         completed_at=run.completed_at,
         error=run.error,
         summary=doc.get("summary") or {},
+        opening=doc.get("opening"),
         coverage=doc.get("coverage") or {},
         warnings=doc.get("warnings") or [],
         missing_products=doc.get("missing_products") or [],
@@ -109,6 +112,7 @@ def metadata_query():
     """Do not transfer full catalogs or CSV bytes for status/history screens."""
     return select(
         Run.id,
+        Run.warehouse_id,
         Run.status,
         Run.revision,
         Run.trigger,
@@ -122,6 +126,8 @@ def metadata_query():
         func.jsonb_build_object(
             "summary",
             Run.document["summary"],
+            "opening",
+            Run.document["opening"],
             "coverage",
             Run.document["coverage"],
             "warnings",
@@ -139,7 +145,10 @@ async def options(db):
     latest = (
         await db.execute(metadata_query().order_by(Run.created_at.desc()).limit(1))
     ).first()
+    target = wh or await db.scalar(select(Warehouse).where(Warehouse.is_default.is_(True), Warehouse.is_active.is_(True)))
+    opening = await db.scalar(select(Run.document["opening"]).where(Run.id == atomer_catalog_opening.opening_id(target.id))) if target else None
     values = dict(
+        opening=opening,
         northfinder_feed_access=atomer_daily_feed.access_info(await db.get(AtomerFeedAccess, 1)),
         revision=setting.revision if setting else 0,
         enabled=bool(setting and setting.enabled),
@@ -362,7 +371,7 @@ async def get_run(db, identifier, offset=0, limit=100, view="all", filters=None,
             "pending_unknown": sum(not r.get("unconfirmed_fields") for r in pending),
         }
     rows, matching = filter_rows(all_rows, filters, sort, direction)
-    can_edit = run.status == "ready" and run.trigger != "daily"
+    can_edit = run.status == "ready" and run.trigger not in ("daily", "opening")
     matched_codes = {r["code"] for r in matching}
     return {
         **result,
@@ -411,7 +420,7 @@ async def edit(db, identifier, payload, actor="operator-token"):
         if requests[request_id]["hash"] != request_hash:
             raise ExportError("atomer_availability_request_conflict")
         return requests[request_id]["result"]
-    if run.status != "ready" or run.trigger == "daily" or run.revision != payload.expected_revision:
+    if run.status != "ready" or run.trigger in ("daily", "opening") or run.revision != payload.expected_revision:
         raise ExportError("atomer_availability_preview_changed")
     if run.source_fetched_at + timedelta(minutes=30) < now():
         raise ExportError("atomer_availability_preview_expired")
@@ -471,6 +480,7 @@ async def projections(db, source, warehouse_id):
                         StockBalance.qty_on_hand,
                         StockBalance.qty_reserved,
                         StockBalance.qty_quarantined,
+                        StockBalance.last_movement_id,
                         physical_stock_evidence().label("confirmed"),
                     ).where(
                         StockBalance.product_id.in_(chunk),
@@ -493,6 +503,7 @@ async def projections(db, source, warehouse_id):
     for code, resolution in resolved.items():
         pid = resolution.product_id
         value = dict(
+            last_movement_id=balances[pid].last_movement_id if pid in balances else None,
             product_id=pid,
             sku=index.products[pid].sku if pid else None,
             quantity=None,
@@ -523,6 +534,7 @@ async def projections(db, source, warehouse_id):
                 else:
                     value["quantity"] = str(qty)
         result[code] = value
+    await atomer_catalog_opening.attach(db, source, result, warehouse_id)
     return result
 
 
@@ -541,6 +553,7 @@ def projection_hash(values, ids=None):
                        if v["offer"].get("suggested_visibility") is not None else {}),
                 },
                 availability_override=v.get("availability_override"),
+                **({"opening_held": True} if v.get("opening_held") else {}),
             )
             for k, v in values.items()
             if chosen is None or v["product_id"] in chosen
@@ -577,6 +590,7 @@ async def prepare(db, run, raws, source_at, config_hash):
     if digest(source_config()) != config_hash:
         raise ExportError("atomer_availability_source_changed")
     sha, source = await asyncio.to_thread(parse_buyers, raws["export_url"])
+    buyers_count = len(source)
     settings = await db.get(Settings, 1)
     warnings = []
     admin_raw = raws.get("admin_export_url")
@@ -594,8 +608,9 @@ async def prepare(db, run, raws, source_at, config_hash):
             admin_upload_sha = uploaded.source_sha256
         elif uploaded:
             warnings.append("admin_upload_stale")
+    capture = {} if admin_raw and run.trigger == "manual" and run.product_ids is None else None
     if admin_raw:
-        source = await asyncio.to_thread(apply_admin, source, admin_raw, complete)
+        source = await asyncio.to_thread(apply_admin, source, admin_raw, complete, capture=capture)
     missing = {
         r["parent_code"]
         for r in source.values()
@@ -609,6 +624,8 @@ async def prepare(db, run, raws, source_at, config_hash):
     if missing:
         warnings.append("parent_visibility_unverified")
     values = await projections(db, source, run.warehouse_id)
+    if capture is not None:
+        capture["input_hash"] = digest({code: atomer_catalog_opening.inputs(state) for code, state in values.items()})
     rows = assemble(source, values, run.product_ids)
     if any("supplier_evidence_unknown" in row.get("warnings", []) for row in rows):
         warnings.append("supplier_evidence_unknown")
@@ -632,6 +649,8 @@ async def prepare(db, run, raws, source_at, config_hash):
     )
     run.document = dict(
         source=list(source.values()),
+        buyers_count=buyers_count,
+        catalog_capture=capture,
         rows=rows,
         summary=summarize(rows),
         warnings=warnings,
@@ -830,7 +849,7 @@ async def export(db, identifier, payload, actor="operator-token"):
         if run.export_hash != intent:
             raise ExportError("atomer_availability_export_immutable")
         return dto(run)
-    if run.status != "ready" or run.revision != payload.expected_revision or (run.trigger == "daily" and payload.overrides):
+    if run.status != "ready" or run.trigger == "opening" or run.revision != payload.expected_revision or (run.trigger == "daily" and payload.overrides):
         raise ExportError("atomer_availability_preview_changed")
     await validate_preview_source(db, run)
     original = {r["code"]: r for r in run.document["source"]}
