@@ -71,7 +71,7 @@ export async function createReceivingBatch(request_id: string, warehouse_code?: 
   return summaryResult(await post<unknown>(base, { request_id, ...(warehouse_code ? { warehouse_code } : {}) }));
 }
 export const listReceivingBatches = (status: 'open' | 'completed' = 'open') => fetchJSON<{ batches: ReceivingBatchListItem[] }>(`${base}?status=${status}`);
-export async function getReceivingBatch(id: string) { return summaryResult(await fetchJSON<unknown>(path(id)), id); }
+export async function getReceivingBatch(id: string, signal?: AbortSignal) { return summaryResult(await fetchJSON<unknown>(path(id), { signal }), id); }
 export async function previewReceivingBatch(id: string) {
   const value = summaryResult(await post<unknown>(`${path(id)}/preview`, {}), id);
   if (typeof value.preview_hash !== 'string' || !value.preview_hash) throw new Error('receiving_batch_response_invalid');

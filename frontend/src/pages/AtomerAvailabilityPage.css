@@ -89,3 +89,14 @@
 .xtrek-catalog-upload input[type=file] { max-width: 100%; }
 .xtrek-catalog-dialog { margin: auto; width: min(32rem, calc(100% - 1.5rem)); max-height: 85dvh; overflow: auto; padding: 1.15rem; border: 1px solid var(--color-border-subtle); border-radius: .75rem; color: var(--color-text-primary); background: var(--color-bg-secondary); }
 .xtrek-catalog-dialog::backdrop { background: rgb(0 0 0 / .65); }
+.atomer-receipt-summary { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: .65rem 0; }
+.atomer-receipt-summary:empty { display: none; }
+.atomer-receipt-local { margin: .75rem 0; }
+.atomer-receipt-local ul { border: 1px solid var(--color-border-subtle); border-radius: .5rem; }
+.atomer-receipt-local li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .65rem .8rem; }
+.atomer-receipt-local li + li { border-top: 1px solid var(--color-border-subtle); }
+.atomer-receipt-local small { display: block; }
+.atomer-receipt-local li > span { white-space: nowrap; }
+.atomer-receipt-details { margin: .65rem 0; }
+.atomer-receipt-details summary { width: fit-content; cursor: pointer; font-weight: 550; }
+.atomer-receipt-details[open] > summary { margin-bottom: .6rem; }

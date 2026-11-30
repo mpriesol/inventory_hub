@@ -61,6 +61,13 @@ class RunInput(Input):
         default=None, min_length=1, max_length=5000
     )
     receiving_batch_id: UUID | None = None
+    use_saved_source: StrictBool = False
+
+    @model_validator(mode="after")
+    def saved_receipt_scope(self):
+        if self.use_saved_source and not self.receiving_batch_id:
+            raise ValueError("A saved source can only be used for a completed receipt")
+        return self
 
     @field_validator("product_ids")
     @classmethod
@@ -110,7 +117,7 @@ class ReceiptQuantityInput(Input):
     sales_paused: StrictBool
 
 
-ReviewView = Literal["all", "changes", "issues", "unconfirmed", "source_issues", "supplier_issues"]
+ReviewView = Literal["all", "receipt", "changes", "issues", "unconfirmed", "source_issues", "supplier_issues"]
 
 
 class RowFilter(Input):

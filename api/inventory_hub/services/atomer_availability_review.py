@@ -22,6 +22,8 @@ def normalize(value):
 
 
 def matches(row, filters):
+    if filters.view == "receipt" and row["kind"] == "parent" and row["status"] == "context":
+        return False
     if filters.view == "source_issues" and not any(reason in {
         "source_identity_invalid", "source_identity_conflict", "source_duplicate_code", "source_parent_invalid",
         "source_parent_unknown", "source_availability_invalid",
@@ -64,7 +66,9 @@ def filter_rows(all_rows, filters, sort="code", direction="asc"):
     matching = [r for r in all_rows if matches(r, filters)]
     codes = {r["code"] for r in matching}
     parents = {r["parent_code"] for r in matching if r.get("parent_code")}
-    visible = [r for r in all_rows if r["code"] in codes or r["kind"] == "parent" and r["code"] in parents]
+    visible = [r for r in all_rows if r["code"] in codes or (
+        filters.view != "receipt" and r["kind"] == "parent" and r["code"] in parents
+    )]
     families = {}
     for row in visible:
         families.setdefault(row["parent_code"] or row["code"], []).append(row)

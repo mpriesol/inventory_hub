@@ -149,7 +149,7 @@ export function AtomerOrderExportsPanel({ admin, receiptRunId, configure = false
     {error && <p role="alert" className="atomer-error">{label(error)}</p>}
     {notice && <p role="status">{label(notice)}</p>}
     {settings && <>
-      <p>{label(settings.enabled ? 'dailyOn' : 'dailyOff')}{settings.enabled && settings.next_run_at && ' · ' + label('next', { date: date(settings.next_run_at) })}</p>
+      {!receiptRunId && <p>{label(settings.enabled ? 'dailyOn' : 'dailyOff')}{settings.enabled && settings.next_run_at && ' · ' + label('next', { date: date(settings.next_run_at) })}</p>}
       {settings.checkpoint_at && <p className="atomer-muted">{label('checkpoint', { date: date(settings.checkpoint_at) })}</p>}
       {!settings.credentials_configured && <p className="atomer-notice">{label(admin ? 'missingAdmin' : 'missingOperator')}</p>}
       {pause && <div className="atomer-notice atomer-actions">

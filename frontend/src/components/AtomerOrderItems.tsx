@@ -9,7 +9,8 @@ export function AtomerOrderItems({ runId, compare }: { runId: string; compare: b
   const { t } = useTranslation();
   const canBill = !hubUser() || hubUser()?.role === 'admin';
   const label = (name: string, values = {}) => t('atomerOrders.' + name, values);
-  const [input, setInput] = useState(''), [query, setQuery] = useState({ code: '', offset: 0 });
+  const [input, setInput] = useState(''), [orderNumber, setOrderNumber] = useState('');
+  const [query, setQuery] = useState({ code: '', orderNumber: '', offset: 0 });
   const [page, setPage] = useState<OrderReviewPage | null>(null), [comparison, setComparison] = useState<OrderComparison | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -17,14 +18,16 @@ export function AtomerOrderItems({ runId, compare }: { runId: string; compare: b
     setError(''); setPage(null); setComparison(null);
     const request = compare
       ? readOrderComparison(runId, query.offset, controller.signal).then(result => { if (!controller.signal.aborted) setComparison(result); })
-      : readOrderItems(runId, query.offset, query.code, controller.signal).then(result => { if (!controller.signal.aborted) setPage(result); });
+      : readOrderItems(runId, query.offset, query.code, controller.signal, query.orderNumber).then(result => { if (!controller.signal.aborted) setPage(result); });
     request.catch(failure => { if (!controller.signal.aborted) setError((failure as { code?: string })?.code || 'failed'); });
     return () => controller.abort();
   }, [runId, compare, query]);
   const total = comparison?.total ?? page?.matched_total ?? 0;
   const result = comparison || page;
   return <div data-testid={compare ? 'atomer-order-comparison' : 'atomer-order-items'}>
-    {!compare && <form className="atomer-fields" onSubmit={event => { event.preventDefault(); setQuery({ code: input.trim(), offset: 0 }); }}>
+    {!compare && <form className="atomer-fields" onSubmit={event => { event.preventDefault(); setQuery({ code: input.trim(), orderNumber: orderNumber.trim(), offset: 0 }); }}>
+      <label>{label('orderNumber')}<input type="search" value={orderNumber} maxLength={100} data-testid="atomer-order-number-filter"
+        onChange={event => setOrderNumber(event.target.value)} /></label>
       <label>{label('exactCode')}<input type="search" value={input} maxLength={100} data-testid="atomer-order-filter"
         onChange={event => setInput(event.target.value)} /></label>
       <Button type="submit" variant="secondary" size="sm" data-testid="atomer-order-search">{label('findItems')}</Button>
@@ -55,7 +58,8 @@ export function AtomerOrderItems({ runId, compare }: { runId: string; compare: b
               <td>{item.code || '–'}</td><td>{item.ean || '–'}</td><td>{item.quantity ?? '–'}</td>
             </tr>)}</tbody>
           </table></div>
-        </> : <p>{label(query.code ? 'noMatch' : 'noItems')}</p>}
+        </> : <p>{query.orderNumber && !query.code ? label('orderMissingFromExport', { number: query.orderNumber })
+          : label(query.code ? 'noMatch' : 'noItems')}</p>}
       </>}
     {result && total > result.limit && <div className="atomer-pagination">
       <Button variant="secondary" size="sm" disabled={result.offset === 0} onClick={() => setQuery({ ...query, offset: Math.max(0, result.offset - result.limit) })}>{t('atomerAvailability.previous')}</Button>

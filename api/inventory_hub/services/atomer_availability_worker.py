@@ -29,11 +29,16 @@ async def process(identifier):
             needs_source = True
         else:
             return
+        uses_saved_source = bool(run.document.get("source_origin_run_id"))
         setting = await db.get(Settings, 1, with_for_update=True)
         if setting:
             setting.last_started_at = service.now()
     try:
-        if needs_source:
+        if needs_source and uses_saved_source:
+            async with get_session_context() as db:
+                run = await db.get(Run, identifier, with_for_update=True)
+                await service.prepare_from_saved(db, run)
+        elif needs_source:
             cfg = service.source_config()
             started = service.now()
             source_hash = service.digest(cfg)

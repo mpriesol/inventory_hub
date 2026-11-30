@@ -68,7 +68,7 @@ def order_rows(order):
         yield row
 
 
-def page_from_original(content, expected_count, codes, offset, limit):
+def page_from_original(content, expected_count, codes, offset, limit, *, order_number=None):
     try:
         root = atomer_orders.parse_order_xml(content)
     except atomer_orders.AtomerOrderSourceError:
@@ -83,7 +83,7 @@ def page_from_original(content, expected_count, codes, offset, limit):
                 issue_count += 1
                 if any(issue != 'repeated_code' for issue in row['issues']):
                     complete = False
-            if codes and row['code'] not in codes:
+            if (codes and row['code'] not in codes) or (order_number and row['order_number'] != order_number):
                 continue
             if offset <= matched_total < offset + limit:
                 items.append(row)
@@ -92,7 +92,7 @@ def page_from_original(content, expected_count, codes, offset, limit):
                 issue_count=issue_count, complete=complete)
 
 
-async def page(db, run_id, *, codes, offset, limit):
+async def page(db, run_id, *, codes, offset, limit, order_number=None):
     run = await exports.get_run(db, run_id)
     if run['status'] != 'completed':
         raise exports.OrderExportError('atomer_orders_items_not_ready', 409)
@@ -101,5 +101,6 @@ async def page(db, run_id, *, codes, offset, limit):
         result = dict(items=[], source_total=0, matched_total=0, issue_count=0, complete=True)
     else:
         content, _, digest = await exports.download(db, run_id)
-        result = await asyncio.to_thread(page_from_original, content, run['order_count'], set(codes), offset, limit)
+        result = await asyncio.to_thread(page_from_original, content, run['order_count'], set(codes), offset, limit,
+                                         order_number=order_number)
     return {'run_id': run_id, 'source_sha256': digest, 'offset': offset, 'limit': limit, **result}

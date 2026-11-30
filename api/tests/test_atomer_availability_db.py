@@ -353,7 +353,16 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await conn.close()
         await self.configure()
 
-        async def receive(qty):
+        @asynccontextmanager
+        async def context():
+            async with self.sessions.begin() as db:
+                yield db
+
+        ean = "5901234123457"
+        async with self.sessions.begin() as db:
+            db.add(ProductIdentifier(product_id=self.product_id, identifier_type=IdentifierType.ean, value=ean))
+
+        async def receive(qty, saved=False):
             async with self.sessions() as db:
                 batch = await mixed_receiving.create(db, BatchCreate(request_id=uuid4(), warehouse_code="receipt-test"))
                 batch_id = batch["id"]
@@ -362,24 +371,36 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
                     unit_cost="10", cost_status="known", confirmed_without_invoice=True))
                 await mixed_receiving.finalize(db, batch_id, BatchFinalize(request_id=uuid4(),
                     preview_hash=scan["summary"]["preview_hash"], confirmed=True))
-                request = RunInput(request_id=uuid4(), receiving_batch_id=batch_id)
+                request = RunInput(request_id=uuid4(), receiving_batch_id=batch_id, use_saved_source=saved)
                 with patch("inventory_hub.services.atomer_order_exports.enqueue_for_receipt_if_enabled") as check:
                     run_id = (await service.enqueue(db, request, actor="user:8"))["id"]
                     replay = await service.enqueue(db, request, actor="user:8")
                     self.assertEqual(replay["id"], run_id)
-                    check.assert_awaited_once_with(db, receipt_run_id=run_id, actor="user:8")
-                run = await db.get(Run, run_id)
-                await service.prepare(db, run, {"export_url": buyers(
-                    {"PRODUCT_ID": "PARENT-001"},
-                    {"PRODUCT_ID": "RECEIPT-A", "PARENT_ID": "PARENT-001", "AVAILABILITY": "SKLADOM",
-                     "COUNT_ON_STOCK": "999"})}, service.now(), service.digest(service.source_config()))
+                    if saved:
+                        check.assert_not_awaited()
+                    else:
+                        check.assert_awaited_once_with(db, receipt_run_id=run_id, actor="user:8")
+                if not saved:
+                    run = await db.get(Run, run_id)
+                    await service.prepare(db, run, {"export_url": buyers(
+                        {"PRODUCT_ID": "PARENT-001"},
+                        {"PRODUCT_ID": "XTREK-A", "PARENT_ID": "PARENT-001", "EAN": ean,
+                         "AVAILABILITY": "SKLADOM", "COUNT_ON_STOCK": "999"})},
+                        service.now(), service.digest(service.source_config()))
                 await db.commit()
-                return await service.get_run(db, run_id)
+            if saved:
+                with patch.object(worker, "get_session_context", context), patch.object(service, "fetch_source") as fetch:
+                    await worker.process(run_id)
+                    await worker.process(run_id)
+                    fetch.assert_not_called()
+            async with self.sessions() as db:
+                return await service.get_run(db, run_id, view="receipt")
 
         first = await receive(3)
         async with self.sessions() as db:
             self.assertEqual(first["summary"]["quantity_exportable"], 1)
             self.assertEqual(first["summary"]["changed"], 0)
+            self.assertEqual([row["code"] for row in first["rows"]], ["XTREK-A"])
             request = ReceiptQuantityInput(expected_revision=first["revision"], orders_reconciled=True, sales_paused=True)
             with self.assertRaisesRegex(service.ExportError, "confirmation_required"):
                 await service.receipt_quantities(db, first["id"], request.model_copy(update={"orders_reconciled": False}))
@@ -387,7 +408,7 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(hashlib.sha256(output).hexdigest(), checksum)
             self.assertIn(first["receiving_batch_id"], filename)
             self.assertEqual(list(csv.reader(io.StringIO(output.decode("utf-8-sig")), delimiter=";")), [
-                ["Katalógové číslo", "Katalógové číslo rodiča", "Počet kusov"], ["RECEIPT-A", "PARENT-001", "3"]])
+                ["Katalógové číslo", "Katalógové číslo rodiča", "Počet kusov"], ["XTREK-A", "PARENT-001", "3"]])
             self.assertEqual((await service.receipt_quantities(db, first["id"], request))[0], output)
             balance = await db.scalar(select(StockBalance).where(StockBalance.product_id == self.product_id))
             balance.qty_reserved += D(1)
@@ -396,14 +417,17 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(service.ExportError, "stock_changed"):
                 await service.receipt_quantities(db, first["id"], request)
 
-        second = await receive(2)
+        second = await receive(2, saved=True)
+        self.assertTrue(second["uses_saved_source"])
+        self.assertEqual(second["source_fetched_at"], first["source_fetched_at"])
         async with self.sessions() as db:
+            self.assertEqual((await service.options(db))["saved_source_at"], first["source_fetched_at"])
             request = request.model_copy(update={"expected_revision": second["revision"]})
             output, _, _ = await service.receipt_quantities(db, second["id"], request)
             self.assertEqual(list(csv.reader(io.StringIO(output.decode("utf-8-sig")), delimiter=";"))[1],
-                             ["RECEIPT-A", "PARENT-001", "4"])
+                             ["XTREK-A", "PARENT-001", "4"])
             await service.edit(db, second["id"], EditInput(request_id=uuid4(), expected_revision=second["revision"],
-                selection={"codes": ["RECEIPT-A"]}, changes={"include_in_export": False}))
+                selection={"codes": ["XTREK-A"]}, changes={"include_in_export": False}))
             with self.assertRaisesRegex(service.ExportError, "preview_changed"):
                 await service.receipt_quantities(db, second["id"], request)
             with self.assertRaisesRegex(service.ExportError, "quantities_unavailable"):

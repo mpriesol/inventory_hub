@@ -43,9 +43,10 @@ export interface OrderReviewPage {
   run_id: string; source_sha256: string | null; source_total: number; matched_total: number;
   issue_count: number; complete: boolean; offset: number; limit: number; items: OrderReviewItem[];
 }
-export async function readOrderItems(id: string, offset: number, code: string, signal: AbortSignal) {
+export async function readOrderItems(id: string, offset: number, code: string, signal: AbortSignal, orderNumber = '') {
   const params = new URLSearchParams({ offset: String(offset), limit: '50' });
   if (code) params.append('code', code);
+  if (orderNumber) params.set('order_number', orderNumber);
   const page = await hubRequest<OrderReviewPage>(base + '/runs/' + encodeURIComponent(id) + '/items?' + params, undefined, signal);
   if (page.run_id !== id || page.offset !== offset || !Array.isArray(page.items)) throw new Error('Invalid order review page');
   return page;
