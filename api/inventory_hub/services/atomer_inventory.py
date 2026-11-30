@@ -8,7 +8,7 @@ import hashlib
 from uuid import uuid5
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import String, and_, any_, cast, func, or_, select, text
+from sqlalchemy import String, and_, any_, cast, func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from inventory_hub.atomer_availability_models import AtomerAvailabilityRun
@@ -99,11 +99,11 @@ def export_brand(name):
     return brand.strip().casefold() if separator and title.strip() else ''
 
 
-async def catalogue_matches(db, source_rows, brand):
-    if not brand:
-        return {}, set()
+async def catalogue_matches(db, source_rows, brand, all_linked):
+    if not brand and not all_linked:
+        return {}, set(), set()
     codes = sorted({r['code'] for r in source_rows if r['code'] and not r['source_issue']
-                    and export_brand(r['name']) == brand})
+                    and (all_linked or export_brand(r['name']) == brand)})
     direct, canonical = {}, {}
     for start in range(0, len(codes), 500):
         wanted = set(codes[start:start + 500])
@@ -118,8 +118,10 @@ async def catalogue_matches(db, source_rows, brand):
                     matches[code] = product_id if code not in matches and external_code and not shared else None
     # An exact catalogue code takes precedence. The shared resolver checks it
     # against the canonical SKU; duplicate catalogue owners supply no proof.
-    matches = {code: product_id for code, product_id in (canonical | direct).items() if product_id is not None}
-    return matches, set(direct)
+    owners = canonical | direct
+    matches = {code: product_id for code, product_id in owners.items() if product_id is not None}
+    ambiguous = {code for code, product_id in owners.items() if product_id is None}
+    return matches, set(direct), ambiguous
 
 
 async def catalogue_parents(db, codes):
@@ -188,19 +190,24 @@ async def resolve_catalogue_variants(db, identities, codes):
     return matches, products
 
 
-async def project(db, source_rows, supplier, warehouse, profile, source_at):
-    allowed_brand = (profile.brand or '').strip().casefold()
-    catalogue, existing_shop_codes = await catalogue_matches(db, source_rows, allowed_brand)
-    identities = {r['code']: RemoteIdentity(0, code=r['code'], supplier_id=supplier.id, supplier_sku=r['code'],
-                                          expected_product_id=catalogue.get(r['code']))
-                  for r in source_rows if r['code']}
+async def project(db, source_rows, supplier, warehouse, profile, source_at, *, all_linked=False):
+    profile_brand = (profile.brand or '').strip().casefold()
+    allowed_brand = '' if all_linked else profile_brand
+    catalogue, existing_shop_codes, ambiguous = await catalogue_matches(db, source_rows, allowed_brand, all_linked)
+    identities = {}
+    for raw in source_rows:
+        code = raw['code']
+        if code:
+            supplier_known = not all_linked or (profile_brand and export_brand(raw['name']) == profile_brand)
+            identities[code] = RemoteIdentity(0, code=code, expected_product_id=catalogue.get(code),
+                supplier_id=supplier.id if supplier_known else None, supplier_sku=code)
     index = await load_identity_index(db, 0, list(identities.values()), local=True)
     resolved = {key: index.resolve(identity) for key, identity in identities.items()}
     unresolved = {code for code, match in resolved.items() if match.status == 'unresolved'}
-    parents = await catalogue_parents(db, sorted(unresolved))
-    candidate_codes = unresolved - parents - existing_shop_codes if allowed_brand else set()
+    parents = await catalogue_parents(db, sorted(identities if all_linked else unresolved))
+    candidate_codes = unresolved - parents - existing_shop_codes if allowed_brand or all_linked else set()
     unlinked_variants = {r['code'] for r in source_rows if r['code'] in candidate_codes
-                         and not r['source_issue'] and export_brand(r['name']) == allowed_brand}
+                         and not r['source_issue'] and (all_linked or export_brand(r['name']) == allowed_brand)}
     extra_matches, extra_products = await resolve_catalogue_variants(db, identities, unlinked_variants)
     resolved.update(extra_matches)
     catalogue.update({code: match.product_id for code, match in extra_matches.items() if match.product_id})
@@ -209,7 +216,9 @@ async def project(db, source_rows, supplier, warehouse, profile, source_at):
     scope, configured_scope, balances = set(), set(), {}
     catalogue_ids = set(catalogue.values())
     membership = or_(Product.supplier_id == supplier.id, func.stock_sync_in_supplier_scope(supplier.code, Product.id))
-    if profile.brand:
+    if all_linked:
+        membership = true()
+    elif profile.brand:
         membership = or_(membership, func.lower(func.btrim(Product.brand)) == profile.brand.lower())
     other_supply = select(ProductSupplySource.id).join(SupplierProduct, SupplierProduct.id == ProductSupplySource.supplier_product_id).where(
         ProductSupplySource.product_id == Product.id, ProductSupplySource.is_active.is_(True),
@@ -237,6 +246,10 @@ async def project(db, source_rows, supplier, warehouse, profile, source_at):
                'hub_quantity': None, 'reserved': None, 'quarantined': None, 'signature': None}
         resolution = resolved.get(row['code'])
         pid = resolution.product_id if resolution else None
+        if all_linked and (row['code'] in ambiguous or row['code'] in parents):
+            row['reason'] = row['reason'] or ('identity_conflict' if row['code'] in ambiguous else 'variant_required')
+            rows.append(row)
+            continue
         if not row['reason'] and not pid:
             brand = export_brand(row['name'])
             if resolution and resolution.status == 'conflict':
@@ -279,7 +292,8 @@ def summary(run):
     document = run.document
     result = list(item for part in run.results.values() for item in part['items'])
     return dict(id=str(run.id), supplier_code=document['supplier_code'], source_warehouse=document['source_warehouse'],
-                warehouse_code=document['warehouse_code'], source_at=run.source_at.isoformat(),
+                warehouse_code=document['warehouse_code'], scope=document.get('scope', 'supplier'),
+                source_run_id=document.get('source_run_id'), source_at=run.source_at.isoformat(),
                 source_sha256=run.source_sha256, created_at=run.created_at.isoformat(), preview_hash=run.preview_hash,
                 parts=document['parts'], counts=document['counts'], completed_parts=sorted(map(int, run.results)),
                 adopted=sum(r['status'] == 'adopted' for r in result),
@@ -295,18 +309,48 @@ async def prepare(db, request_id, supplier_code, source_at, raw, actor):
                      {'key': int(fifo.digest(['atomer-inventory', str(request_id)])[:15], 16)})
     previous = await db.get(Run, request_id)
     if previous:
-        if (previous.document['supplier_code'], previous.source_at, previous.source_sha256) != (supplier_code, source_at, sha):
+        if (previous.document.get('source_run_id') or (previous.document['supplier_code'], previous.source_at,
+                previous.source_sha256) != (supplier_code, source_at, sha)):
             raise InventoryError('atomer_inventory_request_conflict')
         return summary(previous)
     supplier, warehouse, profile = await active_profile(db, supplier_code)
     source_rows, other = await asyncio.to_thread(parse, raw, profile.source_warehouse)
-    rows = await project(db, source_rows, supplier, warehouse, profile, source_at)
+    return await create_preview(db, request_id, supplier, warehouse, profile, source_at, sha, source_rows, other, actor)
+
+
+async def all_linked_preview(db, source_id, actor):
+    # Reuse the original normalized file rows, including those outside the supplier profile.
+    source = await find_run(db, source_id, lock=True)
+    if source.document.get('scope') == 'all_linked':
+        return summary(source)
+    run_id = uuid5(source.id, 'all-linked')
+    previous = await db.get(Run, run_id)
+    if previous:
+        if previous.document.get('source_run_id') != str(source.id) or previous.source_sha256 != source.source_sha256:
+            raise InventoryError('atomer_inventory_request_conflict')
+        return summary(previous)
+    if source.source_at + MAX_AGE <= fifo.now():
+        raise InventoryError('atomer_inventory_source_timestamp')
+    supplier, warehouse, profile = await active_profile(db, source.document['supplier_code'])
+    if (warehouse.id != source.warehouse_id or profile.source_warehouse != source.document['source_warehouse']
+            or profile.revision != source.profile_revision or fifo.digest(source.document) != source.preview_hash):
+        raise InventoryError('atomer_inventory_profile_changed')
+    fields = ('line', 'code', 'name', 'unit', 'source_quantity', 'quantity', 'source_issue')
+    source_rows = [{key: row[key] for key in fields} for row in source.document['rows']]
+    return await create_preview(db, run_id, supplier, warehouse, profile, source.source_at, source.source_sha256,
+                                source_rows, source.document['counts']['other_warehouses'], actor, source_id=source.id)
+
+
+async def create_preview(db, request_id, supplier, warehouse, profile, source_at, sha, source_rows, other, actor, *, source_id=None):
+    rows = await project(db, source_rows, supplier, warehouse, profile, source_at, all_linked=source_id is not None)
     counts = dict(Counter(row['status'] for row in rows))
     counts['other_warehouses'] = other
     counts['negative_to_zero'] = sum(bool(r['product_id'] and r['source_quantity'] and
                                          r['source_quantity'].startswith('-') and r['quantity'] == '0') for r in rows)
     document = dict(supplier_code=supplier.code, warehouse_code=warehouse.code, source_warehouse=profile.source_warehouse,
                     rows=rows, counts=counts, parts=(counts.get('ready', 0) + PART_SIZE - 1) // PART_SIZE)
+    if source_id:
+        document.update(scope='all_linked', source_run_id=str(source_id))
     run = Run(id=request_id, supplier_id=supplier.id, warehouse_id=warehouse.id, source_at=source_at, source_sha256=sha,
               profile_revision=profile.revision, document=document, preview_hash=fifo.digest(document), results={},
               created_at=fifo.now(), actor=actor)
@@ -373,7 +417,8 @@ async def adopt(db, identifier, payload, actor):
     if not profile or not profile.enabled or profile.revision != run.profile_revision or warehouse.id != run.warehouse_id:
         raise InventoryError('atomer_inventory_profile_changed')
     await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': IDENTITY_WRITE_LOCK})
-    resolved = await project(db, run.document['rows'], supplier, warehouse, profile, run.source_at)
+    resolved = await project(db, run.document['rows'], supplier, warehouse, profile, run.source_at,
+                             all_linked=run.document.get('scope') == 'all_linked')
     fresh = {r['line']: r for r in resolved}
     ready = [row for row in run.document['rows'] if row['status'] == 'ready']
     partition = ready[payload.part * PART_SIZE:(payload.part + 1) * PART_SIZE]

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { accessRevision } from '../api/access';
-import { inventoryAdopt, inventoryLatest, inventoryOptions, inventoryPage, inventoryPrepare, inventoryProfile,
+import { inventoryAdopt, inventoryAllLinked, inventoryLatest, inventoryOptions, inventoryPage, inventoryPrepare, inventoryProfile,
   type InventoryOptions, type InventoryPage, type InventoryProfileInput, type InventoryRun, type InventoryView } from '../api/atomerInventory';
 import { StockCardLink } from './product/StockCardLink';
 import { Button } from './ui/Button.new';
@@ -138,6 +138,14 @@ export function AtomerInventoryPanel({ admin, settings = false }: { admin: boole
       {settings && <AtomerWarehouseAutomation settings supplier={supplier} admin={admin} />}
       {!settings && step === 3 && result && <>
         <p>{result.source_warehouse} · {new Date(result.source_at).toLocaleString(i18n.language, { timeZone: 'Europe/Bratislava' })}</p>
+        <p><strong>{result.scope === 'all_linked' ? label('allLinkedScope') : profile?.supplier_name}</strong></p>
+        {admin && profile?.enabled && !result.expired && result.scope !== 'all_linked' && <Button variant="secondary"
+          data-testid="atomer-inventory-all-linked" disabled={busy} onClick={() => void perform(async current => {
+            const next = await inventoryAllLinked(result.id);
+            const page = await inventoryPage(next.id, 'scope', 0);
+            if (current()) { setResult(page); setView('scope'); setConfirmed(false); }
+          })}>{label('compareAllLinked')}</Button>}
+        {result.scope === 'all_linked' && <p>{label('allLinkedHelp')}</p>}
         <dl className="atomer-counts">{['ready', 'unchanged', 'blocked', 'outside_scope', 'other_warehouses', 'negative_to_zero', 'adopted', 'rejected'].map(key =>
           <div key={key}><dt>{label(key)}</dt><dd>{key === 'adopted' || key === 'rejected' ? result[key] : result.counts[key] || 0}</dd></div>)}</dl>
         {result.expired && <p className="atomer-notice">{label('expired')}</p>}
@@ -162,6 +170,6 @@ export function AtomerInventoryPanel({ admin, settings = false }: { admin: boole
           <Button variant="secondary" size="sm" disabled={busy || result.offset + result.limit >= result.total} onClick={() => show(result, view, result.offset + result.limit)}>{t('atomerAvailability.next')}</Button>
         </div>
       </>}
-    {profile && !settings && <AtomerWarehouseAutomation key={supplier} supplier={supplier} admin={admin} baseline={result?.id} />}
+    {profile && !settings && <AtomerWarehouseAutomation key={supplier} supplier={supplier} admin={admin} baseline={result?.source_run_id || result?.id} />}
   </section>;
 }

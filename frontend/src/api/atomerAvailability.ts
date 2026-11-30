@@ -21,13 +21,15 @@ export interface AtomerAvailabilityRun {
   completed_at: string | null; error: string | null; download_available: boolean;
   receiving_batch_id?: string | null; warehouse_code?: string;
   summary: { total: number; changed: number; blocked: number; unmatched: number; exportable?: number;
-    unconfirmed?: number; quantity_exportable?: number; quantity_blocked?: number; quantity_excluded?: number };
+    unconfirmed?: number; pending_products?: number; pending_linked?: number; pending_availability?: number; pending_visibility?: number; pending_unknown?: number;
+    quantity_exportable?: number; quantity_blocked?: number; quantity_excluded?: number };
   warnings?: string[];
   coverage?: { kind: 'buyers_only' | 'admin_partial' | 'admin_complete'; hidden_rows: number; missing_parents: number; source_blocked_rows?: number; admin_source_at?: string | null };
   missing_products?: { id: number; sku: string; name: string }[];
 }
 export interface AtomerAvailabilityRow {
   code: string; parent_code: string | null; name: string; image: string | null;
+  unconfirmed_fields?: { availability?: string; visibility?: boolean };
   unconfirmed_export_at?: string; kind: 'parent' | 'variant' | 'standalone'; product_id: number | null; sku: string | null;
   parent_name?: string | null; parent_image?: string | null; parent_visibility?: boolean | null;
   current_visibility: boolean | null; current_availability: string;
@@ -38,7 +40,7 @@ export interface AtomerAvailabilityRow {
   supplier_status?: string | null; supplier_reason?: string | null; supplier_source?: string | null; warnings?: string[];
   availability_override?: { label?: string; visible?: boolean; source?: string; updated_at?: string; actor?: string } | null;
 }
-export type AtomerAvailabilityView = 'all' | 'changes' | 'issues' | 'unconfirmed';
+export type AtomerAvailabilityView = 'all' | 'changes' | 'issues' | 'unconfirmed' | 'source_issues' | 'supplier_issues';
 export interface AtomerAvailabilityFilter {
   view: AtomerAvailabilityView; search?: string; kind?: 'all' | 'parent' | 'variant' | 'standalone';
   status?: 'all' | AtomerAvailabilityRow['status']; visibility?: 'all' | 'visible' | 'hidden' | 'unknown';

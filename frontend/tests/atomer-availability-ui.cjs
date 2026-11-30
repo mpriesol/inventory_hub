@@ -43,7 +43,10 @@ const rows = [
 ];
 function editable(row) { return row.manualAllowed || !['unmatched', 'blocked'].includes(row.status); }
 function matches(row, filter) {
-  return (filter.view === 'all' || !filter.view || (filter.view === 'changes' ? row.status === 'changed' : ['blocked', 'unmatched'].includes(row.status)))
+  const byView = { changes: row.status === 'changed', issues: ['blocked', 'unmatched'].includes(row.status) || !!row.warnings?.length,
+    unconfirmed: !!row.unconfirmed_export_at, source_issues: row.reasons.some(r => r.startsWith('source_')),
+    supplier_issues: !!row.warnings?.includes('supplier_evidence_unknown') };
+  return (filter.view === 'all' || !filter.view || byView[filter.view])
     && (!filter.search || [row.name, row.code, row.sku].join(' ').toLowerCase().includes(filter.search.toLowerCase()))
     && (!filter.kind || filter.kind === 'all' || row.kind === filter.kind)
     && (!filter.status || filter.status === 'all' || row.status === filter.status)
@@ -129,6 +132,7 @@ const invoiceStock = {
 };
 const latestPageRead = () => calls.filter(call => call.method === 'GET' && call.path.includes('offset=')).at(-1)?.path || '';
 const postedParts = [];
+const allStock = { ...invoiceStock, id: 'ccc11212-1212-4212-8212-121212121212', scope: 'all_linked', source_run_id: invoiceStock.id };
 const deliveryReports = new Map();
 const warehouseStatus = { configured: true, revision: 2, enabled: true, counts: { outbound_uncertain: 1 }, events: [] };
 let switchedToHub = false;
@@ -149,6 +153,8 @@ global.fetch = async (path, init = {}) => {
     if (path.endsWith('/options')) return response({ warehouses: options.warehouses, profiles: [{ supplier_code: 'fixture',
       supplier_name: 'Fixture supplier', warehouse_code: 'main', source_warehouse: 'Fixture inventory', brand: null, enabled: true, revision: 1 }] });
     if (path.includes('/latest?')) return response(invoiceStock);
+    if (path.endsWith('/all-linked')) { assert.equal(init.method, 'POST'); return response(allStock); }
+    if (path.includes(allStock.id)) return response(allStock);
     if (path.endsWith('/adopt')) {
       assert.deepEqual(body, { preview_hash: invoiceStock.preview_hash, part: postedParts.length, confirmed: true });
       postedParts.push(body.part); invoiceStock.completed_parts.push(body.part); invoiceStock.adopted += body.part ? 1 : 50;
@@ -503,6 +509,27 @@ async function input(id, value) { await act(async () => { const target = require
   assert(switchedToHub);
   assert.equal(required('atomer-warehouse-mode').textContent, i18n.t('atomerWarehouse.hubOnly'));
   assert(!find('atomer-warehouse-disable'));
+  await click('atomer-inventory-all-linked');
+  assert(document.querySelector('#warehouse').textContent.includes(i18n.t('atomerInventory.allLinkedScope')));
+  assert.deepEqual(postedParts, [0, 1], 'A warehouse-wide comparison never posts stock on its own');
+  const review = ready('fff11111-1111-4111-8111-111111111111');
+  review.summary = {...review.summary, unconfirmed:1, pending_products:1, pending_linked:1, pending_availability:1, pending_visibility:0};
+  review.rows = [rows[0], {...rows[1], current_availability:'overíme', proposed_availability:'do 5 dní',
+    unconfirmed_export_at:'2026-11-15T12:00:00Z', unconfirmed_fields:{availability:'SKLADOM'}},
+    {...rows[2], code:'BAD-CODE', reasons:['source_duplicate_code']},
+    {...rows[2], code:'FEED', reasons:[], warnings:['supplier_evidence_unknown']}];
+  review.coverage.source_blocked_rows = 1; review.warnings = ['supplier_evidence_unknown']; runs.unshift(review);
+  await render('transfer-evidence','/xtrek/availability?run='+review.id);
+  const noticeClick = async level => act(async () => { document.querySelector('.atomer-review-message.'+level+' button').click(); await tick(); });
+  await noticeClick('pending');
+  assert.equal(required('atomer-view').value,'unconfirmed');
+  assert(required('atomer-row-VARIANT-M').textContent.includes('overíme → SKLADOM'), 'Shows the previous CSV target even after a draft edit');
+  assert(required('atomer-row-VARIANT-M').textContent.includes(i18n.t('xtrek.linkedCard',{id:rows[1].product_id})));
+  assert(required('atomer-row-PARENT').textContent.includes(i18n.t('xtrek.groupVariants')));
+  await click('atomer-check-import-VARIANT-M'); assert(document.querySelector('dialog')?.textContent.includes('Import'));
+  await act(async () => { document.querySelector('dialog button').click(); await tick(); });
+  await noticeClick('block'); assert.equal(required('atomer-view').value,'source_issues'); assert(find('atomer-row-BAD-CODE')); assert(!find('atomer-row-FEED'));
+  await noticeClick('info'); assert.equal(required('atomer-view').value,'supplier_issues'); assert(find('atomer-row-FEED')); assert(!find('atomer-row-BAD-CODE'));
   await act(async () => { setHubUser({ id: 20, username: 'operator', display_name: 'Operator', role: 'operator', active: true }); await tick(); });
   await render('staff-catalog', '/xtrek/availability?run='+manual.id);
   await openCatalog();

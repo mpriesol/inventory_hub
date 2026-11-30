@@ -142,6 +142,32 @@ class AtomerAvailabilityDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 else None
             )
 
+    async def test_legacy_preview_explains_real_csv_fields_and_filters_each_issue(self):
+        await self.stock()
+        prior = await self.ready()
+        current = await self.ready()
+        async with self.sessions() as db:
+            old, run = await db.get(Run, prior['id']), await db.get(Run, current['id'])
+            row = next(r for r in run.document['rows'] if r.get('product_id') == self.product_id)
+            exported_at = run.source_fetched_at - timedelta(minutes=10)
+            old.status, old.completed_at, old.export_hash = 'exported', exported_at, 'd' * 64
+            exported = dict(row, current_visibility=True, proposed_visibility=False,
+                            current_availability='overíme', proposed_availability='SKLADOM', status='changed', reasons=[])
+            old.document = {**old.document, 'rows': [exported]}
+            saved = dict(exported, proposed_availability='do 5 dní', current_visibility=False,
+                         unconfirmed_export_at=exported_at.isoformat())
+            run.document = {**run.document, 'delivery_check': 1, 'rows': [
+                saved, dict(exported, code='BROKEN', status='blocked', reasons=['source_duplicate_code']),
+                dict(exported, code='FEED', status='unchanged', warnings=['supplier_evidence_unknown']),
+            ]}
+            await db.commit()
+            page = await service.get_run(db, run.id, view='unconfirmed')
+            self.assertEqual(page['rows'][0]['unconfirmed_fields'], {'availability': 'SKLADOM'})
+            self.assertEqual((page['summary']['pending_linked'], page['summary']['pending_visibility']), (1, 0))
+            for view, code in [('source_issues', 'BROKEN'), ('supplier_issues', 'FEED')]:
+                page = await service.get_run(db, run.id, view=view)
+                self.assertEqual([r['code'] for r in page['rows'] if r['matches_filter']], [code])
+
     async def test_audited_zero_does_not_publish_unexplained_positive_or_override_quantity(self):
         from inventory_hub.services import stock_adjustments, availability_catalog
         from inventory_hub.stock_adjustment_types import StockAdjustmentApply, StockAdjustmentPreview

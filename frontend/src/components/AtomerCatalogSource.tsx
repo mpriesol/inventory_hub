@@ -64,7 +64,9 @@ export function AtomerCatalogSource({ canUpload, disabled, onSaved, withPreview,
   </section>;
 }
 
-export function AtomerCatalogDialog({ close, ...props }: Props & { close: () => void }) {
+export function AtomerDialog({ title, close, children, closeTestId }: {
+  title: string; close: () => void; children: React.ReactNode; closeTestId?: string;
+}) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -78,9 +80,16 @@ export function AtomerCatalogDialog({ close, ...props }: Props & { close: () => 
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
   }, []);
-  return <dialog ref={dialog} aria-labelledby="xtrek-catalog-title" className="xtrek-catalog-dialog" onCancel={close}>
-    <div className="atomer-heading"><h2 id="xtrek-catalog-title">{t('xtrek.catalogTitle')}</h2>
-      <Button type="button" variant="ghost" data-testid="atomer-close-catalog" onClick={close}>{t('common.close')}</Button></div>
-    <AtomerCatalogSource {...props} />
+  return <dialog ref={dialog} aria-label={title} className="xtrek-catalog-dialog" onCancel={close}>
+    <div className="atomer-heading"><h2>{title}</h2>
+      <Button type="button" variant="ghost" data-testid={closeTestId} onClick={close}>{t('common.close')}</Button></div>
+    {children}
   </dialog>;
+}
+
+export function AtomerCatalogDialog({ close, ...props }: Props & { close: () => void }) {
+  const { t } = useTranslation();
+  return <AtomerDialog title={t('xtrek.catalogTitle')} close={close} closeTestId="atomer-close-catalog">
+    <AtomerCatalogSource {...props} />
+  </AtomerDialog>;
 }

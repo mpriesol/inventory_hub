@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from inventory_hub.access import admin_access, operator_access
 from inventory_hub.database import get_session
 from inventory_hub.routers.stock_publication import NoStoreRoute
-from inventory_hub.atomer_availability_types import Configure, RunInput, ExportInput, EditInput, RowFilter, ReceiptQuantityInput, FeedAccessInput
+from inventory_hub.atomer_availability_types import Configure, RunInput, ExportInput, EditInput, RowFilter, ReviewView, ReceiptQuantityInput, FeedAccessInput
 from inventory_hub.services import atomer_availability as service, atomer_daily_feed as feed, xtrek_delivery as delivery
 
 router = APIRouter(
@@ -118,7 +118,7 @@ async def get_run(
     run_id: UUID,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
-    view: Literal["all", "changes", "issues", "unconfirmed"] = "all",
+    view: ReviewView = "all",
     search: Annotated[str, Query(max_length=255)] = "",
     kind: Literal["all", "parent", "variant", "standalone"] = "all",
     status: Literal["all", "changed", "unchanged", "context", "blocked", "unmatched"] = "all",

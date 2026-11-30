@@ -12,7 +12,7 @@ import { AtomerOrderExportsPanel } from '../components/AtomerOrderExportsPanel';
 import { XtrekDeliveryRun } from '../components/XtrekDelivery';
 import { AtomerAvailabilityEditor } from './AtomerAvailabilityEditor';
 import { StockCardLink } from '../components/product/StockCardLink';
-import { AtomerCatalogDialog } from '../components/AtomerCatalogSource';
+import { AtomerCatalogDialog, AtomerDialog } from '../components/AtomerCatalogSource';
 import { AtomerReviewNotices } from './AtomerReviewNotices';
 import './AtomerAvailabilityPage.css';
 
@@ -54,7 +54,7 @@ function ReceiptQuantities({ run, busy, showRows, download }: {
 
 export function AtomerAvailabilityPage() {
   const { t, i18n } = useTranslation(), [params, setParams] = useSearchParams();
-  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogOpen, setCatalogOpen] = useState(false), [importHelp, setImportHelp] = useState(false);
   const access = useSyncExternalStore(subscribeAccess, accessRevision, accessRevision);
   const batch = params.get('receiving_batch') || '', selectedId = params.get('run') || '';
   const invalidBatch = !!batch && !uuid.test(batch);
@@ -230,9 +230,23 @@ export function AtomerAvailabilityPage() {
       {run && <section className="atomer-panel" hidden={section !== 'preview'} data-testid="atomer-preview">
         <div className="atomer-heading"><h2>{t(run.status === 'exported' ? 'atomerAvailability.csvDetail' : 'atomerAvailability.editablePreview')}</h2><span className="atomer-status" data-testid="atomer-run-status">{t(`atomerAvailability.runStatus.${run.status === 'ready' && active(run) ? 'exporting' : run.status}`)}</span></div>
         <p className="atomer-muted">{t('atomerAvailability.sourceDate', { date: date(run.source_fetched_at) })}</p>
-        <AtomerReviewNotices run={run} showIssues={() => loadRows({view: 'issues'})} showPending={() => loadRows({view: 'unconfirmed'})}
+        <AtomerReviewNotices run={run} showRows={view => loadRows({view})}
           automatic={canFetchCatalog} canRefresh={canCreate}
           openSource={() => canFetchCatalog ? createPreview() : setCatalogOpen(true)} />
+        {importHelp && <AtomerDialog title={t('xtrek.checkImport')} close={() => setImportHelp(false)}>
+          <div className="xtrek-catalog-source">
+            <p>{t('xtrek.importPurpose')}</p>
+            <ol>
+              <li>{t('xtrek.importHistoryStep')} <button className="xtrek-row-edit" onClick={() => { setImportHelp(false); setSection('history'); }}>{t('atomerAvailability.history')}</button></li>
+              <li>{t('xtrek.importCheckStep')} <a href="https://help.atomer.com/e-shop/e-shop-import-synchro/univerzalny-importno-sychronizacny-modul/" target="_blank" rel="noopener noreferrer">{t('xtrek.importManual')}</a></li>
+              <li>{t('xtrek.importVerifyStep')} <Button size="sm" variant="secondary" disabled={!canCreate} onClick={() => {
+                setImportHelp(false);
+                if (options?.admin_source_configured || !options?.admin_upload) createPreview();
+                else setCatalogOpen(true);
+              }}>{t('xtrek.verifyAgain')}</Button></li>
+            </ol>
+          </div>
+        </AtomerDialog>}
         {catalogOpen && <AtomerCatalogDialog canUpload={canConfigure} disabled={!canCreate} configured={options?.admin_source_configured} withPreview
           close={() => setCatalogOpen(false)} onSaved={() => { setCatalogOpen(false); createPreview(); }} />}
         {!!run.missing_products?.length && <div className="atomer-notice" data-testid="atomer-missing-products"><strong>{t('atomerAvailability.missingProducts')}</strong><ul>{run.missing_products.map(product => <li key={product.id}><StockCardLink productId={product.id} sku={product.sku}>{product.sku} - {product.name}</StockCardLink></li>)}</ul></div>}
@@ -253,7 +267,8 @@ export function AtomerAvailabilityPage() {
             ...(overrides[row.code]?.visibility !== undefined ? { proposed_visibility: overrides[row.code].visibility! } : {}),
             ...(overrides[row.code]?.availability !== undefined ? { proposed_availability: overrides[row.code].availability! } : {}),
           })) }} query={query} canEdit={run.status === 'ready' && !active(run) && !busy && !pendingExport && !pendingEdit && !dirty}
-            busy={busy} canRead={!busy || readingRows.current} load={loadRows} edit={editPreview} />
+            busy={busy} canRead={!busy || readingRows.current} load={loadRows} edit={editPreview}
+            checkImport={() => setImportHelp(true)} checkSource={() => setCatalogOpen(true)} />
           <div className="atomer-actions"><span className="xtrek-effect">{t('xtrek.fileEffect')}</span>
             {run.status === 'ready' && !active(run) && <Button disabled={busy || run.view !== query.view || !!pendingEdit || (!!pendingExport && !exportRecovered) || !run.summary?.total || Object.values(overrides).some(value => value.availability !== undefined && !value.availability.trim())} onClick={exportPreview} data-testid="atomer-export">{t(pendingExport ? 'atomerAvailability.retryExport' : 'atomerAvailability.exportCsv')}</Button>}
             {run.download_available && <Button icon={<Download size={16} />} disabled={busy} onClick={() => operation(() => downloadAtomerAvailabilityRun(run.id), () => {})} data-testid="atomer-download">{t('atomerAvailability.download')}</Button>}
