@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { accessRevision } from '../api/access';
 import { inventoryAdopt, inventoryLatest, inventoryOptions, inventoryPage, inventoryPrepare, inventoryProfile,
@@ -13,7 +14,7 @@ const isoSourceTime = (name: string) => {
   return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}` : '';
 };
 
-export function AtomerInventoryPanel({ admin }: { admin: boolean }) {
+export function AtomerInventoryPanel({ admin, settings = false }: { admin: boolean; settings?: boolean }) {
   const { t, i18n } = useTranslation();
   const label = (key: string, values = {}) => t('atomerInventory.' + key, values);
   const [options, setOptions] = useState<InventoryOptions | null>(null);
@@ -25,6 +26,7 @@ export function AtomerInventoryPanel({ admin }: { admin: boolean }) {
   const [result, setResult] = useState<InventoryPage | null>(null);
   const [view, setView] = useState<InventoryView>('scope');
   const [confirmed, setConfirmed] = useState(false);
+  const [step, setStep] = useState(1);
   const profile = options?.profiles.find(p => p.supplier_code === supplier);
 
   async function perform(action: (current: () => boolean) => Promise<void>) {
@@ -44,9 +46,10 @@ export function AtomerInventoryPanel({ admin }: { admin: boolean }) {
       setDraft({ warehouse_code: chosen.warehouse_code || data.warehouses.find(w => w.is_default)?.code || '',
         source_warehouse: chosen.source_warehouse || '', brand: chosen.brand, enabled: chosen.enabled });
     }
+    if (settings) return;
     const latest = await inventoryLatest(code);
     const page = latest ? await inventoryPage(latest.id, 'scope', 0) : null;
-    if (current()) setResult(page);
+    if (current()) { setResult(page); setStep(page ? 3 : 1); }
   }
 
   function load() {
@@ -54,7 +57,7 @@ export function AtomerInventoryPanel({ admin }: { admin: boolean }) {
       const data = await inventoryOptions();
       if (!current()) return;
       setOptions(data);
-      const next = data.profiles.find(p => p.enabled)?.supplier_code;
+      const next = (data.profiles.find(p => p.enabled) || data.profiles[0])?.supplier_code;
       if (next) await loadProfile(current, data, next);
     });
   }
@@ -79,22 +82,23 @@ export function AtomerInventoryPanel({ admin }: { admin: boolean }) {
     });
   }
 
-  return <section className="atomer-panel" aria-label={label('title')}>
-    <details onToggle={event => { if (event.currentTarget.open && !options) load(); }}>
-      <summary data-testid="atomer-inventory-open">{label('title')}</summary>
-      <p>{label('help')}</p>
+  useEffect(load, []);
+  return <section id="warehouse" className="atomer-panel" aria-label={label('title')}>
+    <h2 data-testid="atomer-inventory-open">{t(settings ? 'atomerInventory.profile' : 'xtrek.adoptTitle')}</h2>
       {error && <p role="alert" className="atomer-error">{t(`atomerInventory.reason.${error}`, { defaultValue: label('failed') })}</p>}
       {busy && <p role="status">{label('loading')}</p>}
       {!options && !busy && <Button variant="secondary" onClick={load}>{t('atomerAvailability.refresh')}</Button>}
+      {!settings && options && <nav className="xtrek-tabs" aria-label={t('xtrek.adoptTitle')}>{['chooseProfile','selectFile','checkChanges'].map((key,i) =>
+        <button key={key} aria-current={step === i+1 ? 'step' : undefined} disabled={busy || i === 1 && (!admin || !profile?.enabled) || i === 2 && !result}
+          onClick={() => setStep(i+1)}>{i+1}. {t('xtrek.'+key)}</button>)}</nav>}
       {options && <fieldset disabled={busy}>
-        <div className="atomer-fields"><label>{label('supplier')}<select value={supplier} data-testid="atomer-inventory-supplier"
+        {(settings || step === 1) && <div className="atomer-fields"><label>{label('supplier')}<select value={supplier} data-testid="atomer-inventory-supplier"
           onChange={event => { const code = event.target.value; void perform(current => loadProfile(current, options, code)); }}>
           <option value="" disabled>{label('chooseSupplier')}</option>
           {options.profiles.map(p => <option key={p.supplier_code} value={p.supplier_code}>{p.supplier_name}</option>)}
-        </select></label></div>
-        {profile && <p>{label(profile.enabled ? 'profileEnabled' : 'profileDisabled')}</p>}
-        {admin && profile && draft && <details>
-          <summary>{label('profile')}</summary>
+        </select></label></div>}
+        {(settings || step === 1) && profile && <p>{label(profile.enabled ? 'profileEnabled' : 'profileDisabled')}</p>}
+        {settings && admin && profile && draft && <section>
           <form className="atomer-fields" onSubmit={event => { event.preventDefault(); void perform(async current => {
             const saved = await inventoryProfile(profile, draft);
             if (current()) setOptions({ ...options, profiles: options.profiles.map(p => p.supplier_code === supplier ? saved : p) });
@@ -111,14 +115,16 @@ export function AtomerInventoryPanel({ admin }: { admin: boolean }) {
               onChange={e => setDraft({ ...draft, enabled: e.target.checked })} />{label('enable')}</label>
             <Button type="submit" variant="secondary" data-testid="atomer-inventory-profile-save">{label('save')}</Button>
           </form>
-        </details>}
-        {admin && profile?.enabled && <form className="atomer-fields" onSubmit={event => { event.preventDefault();
+        </section>}
+        {!settings && step === 1 && profile && <p><Link to="/settings/connections/atomer#warehouse">{label('profile')}</Link></p>}
+        {!settings && step === 1 && admin && profile?.enabled && <Button onClick={() => setStep(2)}>{t('xtrek.selectFile')}</Button>}
+        {!settings && step === 2 && admin && profile?.enabled && <form className="atomer-fields" onSubmit={event => { event.preventDefault();
           if (!file || !sourceAt) return;
           void perform(async current => {
             if (!request.current) request.current = crypto.randomUUID();
             const run = await inventoryPrepare(file, supplier, sourceAt, request.current);
             const page = await inventoryPage(run.id, 'scope', 0);
-            if (current()) { setResult(page); setView('scope'); setConfirmed(false); }
+            if (current()) { setResult(page); setView('scope'); setConfirmed(false); setStep(3); }
           });
         }}>
           <label>{label('file')}<input type="file" required accept=".xlsx,.csv" data-testid="atomer-inventory-file" onChange={event => {
@@ -129,8 +135,8 @@ export function AtomerInventoryPanel({ admin }: { admin: boolean }) {
           <Button type="submit" variant="secondary" disabled={!file || !sourceAt}>{label('prepare')}</Button>
         </form>}
       </fieldset>}
-      {profile && <AtomerWarehouseAutomation key={supplier} supplier={supplier} admin={admin} baseline={result?.id} />}
-      {result && <>
+      {settings && <AtomerWarehouseAutomation settings supplier={supplier} admin={admin} />}
+      {!settings && step === 3 && result && <>
         <p>{result.source_warehouse} · {new Date(result.source_at).toLocaleString(i18n.language, { timeZone: 'Europe/Bratislava' })}</p>
         <dl className="atomer-counts">{['ready', 'unchanged', 'blocked', 'outside_scope', 'other_warehouses', 'negative_to_zero', 'adopted', 'rejected'].map(key =>
           <div key={key}><dt>{label(key)}</dt><dd>{key === 'adopted' || key === 'rejected' ? result[key] : result.counts[key] || 0}</dd></div>)}</dl>
@@ -138,14 +144,14 @@ export function AtomerInventoryPanel({ admin }: { admin: boolean }) {
         {admin && profile?.enabled && !result.expired && result.parts > result.completed_parts.length && <fieldset className="atomer-bulk" disabled={busy}>
           <legend>{label('adoptTitle')}</legend>
           <label className="atomer-check-label"><input type="checkbox" data-testid="atomer-inventory-confirm" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />{label('confirm')}</label>
-          <Button disabled={!confirmed} data-testid="atomer-inventory-adopt" onClick={() => adopt(result)}>{label('adopt')}</Button>
+          <small className="xtrek-effect">{t('xtrek.hubEffect')}</small><Button disabled={!confirmed} data-testid="atomer-inventory-adopt" onClick={() => adopt(result)}>{label('adopt')}</Button>
         </fieldset>}
         <div className="atomer-fields"><label>{label('view')}<select value={view} onChange={event => show(result, event.target.value as InventoryView, 0)} disabled={busy}>
           {views.map(v => <option key={v} value={v}>{label(v)}</option>)}</select></label></div>
         <div className="atomer-table-scroll"><table className="atomer-table"><thead><tr>
           {['code', 'hubCard', 'sourceQuantity', 'hubQuantity', 'targetQuantity', 'result'].map(key => <th key={key} scope="col">{label(key)}</th>)}
         </tr></thead><tbody>{result.items.map(row => <tr key={row.line}>
-          <td>{row.code || '–'}<small>{row.name}</small></td>
+          <td>{row.code || '–'}<small className="atomer-before">{row.name}</small></td>
           <td>{row.product_id && row.sku ? <StockCardLink productId={row.product_id} sku={row.sku}>{row.sku}</StockCardLink> : '–'}</td>
           <td>{row.source_quantity ?? '–'}</td><td>{row.hub_quantity ?? '–'}</td><td>{row.quantity ?? '–'}</td>
           <td>{label(row.outcome?.status || row.status)}{(row.outcome?.error || row.reason) && <small>{t(`atomerInventory.reason.${row.outcome?.error || row.reason}`, { defaultValue: label('check') })}</small>}</td>
@@ -156,6 +162,6 @@ export function AtomerInventoryPanel({ admin }: { admin: boolean }) {
           <Button variant="secondary" size="sm" disabled={busy || result.offset + result.limit >= result.total} onClick={() => show(result, view, result.offset + result.limit)}>{t('atomerAvailability.next')}</Button>
         </div>
       </>}
-    </details>
+    {profile && !settings && <AtomerWarehouseAutomation key={supplier} supplier={supplier} admin={admin} baseline={result?.id} />}
   </section>;
 }

@@ -20,3 +20,5 @@ V archíve sa uchovávajú nemenné PDF, údaje na vystavenom doklade a audit vy
 Správcovská cesta je **/api/atomer-billing**. Odpovede majú zakázané ukladanie do cache. Konfigurácia a prepínač vyžadujú aktuálnu revíziu. **POST /preview** vráti podklady a ich odtlačok. **POST /issue** vyžaduje presne ten istý zámer a jedinečné UUID. Po strate odpovede sa stav obnoví cez **GET /operations/{request_id}**. Vystavenie používa v jednej transakcii číselný rad, spoločný archív a jedinečnosť objednávky. Opakovanie vráti už vystavený doklad. Operácia **POST /invoices/{invoice_id}/credit** má vlastné UUID.
 
 Migrácia 069 vytvorí prázdne tabuľky nastavení, číselných radov a vydaných dokladov. Vystavovanie je po nasadení vypnuté. Testy používajú syntetickú objednávku, izolovaný PostgreSQL a Chromium. Overujú súčet objednávky, DPH a zľavu, opakovanie pri súbehu, zmenu náhľadu, ochranu vystaveného dokladu a sklad po vystavení dobropisu.
+
+Operators find sales billing under xTrek → Billing. Order review links carry the order number. Issuer configuration lives under Settings → Connections → Atomer.

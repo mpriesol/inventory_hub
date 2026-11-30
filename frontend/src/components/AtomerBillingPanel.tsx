@@ -1,6 +1,6 @@
-import React, { useRef, useState, type FormEvent } from 'react';
+import React, { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { accessRevision, hubUser } from '../api/access';
 import { billingPreview, billingSettings, configureBilling, creditBilling, issueBilling, recoverBilling, switchBilling,
   type BillingCredit, type BillingIssue, type BillingIssuer, type BillingPreview, type BillingPreviewInput,
@@ -80,14 +80,16 @@ function OperationResult<T extends { request_id: string }>({ action }: { action:
   </>;
 }
 
-export function AtomerBillingPanel({ onIssued }: { onIssued: () => void }) {
+export function AtomerBillingPanel({ onIssued = () => {}, configure = false }: { onIssued?: () => void; configure?: boolean }) {
   const { t, i18n } = useTranslation();
   const label = (key: string) => t('salesBilling.' + key);
   const [settings, setSettings] = useState<BillingSettings | null>(null);
   const [issuer, setIssuer] = useState<BillingIssuer>(emptyIssuer);
   const [series, setSeries] = useState(''), [start, setStart] = useState(''), [first, setFirst] = useState('1');
   const [stopped, confirmStopped] = useState(false);
-  const [params, setParams] = useState(emptyPreview);
+  const [query] = useSearchParams();
+  const order = query.get('order') || '';
+  const [params, setParams] = useState(() => ({...emptyPreview, order_number: /^[1-9][0-9]{0,19}$/.test(order) ? order : ''}));
   const [preview, setPreview] = useState<BillingPreview | null>(null);
   const [confirmed, setConfirmed] = useState(false), [error, setError] = useState('');
   const working = useRef(false);
@@ -121,10 +123,8 @@ export function AtomerBillingPanel({ onIssued }: { onIssued: () => void }) {
     void perform(() => configureBilling({ revision: settings.revision, issuer, series, starts_on: start,
       first_serial: Number(first) }), adopt);
   }
-  return <details className="panel" onToggle={event => {
-    if (event.currentTarget.open && !settings) void perform(billingSettings, adopt);
-  }}>
-    <summary data-testid="atomer-billing-open">{label('title')}</summary>
+  useEffect(() => { void perform(billingSettings, adopt); }, []);
+  return <section id="billing" className="panel atomer-panel"><h2 data-testid="atomer-billing-open">{label(configure ? 'settings' : 'title')}</h2>
     <p className="muted small">{label('scope')}</p>
     {error && <p role="alert" className="notice error">{label('errors.' + error)}</p>}
     {busy && <p role="status">{t('common.loading')}</p>}
@@ -132,10 +132,12 @@ export function AtomerBillingPanel({ onIssued }: { onIssued: () => void }) {
     {settings && <>
       <p><strong>{label(settings.enabled ? 'active' : 'inactive')}</strong></p>
       {!settings.source_configured && <p className="notice warning">{label('sourceMissing')}{' '}
-        <Link to="/sync/atomer">{label('sourceLink')}</Link></p>}
-      {settings.enabled ? <button type="button" disabled={locked}
+        <Link to="/settings/connections/atomer#orders">{label('sourceLink')}</Link></p>}
+      {!configure && (!settings.issuer || !settings.series || !settings.starts_on) && <p className="atomer-notice">
+        <Link to="/settings/connections/atomer#billing">{t('xtrek.completeBilling')}</Link></p>}
+      {configure && (settings.enabled ? <button type="button" disabled={locked}
         onClick={() => perform(() => switchBilling(settings.revision, false, false), adopt)}>{label('disable')}</button>
-        : <details><summary>{label('settings')}</summary>
+        : <section>
           <form onSubmit={save}><fieldset disabled={locked}><div className="fields">
             {issuerFields.map(key => <label key={key}>{label('field.' + key)}<input required={key !== 'iban'}
               value={issuer[key] ?? ''} onChange={event => setIssuer({ ...issuer, [key]: key === 'iban' ? event.target.value || null : event.target.value })} />
@@ -153,8 +155,8 @@ export function AtomerBillingPanel({ onIssued }: { onIssued: () => void }) {
             <button type="button" disabled={!stopped}
               onClick={() => perform(() => switchBilling(settings.revision, true, stopped), adopt)}>{label('enable')}</button>
           </fieldset>}
-        </details>}
-      {!!settings.revision && settings.source_configured && <form onSubmit={event => {
+        </section>)}
+      {!configure && !!settings.revision && settings.source_configured && <form onSubmit={event => {
         event.preventDefault(); setPreview(null); setConfirmed(false);
         void perform(() => billingPreview(params), setPreview);
       }}><fieldset disabled={locked}><div className="fields">
@@ -184,7 +186,7 @@ export function AtomerBillingPanel({ onIssued }: { onIssued: () => void }) {
         }}>{label('issue')}</button>
       </fieldset>}
     </section>}
-  </details>;
+  </section>;
 }
 
 export function AtomerBillingCredit({ invoice }: { invoice: number }) {

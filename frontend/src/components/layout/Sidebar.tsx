@@ -33,6 +33,7 @@ const navigation: NavItem[] = [
   { id: 'dashboard', nameKey: 'nav.dashboard', href: '/', icon: LayoutDashboard, badge: null },
   { id: 'invoices', nameKey: 'nav.invoices', href: '/invoices', icon: FileText, badge: null },
   { id: 'receiving', nameKey: 'nav.receiving', href: '/receiving', icon: PackageCheck, badge: null },
+  { id: 'xtrek', nameKey: 'xtrek.name', href: '/xtrek', icon: Globe },
   { id: 'stock', nameKey: 'nav.stock', href: '/stock', icon: BarChart3, badge: null },
   { id: 'product-trace', nameKey: 'nav.productTrace', href: '/product-trace', icon: Search, badge: null },
   { id: 'product-import', nameKey: 'nav.productImport', href: '/product-import', icon: Package, badge: null },

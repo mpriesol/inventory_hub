@@ -238,7 +238,7 @@ async function scan(code) {
   const originalFinalize = requests.at(-1);
   await mount('/receiving?batch=' + id); assert(find('mixed-retry-operation')); await click('mixed-retry-operation');
   assert.equal(posted, 1); assert.deepEqual(requests.at(-1), originalFinalize, 'Finalization recovery preserves exact request');
-  assert.equal(find('mixed-atomer').getAttribute('href'), '/sync/atomer?receiving_batch=' + id);
+  assert.equal(find('mixed-atomer').getAttribute('href'), '/xtrek/availability?receiving_batch=' + id);
   assert(!find('mixed-confirm')); assert(document.body.textContent.includes(i18n.t('receiving.mixed.shopStatus.queued')));
   status = 'open'; blocked = true; await mount('/receiving?batch=' + id); await click('mixed-preview');
   assert(find('mixed-confirm').disabled, 'Missing cards block final posting');

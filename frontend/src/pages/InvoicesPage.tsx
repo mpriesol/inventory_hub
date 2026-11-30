@@ -14,7 +14,6 @@ import { InvoiceCompleteness } from '../components/InvoiceCompleteness';
 import { InvoiceBatchPayments } from '../components/InvoiceBatchPayments';
 import { InvoiceDueCalendar } from '../components/InvoiceDueCalendar';
 import { InvoiceUploadModal } from '../components/InvoiceUploadModal';
-import { AtomerBillingPanel } from '../components/AtomerBillingPanel';
 import './invoiceArchive.css';
 
 const sortColumns = ['invoice_number', 'supplier_name', 'invoice_date', 'due_date', 'total_amount', 'outstanding_amount', 'payment_status', 'receiving_status', 'original_filename', 'created_at'];
@@ -235,7 +234,7 @@ export function InvoicesPage() {
     </button>}{applied.direction === 'purchase' && <button type="button" aria-expanded={showCompleteness} onClick={() => setShowCompleteness(value => !value)}>{t('invoiceArchive.completeness.title')}</button>}</div>
     {applied.direction === 'purchase' && showCompleteness && <InvoiceCompleteness key={access} from={applied.date_from} to={applied.date_to} />}
     {applied.direction === 'sale' && (!hubUser() || hubUser()?.role === 'admin') &&
-      <AtomerBillingPanel key={access} onIssued={() => setRefresh(value => value + 1)} />}
+      <Link className="primary" data-testid="atomer-billing-open" to="/xtrek/billing">{t('salesBilling.title')}</Link>}
     {error && <div role="alert" className="notice error" data-testid="invoice-error">{error}</div>}
     {message && <div role="status" className="notice success">{message}</div>}
     {applied.direction === 'purchase' && <p className="muted small">{t('invoiceArchive.automaticArchive')}</p>}

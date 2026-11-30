@@ -29,6 +29,8 @@ interface Props {
 }
 export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, load, edit }: Props) {
   const { t, i18n } = useTranslation();
+  const [editingCode, setEditingCode] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [search, setSearch] = useState(query.search || '');
   const [selected, setSelected] = useState<Set<string>>(new Set()), [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [allFiltered, setAllFiltered] = useState(false);
@@ -72,10 +74,12 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
     const editable = canEdit && atomerRowEditable(row), availability = row.proposed_availability;
     const choices = run.availability_options || [], provenance = row.availability_override;
     const cardOverride = provenance && (provenance.label !== undefined || provenance.visible !== undefined);
+    const editing = editable && editingCode === row.code;
+    const visibilityLabel = (v: boolean | null) => t(v === null ? 'atomerAvailability.unknown' : 'atomerAvailability.' + (v ? 'visible' : 'hidden'));
     const warnings = [...new Set([...row.reasons, ...(row.warnings || [])])];
     return <tr key={row.code} className={row.kind === 'parent' ? 'atomer-family-row' : row.kind === 'variant' ? 'atomer-variant' : ''} data-testid={`atomer-row-${row.code}`}>
-      <td className="atomer-select-cell"><input type="checkbox" checked={atomerRowEditable(row) && isSelected(row)} disabled={!editable || row.matches_filter === false}
-        data-testid={`atomer-select-${row.code}`} aria-label={t('atomerAvailability.selectFor', { code: row.code })} onChange={event => toggle(row.code, event.target.checked)} /></td>
+      <td className="atomer-select-cell">{editable && <input type="checkbox" checked={atomerRowEditable(row) && isSelected(row)} disabled={!editable || row.matches_filter === false}
+        data-testid={`atomer-select-${row.code}`} aria-label={t('atomerAvailability.selectFor', { code: row.code })} onChange={event => toggle(row.code, event.target.checked)} />}</td>
       <td><div className="atomer-product"><ProductThumb key={row.image || row.code} url={row.image} name={row.name} size={48} /><div className="atomer-product-text">
         <strong>{row.product_id ? <StockCardLink productId={row.product_id} sku={row.sku} warehouseCode={run.warehouse_code}>{row.name}</StockCardLink> : row.name}</strong>
         <code>{row.code}</code>{row.sku && row.sku !== row.code && <small>Hub: {row.sku}</small>}
@@ -85,23 +89,24 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
         {row.receipt_quantity_status && <small className="atomer-before">{t(`atomerAvailability.receiptStatus.${row.receipt_quantity_status}`)}</small>}
         {row.receipt_quantity_status === 'blocked' && row.receipt_quantity_reason && <small className="atomer-row-warning">{t(`atomerAvailability.errors.${row.receipt_quantity_reason}`, { defaultValue: t('atomerAvailability.receiptCheckIdentity') })}</small>}
       </td>
-      <td><label className="atomer-visibility"><input type="checkbox" checked={row.include_in_export !== false} disabled={!editable}
+      <td>{editing ? <label className="atomer-visibility"><input type="checkbox" checked={row.include_in_export !== false} disabled={!editable}
         data-testid={`atomer-include-${row.code}`} aria-label={t('atomerAvailability.includeFor', { code: row.code })}
-        onChange={event => edit({ codes: [row.code] }, { include_in_export: event.target.checked })} />{t('atomerAvailability.includeExport')}</label></td>
+        onChange={event => edit({ codes: [row.code] }, { include_in_export: event.target.checked })} />{t('atomerAvailability.includeExport')}</label> : t(row.include_in_export !== false ? 'atomerAvailability.yes' : 'atomerAvailability.no')}</td>
       <td><span className="atomer-before">{t('atomerAvailability.current')}: {row.current_visibility === null ? t('atomerAvailability.unknown') : t(`atomerAvailability.${row.current_visibility ? 'visible' : 'hidden'}`)}</span>
-        <label className="atomer-visibility"><input type="checkbox" data-testid={`atomer-visible-${row.code}`} checked={row.proposed_visibility === true} disabled={!editable || row.proposed_visibility === null}
+        {editing ? <label className="atomer-visibility"><input type="checkbox" data-testid={`atomer-visible-${row.code}`} checked={row.proposed_visibility === true} disabled={!editable || row.proposed_visibility === null}
           aria-label={t('atomerAvailability.visibilityFor', { code: row.code })} onChange={event => edit({ codes: [row.code] }, { visibility: event.target.checked })} />
-          {row.proposed_visibility === null ? t('atomerAvailability.unknown') : t(`atomerAvailability.${row.proposed_visibility ? 'visible' : 'hidden'}`)}</label></td>
+          {visibilityLabel(row.proposed_visibility)}</label> : visibilityLabel(row.proposed_visibility)}</td>
       <td><span className="atomer-before">{t('atomerAvailability.current')}: {row.current_availability || t('atomerAvailability.unknown')}</span>
-        <select data-testid={`atomer-availability-${row.code}`} aria-label={t('atomerAvailability.availabilityFor', { code: row.code })}
+        {editing ? <select data-testid={`atomer-availability-${row.code}`} aria-label={t('atomerAvailability.availabilityFor', { code: row.code })}
           value={availability || ''} disabled={!editable} onChange={event => edit({ codes: [row.code] }, { availability: event.target.value })}>
           {!choices.includes(availability) && <option value={availability || ''} disabled>{availability || t('atomerAvailability.unknown')}</option>}
           {choices.map(value => <option key={value} value={value}>{value}</option>)}
-        </select>
-        {row.product_id && row.kind !== 'parent' && <label className="atomer-check-label atomer-persist"><input type="checkbox" data-testid={`atomer-persist-${row.code}`}
-          checked={!!row.apply_to_every_export} disabled={!editable} onChange={event => edit({ codes: [row.code] }, { apply_to_every_export: event.target.checked })} />{t('atomerAvailability.applyEveryExport')}</label>}
+        </select> : availability || t('atomerAvailability.unknown')}
+        {editing && row.product_id && row.kind !== 'parent' && <label className="atomer-check-label atomer-persist"><input type="checkbox" data-testid={`atomer-persist-${row.code}`}
+          checked={!!row.apply_to_every_export} disabled={!editable} onChange={event => edit({ codes: [row.code] }, { apply_to_every_export: event.target.checked })} />{t('atomerAvailability.applyEveryExport')} <small className="xtrek-effect">{t('xtrek.cardEffect')}</small></label>}
       </td>
       <td><span className="atomer-status">{t(`atomerAvailability.rowStatus.${row.status}`)}</span>
+        {editable && <button type="button" className="xtrek-row-edit" data-testid={`atomer-edit-${row.code}`} onClick={() => setEditingCode(editing ? null : row.code)}>{t(editing ? 'common.close' : 'common.edit')}</button>}
         {row.unconfirmed_export_at && <small className="atomer-before">{t('xtrek.pending')}</small>}
         {query.view === 'issues' && !!warnings.length && <div className="atomer-row-warning">{warnings.map(reason => <span key={reason}>{t(`atomerAvailability.errors.${reason}`, { defaultValue: t('atomerAvailability.requestFailed') })}</span>)}</div>}
         {query.view === 'issues' && row.supplier_reason && <small>{t(`productEditor.supplierStatus.${row.supplier_reason === 'supplier_quantity_unknown' ? 'unknown_quantity' : row.supplier_status || 'unknown'}`, { defaultValue: t('atomerAvailability.supplierUncertain') })}</small>}
@@ -120,7 +125,8 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
       </select></label>
       <label>{t('atomerAvailability.sortDirection')}<select value={query.direction || 'asc'} disabled={!canRead} data-testid="atomer-direction" onChange={event => patchQuery({ direction: event.target.value as 'asc' | 'desc' })}><option value="asc">{t('atomerAvailability.ascending')}</option><option value="desc">{t('atomerAvailability.descending')}</option></select></label>
     </form>
-    <details className="atomer-filters"><summary>{t('atomerAvailability.filters')}</summary><div className="atomer-fields">
+    <Button size="sm" variant="secondary" data-testid="atomer-filters-toggle" aria-pressed={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>{t('atomerAvailability.filters')}</Button>
+    {filtersOpen && <div className="atomer-fields atomer-filters">
       <label>{t('atomerAvailability.rowKind')}<select value={query.kind || 'all'} disabled={!canRead} data-testid="atomer-filter-kind" onChange={event => patchQuery({ kind: event.target.value as AtomerAvailabilityQuery['kind'] })}>
         {(['all', 'parent', 'variant', 'standalone'] as const).map(value => <option key={value} value={value}>{t(`atomerAvailability.kinds.${value}`)}</option>)}
       </select></label>
@@ -131,20 +137,22 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
       {(['availability', 'current_availability'] as const).map(key => <label key={key}>{t(`atomerAvailability.sorts.${key === 'availability' ? 'proposed_availability' : key}`)}<select value={query[key] || ''} disabled={!canRead} data-testid={`atomer-filter-${key.replace('_', '-')}`} onChange={event => patchQuery({ [key]: event.target.value || undefined })}><option value="">{t('atomerAvailability.anyValue')}</option>{(run.filter_options?.availability || run.availability_options || []).map(value => <option key={value} value={value}>{value}</option>)}</select></label>)}
       {boolFilter('include_in_export', 'includeExport')}{boolFilter('manual_override', 'manualChanges')}
       <Button variant="secondary" disabled={!canRead} data-testid="atomer-reset-filters" onClick={() => { setSearch(''); load({ view: 'changes', sort: 'code', direction: 'asc' }); }}>{t('atomerAvailability.resetFilters')}</Button>
-    </div></details>
+    </div>}
     {canEdit && <div className="atomer-bulk" data-testid="atomer-bulk">
       <div className="atomer-actions"><strong>{t('atomerAvailability.selectedCount', { count })}</strong>
         <Button size="sm" variant="secondary" disabled={busy || !run.selectable_total && !pageRows.length} data-testid="atomer-select-all" onClick={() => { setAllFiltered(true); setSelected(new Set()); setExcluded(new Set()); }}>{t('atomerAvailability.selectAllFiltered', { count: run.selectable_total ?? run.total })}</Button>
         <Button size="sm" variant="secondary" disabled={!count} onClick={clearSelection} data-testid="atomer-clear-selection">{t('atomerAvailability.clearSelection')}</Button>
       </div>{allFiltered && <p className="atomer-muted">{t('atomerAvailability.allPagesSelected')}</p>}
+      {count > 0 && <>
       <div className="atomer-fields">
         <label>{t('atomerAvailability.includeExport')}<select value={bulkInclude} data-testid="atomer-bulk-include" onChange={event => setBulkInclude(event.target.value)}><option value="">{t('atomerAvailability.leaveUnchanged')}</option><option value="true">{t('atomerAvailability.includeExport')}</option><option value="false">{t('atomerAvailability.excludeExport')}</option></select></label>
         <label>{t('atomerAvailability.visibility')}<select value={bulkVisibility} data-testid="atomer-bulk-visibility" onChange={event => setBulkVisibility(event.target.value)}><option value="">{t('atomerAvailability.leaveUnchanged')}</option><option value="true">{t('atomerAvailability.visible')}</option><option value="false">{t('atomerAvailability.hidden')}</option></select></label>
         <label>{t('atomerAvailability.availability')}<select value={bulkAvailability} data-testid="atomer-bulk-availability" onChange={event => setBulkAvailability(event.target.value)}><option value="">{t('atomerAvailability.leaveUnchanged')}</option>{run.availability_options?.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
-        <label className="atomer-check-label"><input type="checkbox" checked={bulkPersistent} data-testid="atomer-bulk-persist" disabled={!bulkVisibility && !bulkAvailability} onChange={event => setBulkPersistent(event.target.checked)} />{t('atomerAvailability.applyEveryExport')}</label>
+        <label className="atomer-check-label"><input type="checkbox" checked={bulkPersistent} data-testid="atomer-bulk-persist" disabled={!bulkVisibility && !bulkAvailability} onChange={event => setBulkPersistent(event.target.checked)} />{t('atomerAvailability.applyEveryExport')} <small className="xtrek-effect">{t('xtrek.cardEffect')}</small></label>
         <Button variant="secondary" disabled={busy || !count || !bulkInclude && !bulkVisibility && !bulkAvailability} data-testid="atomer-bulk-apply" onClick={bulkEdit}>{t('atomerAvailability.applySelected', { count })}</Button>
       </div><p className="atomer-muted">{t('atomerAvailability.persistenceHelp')}</p>
       <Link to="/settings/availability#dictionary">{t('atomerAvailability.manageAvailabilities')}</Link>
+      </>}
     </div>}
     <div className="atomer-table-scroll"><table className="atomer-table"><thead><tr>
       <th><input type="checkbox" data-testid="atomer-select-page" ref={element => { if (element) element.indeterminate = pageRows.some(isSelected) && !pageRows.every(isSelected); }} checked={!!pageRows.length && pageRows.every(isSelected)} disabled={!canEdit || !pageRows.length} aria-label={t('atomerAvailability.selectPage')} onChange={event => selectPage(event.target.checked)} /></th>

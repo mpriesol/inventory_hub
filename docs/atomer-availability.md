@@ -136,3 +136,7 @@ Po siedmich dňoch, iba ak existuje novší úspešný export, sa starý celý z
 Migrácia **064_atomer_feed_access.sql** pridáva evidenciu revízie a odtlačku pre tento čítací profil. Žiadny údaj o prístupe sa nevytvorí automaticky.
 
 Najnovší globálny beh sa otvorí ako prvý. Dokončené CSV zobrazuje uložené hodnoty. Filter **Nepotvrdené Atomerom** porovnáva dotknuté polia jednoznačných identít s predchádzajúcim globálnym CSV rovnakého skladu. Pri staršom administratívnom zdroji používa čas tohto podkladu. Chýbajúci kód ani zmena návrhu nepotvrdzujú neúspešný import.
+
+## xTrek workspace
+
+Use xTrek → Availability to review the latest snapshot. Open an individual row with Edit, or select results across all filtered pages. Preparing and downloading a CSV creates a file. The independent observation in a later source shows whether the published field still differs. Stock adoption, order exports and billing have their own tabs. Only administrators configure incoming sources and credentials in Settings → Connections → Atomer. The old availability URL redirects with its query intact. The Atomer pull-access credentials are no longer offered in the UI.

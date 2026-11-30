@@ -11,9 +11,12 @@ for (const ext of ['.ts', '.tsx']) require.extensions[ext] = (module, filename) 
   { compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText, filename);
 require.extensions['.css'] = () => {};
 const React = require('react'), { act } = React, { createRoot } = require('react-dom/client');
-const { MemoryRouter } = require('react-router-dom');
+const { Routes, Route, useLocation, MemoryRouter } = require('react-router-dom');
 const i18n = require('../src/i18n/index.ts').default;
 const { AtomerAvailabilityPage } = require('../src/pages/AtomerAvailabilityPage.tsx');
+const { AtomerOrderExportsPanel } = require('../src/components/AtomerOrderExportsPanel');
+const { AtomerInventoryPanel } = require('../src/components/AtomerInventoryPanel');
+const { AtomerSourceSettings } = require('../src/components/AtomerSourceSettings');
 const { unlockHub, setHubUser } = require('../src/api/access.ts');
 const root = createRoot(document.getElementById('root'));
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
@@ -229,28 +232,40 @@ global.fetch = async (path, init = {}) => {
   if (delayedDetail?.view === preview.view) { const wait = delayedDetail; delayedDetail = null; return new Promise(resolve => { wait.resolve = () => resolve(response(preview)); }); }
   return response(preview);
 };
-async function render(key, path = '/sync/atomer') { await act(async () => { root.render(React.createElement(MemoryRouter, { key, initialEntries: [path], future: { v7_startTransition: true, v7_relativeSplatPath: true } }, React.createElement(AtomerAvailabilityPage))); await tick(); await tick(); }); }
+async function render(key, path = '/sync/atomer', screen = 'availability') {
+  const panels = {availability: [AtomerAvailabilityPage, {}], orders: [AtomerOrderExportsPanel,{admin:true}],
+    operator: [AtomerOrderExportsPanel,{admin:false}], orderConfig: [AtomerOrderExportsPanel,{admin:true,configure:true}],
+    stock:[AtomerInventoryPanel,{admin:true}], source:[AtomerSourceSettings,{canConfigure:true}]};
+  const [component, props] = panels[screen]; await act(async () => { root.render(React.createElement(MemoryRouter, { key, initialEntries: [path], future: { v7_startTransition: true, v7_relativeSplatPath: true } }, React.createElement(component, props))); await tick(); await tick(); }); }
 async function click(id) { await act(async () => { const element = required(id); assert(!element.disabled, `${id} is enabled`); element.click(); await tick(); await tick(); }); }
+async function editRow(code) { if (!find('atomer-visible-'+code)) await click('atomer-edit-'+code); }
 async function input(id, value) { await act(async () => { const target = required(id), prototype = target.tagName === 'SELECT' ? dom.window.HTMLSelectElement.prototype : dom.window.HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(prototype, 'value').set.call(target, value); target.dispatchEvent(new dom.window.Event(target.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); await tick(); await tick(); }); }
 
 (async () => {
+  function Location() { const v=useLocation(); return React.createElement('output',null,v.pathname+v.search+v.hash); }
+  await act(async()=>{ root.render(React.createElement(MemoryRouter,{initialEntries:['/sync/atomer?run=42#summary']},
+    React.createElement(Routes,null,
+      React.createElement(Route,{path:'/sync/atomer',element:React.createElement(require('../src/pages/XtrekWorkspace').LegacyAtomerRedirect)}),
+      React.createElement(Route,{path:'/xtrek/availability',element:React.createElement(Location)})))); await tick(); });
+  assert.equal(document.querySelector('output').textContent,'/xtrek/availability?run=42#summary');
   await render('locked'); assert.equal(calls.length, 0, 'Locked page does not read private data');
   assert.equal(orderCalls.length, 0);
   await act(async () => { unlockHub('synthetic-atomer-token'); await tick(); });
+  await render('orders', '/xtrek/orders','orders');
   assert(required('atomer-order-today').disabled);
-  assert.equal(required('atomer-order-secret').type, 'password');
-  const toggleOrderSettings = async () => act(async () => { required('atomer-order-settings').open=true; await tick(); });
-  await toggleOrderSettings();
+  await render('order-config','/settings/connections/atomer','orderConfig');
+  assert.equal(required('atomer-order-secret').type,'password');
   await input('atomer-order-user','fixture'); await input('atomer-order-secret','private-test-input'); await click('atomer-order-save');
   assert.equal(required('atomer-order-secret').value,''); assert.equal(required('atomer-order-user').value,'');
   assert(!JSON.stringify([dom.window.localStorage,dom.window.sessionStorage]).includes('private-test-input'));
   assert.equal(orderCalls.filter(row=>row.method === 'POST').length,0,'Saving access does not start orders or change stock');
   await click('atomer-order-schedule'); assert(orderSettings.enabled);
+  await render('configured-orders','/xtrek/orders','orders');
   await click('atomer-order-today'); assert.equal(orderRuns[0].window,'today');
   loseOrderResponse='before'; await click('atomer-order-changes');
   assert(required('atomer-order-retry')); const uncertainOrder=orderCalls.at(-1).body; assert.equal(uncertainOrder.window,'since_checkpoint');
-  await render('recover-order-request'); assert(required('atomer-order-retry'), 'Reload keeps the rejected or unconfirmed request UUID');
+  await render('recover-order-request','/xtrek/orders','orders'); assert(required('atomer-order-retry'), 'Reload keeps the rejected or unconfirmed request UUID');
   await click('atomer-order-retry'); assert.deepEqual(orderCalls.at(-1).body,uncertainOrder);
   assert.equal(orderRuns.length,2);
   loseOrderResponse='after'; await click('atomer-order-today');
@@ -259,40 +274,12 @@ async function input(id, value) { await act(async () => { const target = require
   assert.equal(orderCalls.filter(call=>call.method==='POST').length,queueCount,'Recovery finds the completed run without issuing another export');
   await click('atomer-order-download-' + orderRuns[0].id); assert.equal(orderDownloads,1);
   orderSettings.paused_reason='authentication_failed'; await click('atomer-order-refresh');
-  assert(required('atomer-order-today').disabled); await click('atomer-order-resume'); assert(orderSettings.enabled);
-  assert(!required('atomer-order-today').disabled);
-  assert.equal(required('atomer-feed-url').value, '', 'Saved feed credentials are not fetched into the form');
-  const toggleSettings = async open => {
-    await act(async () => {
-      required('atomer-feed-url').closest('details').open = open;
-      await tick(); await tick();
-    });
-  };
-  await toggleSettings(true);
-  const accessWrites = () => calls.filter(call => call.path.endsWith('/northfinder-feed/access'));
-  assert.equal(accessWrites().length, 0);
-  await click('atomer-access-enable');
-  assert.equal(required('atomer-feed-url-value').value, dom.window.location.origin + '/api/atomer-feeds/northfinder/availability.csv');
-  assert.equal(required('atomer-feed-username-value').value, 'only-feed');
-  const firstSecret = required('atomer-feed-password-value').value;
-  assert.equal(firstSecret, 'synthetic-feed-1');
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { copiedField = text; } } });
-  await click('atomer-feed-copy-password'); assert.equal(copiedField, firstSecret);
-  assert(!JSON.stringify(calls).includes(firstSecret));
-  assert(![...document.querySelectorAll('[href]')].some(a => a.href.includes(firstSecret)));
-  assert(!JSON.stringify([dom.window.localStorage, dom.window.sessionStorage]).includes(firstSecret));
-  await toggleSettings(false); await toggleSettings(true);
-  assert(!find('atomer-feed-password-value'), 'Closing settings disposes of issued credentials');
-  await click('atomer-access-rotate'); assert.equal(accessWrites().length, 1, 'Rotation requires an explicit confirmation');
-  loseCredentialResponse = true; await click('atomer-access-confirm');
-  assert(find('atomer-access-check') && !find('atomer-access-rotate'));
-  await click('atomer-access-check'); assert.equal(accessWrites().length, 2, 'Uncertain rotation is resolved by reading options only');
-  assert(!find('atomer-feed-password-value'));
-  await click('atomer-access-rotate'); await click('atomer-access-confirm');
-  assert.equal(required('atomer-feed-password-value').value, 'synthetic-feed-3');
-  await click('atomer-access-dismiss'); assert(!find('atomer-feed-password-value'));
-  await click('atomer-access-disable'); await click('atomer-access-confirm');
-  assert(find('atomer-access-enable') && !find('atomer-feed-url-value'));
+  assert(required('atomer-order-today').disabled);
+  await render('resume-settings','/settings/connections/atomer','orderConfig'); await click('atomer-order-resume');
+  await render('resumed','/xtrek/orders','orders'); assert(!required('atomer-order-today').disabled);
+  await render('source','/settings/connections/atomer','source');
+  assert.equal(required('atomer-feed-url').value, '');
+  assert(!find('atomer-access-enable'),'Atomer cannot pull from Hub; no access-issuance form');
   await render('receiving', `/sync/atomer?receiving_batch=${batch}`);
   createMode = 'lost'; await click('atomer-create');
   const original = calls.findLast(call => call.method === 'POST' && call.path.endsWith('/runs'));
@@ -307,7 +294,7 @@ async function input(id, value) { await act(async () => { const target = require
   assert.equal(orderRuns[0].receipt_run_id,original.body.request_id);
   assert.equal(orderRuns[0].trigger,'before_import'); assert.equal(orderRuns[0].window,'since_checkpoint');
   assert.equal(required('receipt-orders-reconciled').checked,false,'A fetched order report is not evidence of stock reconciliation');
-  const guide = required('receipt-orders-reconciled').closest('fieldset').querySelector('details');
+  const guide = required('receipt-orders-reconciled').closest('fieldset').querySelector('.atomer-receipt-guide');
   assert.equal(guide.querySelector('a').href, 'https://www.atomer.com/admin/index.php?modul=eshop-objednavky');
   assert(guide.textContent.includes('exportovať do XML') && guide.textContent.includes('vynechajte variant'));
   assert(required('atomer-receipt-quantities').disabled);
@@ -327,9 +314,10 @@ async function input(id, value) { await act(async () => { const target = require
   assert(!find('atomer-persist-PARENT'), 'Parent context cannot persist a stock-card override');
   assert(required('atomer-row-PARENT').textContent.includes(i18n.t('atomerAvailability.edited')));
   assert(!required('atomer-row-PARENT').textContent.includes(i18n.t('atomerAvailability.manualOverride')), 'Draft-only parent edit is not described as a saved stock-card override');
+  assert(!find('atomer-visible-VARIANT-M')); await editRow('VARIANT-M');
   assert.equal(required('atomer-availability-VARIANT-M').tagName, 'SELECT', 'Availability is chosen from the dictionary, not arbitrary text');
   assert.equal(required('atomer-view').value, 'changes'); assert(!find('atomer-row-UNKNOWN'));
-  await input('atomer-view', 'issues'); assert(required('atomer-visible-UNKNOWN').disabled);
+  await input('atomer-view', 'issues'); assert(!find('atomer-edit-UNKNOWN'));
   await input('atomer-view', 'changes');
   await click('atomer-include-VARIANT-M');
   assert.equal(required('atomer-visible-VARIANT-M').checked, true, 'Excluding an export row does not hide the product');
@@ -337,20 +325,22 @@ async function input(id, value) { await act(async () => { const target = require
   await click('atomer-include-VARIANT-M');
   await click('atomer-visible-VARIANT-M'); await input('atomer-availability-VARIANT-M', 'overíme'); await click('atomer-persist-VARIANT-M');
   await render('reload-edits', `/sync/atomer?receiving_batch=${batch}&run=${original.body.request_id}`);
+  await editRow('VARIANT-M');
   assert.equal(required('atomer-visible-VARIANT-M').checked, false); assert.equal(required('atomer-availability-VARIANT-M').value, 'overíme');
   assert.equal(required('atomer-persist-VARIANT-M').checked, true, 'Persistent intent survives reload in server draft');
   const savedRevision = runs.find(run => run.id === original.body.request_id).revision;
   exportMode = 'lost'; await click('atomer-export');
   assert.deepEqual(exportBodies[0], { expected_revision: savedRevision, overrides: [] }, 'Export reuses durable edits across pages');
-  assert(required('atomer-export').disabled); assert(required('atomer-visible-VARIANT-M').disabled);
+  assert(required('atomer-export').disabled); assert(!find('atomer-edit-VARIANT-M'));
   await click('atomer-recover-export'); assert.equal(exportBodies.length, 1); assert(required('atomer-download')); assert(!find('atomer-export'));
-  assert(required('atomer-visible-VARIANT-M').disabled, 'Generated CSV is immutable');
+  assert(!find('atomer-edit-VARIANT-M'), 'Generated CSV is immutable');
   assert(document.body.textContent.includes('ručne do Atomeru')); await click('atomer-download'); assert.equal(downloads, 2);
   await click('atomer-tab-history'); assert(required('atomer-preview').hidden, 'CSV history is separate from the preview editor');
   await click('atomer-tab-preview'); assert(!required('atomer-preview').hidden);
 
   runs.unshift({ ...ready('f27d27ab-da35-4840-bd1c-000000000023'), status: 'exported', trigger: 'daily', download_available: true });
   await render('settings'); assert(find('atomer-preview') && !find('atomer-export'), 'The latest CSV opens read-only');
+  await render('change-settings','/settings/connections/atomer','source');
   await input('atomer-feed-url', 'https://source.example.test/private-feed.xml'); settingsMode = 'lost'; await click('atomer-save-settings');
   assert(required('atomer-feed-url').disabled); await click('atomer-save-settings');
   assert.deepEqual(configs[0], configs[1]); assert.equal(required('atomer-feed-url').value, '');
@@ -358,12 +348,14 @@ async function input(id, value) { await act(async () => { const target = require
 
   const uncertain = ready('44444444-4444-4444-8444-444444444444'); runs.unshift(uncertain);
   await render('uncertain-edit', `/sync/atomer?run=${uncertain.id}`);
+  await editRow('VARIANT-M');
   editMode = 'lost'; await input('atomer-availability-VARIANT-M', 'do 3 dní');
   const editCount = editBodies.length;
-  assert(required('atomer-export').disabled); assert(required('atomer-visible-VARIANT-M').disabled);
+  assert(required('atomer-export').disabled); assert(!find('atomer-edit-VARIANT-M'));
   await render('reload-uncertain-edit', `/sync/atomer?run=${uncertain.id}`);
   assert(required('atomer-export').disabled, 'Uncertain edit recovery survives browser reload');
   await click('atomer-recover-edit'); assert.equal(editBodies.length, editCount, 'Committed edit recovered by GET, not another POST');
+  await editRow('VARIANT-M');
   assert.equal(required('atomer-availability-VARIANT-M').value, 'do 3 dní');
   editMode = 'before'; await input('atomer-availability-VARIANT-M', 'do 2 dní');
   const unsavedEdit = clone(editBodies.at(-1)); await click('atomer-recover-edit'); await click('atomer-retry-edit');
@@ -378,7 +370,7 @@ async function input(id, value) { await act(async () => { const target = require
   await render('selection-filter-membership', `/sync/atomer?run=${changingFilter.id}`);
   await click('atomer-select-all'); await click('atomer-select-A');
   assert.equal(document.querySelector('.atomer-bulk strong').textContent, i18n.t('atomerAvailability.selectedCount', { count: 2 }));
-  await input('atomer-availability-A', 'do 5 dní');
+  await editRow('A'); await input('atomer-availability-A', 'do 5 dní');
   assert(!find('atomer-row-A'), 'The excluded row leaves the changes filter after its edit');
   assert.equal(document.querySelector('.atomer-bulk strong').textContent, i18n.t('atomerAvailability.selectedCount', { count: 0 }), 'Confirmed edits clear the completed selection instead of subtracting stale exclusions');
   assert.equal(required('atomer-select-B').checked, false); assert(required('atomer-clear-selection').disabled);
@@ -411,7 +403,7 @@ async function input(id, value) { await act(async () => { const target = require
   assert.equal(paged.rows.find(row => row.code === 'LEAF-0').proposed_availability, 'do 7 dní', 'Excluded row preserved');
   assert.equal(paged.rows.find(row => row.code === 'STABLE').proposed_visibility, true, 'Unmatched filter rows unchanged');
   await input('atomer-view', 'issues'); assert(calls.at(-1).path.includes('offset=0'));
-  await click('atomer-reset-filters'); await input('atomer-view', 'issues');
+  await click('atomer-filters-toggle'); await click('atomer-reset-filters'); await input('atomer-view', 'issues');
   assert(required('atomer-row-BIG')); assert(required('atomer-row-BAD')); assert(!find('atomer-row-LEAF-0'));
   const staleFilter = { view: 'all' }; delayedDetail = staleFilter;
   await input('atomer-view', 'all'); await input('atomer-view', 'issues');
@@ -427,7 +419,7 @@ async function input(id, value) { await act(async () => { const target = require
   const writesBeforeDaily = calls.filter(call => call.method === 'POST').length;
   await render('daily-fetching', `/sync/atomer?run=${daily.id}`); daily.status = 'ready'; await poll();
   assert.equal(required('atomer-run-status').textContent, i18n.t('atomerAvailability.runStatus.exporting'));
-  assert(required('atomer-visible-VARIANT-M').disabled); assert(required('atomer-availability-VARIANT-M').disabled);
+  assert(!find('atomer-edit-VARIANT-M')); assert(!find('atomer-availability-VARIANT-M'));
   assert(!find('atomer-export')); assert(required('atomer-create').disabled); await poll();
   daily.status = 'exported'; daily.revision++; daily.download_available = true; await poll();
   assert(required('atomer-download')); assert.equal(polls.size, 0); assert.equal(calls.filter(call => call.method === 'POST').length, writesBeforeDaily);
@@ -437,29 +429,30 @@ async function input(id, value) { await act(async () => { const target = require
   assert.equal(polls.size, 0); assert(!find('atomer-export')); assert(!required('atomer-create').disabled);
   const manual = ready('88888888-8888-4888-8888-888888888888'); runs.unshift(manual);
   await render('manual-ready', `/sync/atomer?run=${manual.id}`); assert.equal(polls.size, 0);
+  await editRow('VARIANT-M');
   assert(!required('atomer-visible-VARIANT-M').disabled); assert(!required('atomer-availability-VARIANT-M').disabled); assert(!required('atomer-export').disabled);
   window.setTimeout = nativeTimeout; window.clearTimeout = nativeClearTimeout;
   manual.rows = [{ ...clone(rows[1]), code: 'MANUAL-UNKNOWN', kind: 'standalone', parent_code: '', manualAllowed: true,
     status: 'blocked', reasons: ['stock_unconfirmed'], proposed_availability: 'do 5 dní', qty_available: null }];
   await render('manual-unknown-stock', `/sync/atomer?run=${manual.id}`); await input('atomer-view', 'issues');
-  assert(!required('atomer-availability-MANUAL-UNKNOWN').disabled, 'Server-confirmed manual availability exception permits editing with unconfirmed stock');
+  await editRow('MANUAL-UNKNOWN'); assert(!required('atomer-availability-MANUAL-UNKNOWN').disabled, 'Server-confirmed manual availability exception permits editing with unconfirmed stock');
   await input('atomer-availability-MANUAL-UNKNOWN', 'overíme');
   assert.equal(editBodies.at(-1).changes.availability, 'overíme');
   assert.equal(manual.rows[0].qty_available, null, 'Availability editing does not invent a confirmed zero quantity');
-  await act(async () => { required('atomer-inventory-open').parentElement.open = true; await tick(); await tick(); });
+  await render('stock','/xtrek/stock','stock');
   assert(required('atomer-inventory-adopt').disabled);
   await click('atomer-inventory-confirm'); await click('atomer-inventory-adopt');
   assert.deepEqual(postedParts, [0]); assert(required('atomer-inventory-adopt').disabled);
   await click('atomer-inventory-confirm'); await click('atomer-inventory-adopt');
   assert.deepEqual(postedParts, [0, 1]); assert(!find('atomer-inventory-adopt'));
-  await act(async () => { required('atomer-warehouse-open').parentElement.open = true; await tick(); await tick(); });
+
   assert.equal(required('atomer-warehouse-mode').textContent, i18n.t('atomerWarehouse.active'));
   await click('atomer-warehouse-disable');
   assert(switchedToHub);
   assert.equal(required('atomer-warehouse-mode').textContent, i18n.t('atomerWarehouse.hubOnly'));
   assert(!find('atomer-warehouse-disable'));
   await act(async () => { setHubUser({ id: 20, username: 'operator', display_name: 'Operator', role: 'operator', active: true }); await tick(); });
-  assert(required('atomer-feed-url').disabled); assert(!find('atomer-feed-access'), 'An operator cannot issue or rotate feed credentials');
+  await render('operator','/xtrek/orders','operator');
   assert(!find('atomer-order-settings')); assert(!document.querySelector('[data-testid^="atomer-order-download-"]'));
   assert(!required('atomer-order-changes').disabled,'An operator can obtain order counts and trigger checks');
   assert(!orderCalls.some(call => call.path.includes('/items?')), 'No order lines are read before an operator explicitly opens the review');

@@ -15,9 +15,7 @@ export function ShopsPage() {
       <Link className="block" to={`/settings/availability?shop=${shop}`}>{t('shopsOverview.availability')}</Link>
       <Link className="block" to={`/stock/publication?shop=${shop}`}>{t('shopsOverview.stock')}</Link>
       <Link className="block" to="/product-import">{t('nav.productImport')}</Link>
-      {shop === 'xtrek' && <Link className="block" to="/migration/atomer-progress">{t('atomerProgress.title')}</Link>}
-      {shop === 'xtrek' && <Link className="block" to="/migration/atomer">{t('atomerContent.title')}</Link>}
-      {shop === 'xtrek' && <Link className="block" to="/sync/atomer">{t('atomerAvailability.title')}</Link>}
+      {shop === 'xtrek' && <Link className="block" to="/xtrek">{t('xtrek.openWorkspace')}</Link>}
       <a className="block" href={`/api/migration/catalog-export?shop_code=${shop}&refresh=true`}>{t('shopsOverview.catalogExport')}</a>
       <Button variant="secondary" onClick={() => setPullShop(shop)}>{t('upgatesImport.title', { shop: shop === 'biketrek' ? 'BIKETREK' : 'xTrek' })}</Button>
     </section>)}</div>
@@ -48,8 +46,8 @@ export function SettingsPage() {
       <Link className="block rounded-xl border p-6" style={{ borderColor: 'var(--color-border-subtle)', background: 'var(--color-bg-secondary)' }} to="/settings/logs">
         <strong>{t('operationLogs.title')}</strong>
       </Link>
-      <Link className="block rounded-xl border p-6" style={{ borderColor: 'var(--color-border-subtle)', background: 'var(--color-bg-secondary)' }} to="/sync/atomer">
-        <strong>{t('atomerAvailability.title')}</strong>
+      <Link className="block rounded-xl border p-6" style={{ borderColor: 'var(--color-border-subtle)', background: 'var(--color-bg-secondary)' }} to="/settings/connections/atomer">
+        <strong>{t('xtrek.connections')}</strong>
       </Link>
       <Link className="block rounded-xl border p-6" style={{ borderColor: 'var(--color-border-subtle)', background: 'var(--color-bg-secondary)' }} to="/settings/purchase-costs">
         <strong>{t('fifoCostSync.title')}</strong><p>{t('fifoCostSync.subtitle')}</p>

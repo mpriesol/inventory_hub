@@ -2,7 +2,7 @@ import React from 'react';
 import { AccountPage } from './pages/AccountPage';
 import { AtomerMigrationProgress } from './pages/AtomerMigrationProgress';
 import { AtomerContentMigration } from './pages/AtomerContentMigration';
-import { AtomerAvailabilityPage } from './pages/AtomerAvailabilityPage';
+import { XtrekWorkspace, LegacyAtomerRedirect } from './pages/XtrekWorkspace';
 import { MixedReceivingPage } from './pages/MixedReceivingPage';
 import { LegacyInvoiceListRedirect } from './pages/InvoicesPage';
 import { SessionBootstrap } from './components/SessionBootstrap';
@@ -91,7 +91,11 @@ const router = createBrowserRouter(createRoutesFromElements(
           <Route path="/shops" element={<ShopsPage />} />
           <Route path="/migration/atomer-progress" element={<AtomerMigrationProgress />} />
           <Route path="/migration/atomer" element={<AtomerContentMigration />} />
-          <Route path="/sync/atomer" element={<AtomerAvailabilityPage />} />
+          <Route path="/sync/atomer" element={<LegacyAtomerRedirect />} />
+          <Route path="/xtrek" element={<XtrekWorkspace tab="overview" />} />
+          {(['availability', 'stock', 'orders', 'billing'] as const).map(tab =>
+            <Route key={tab} path={'/xtrek/'+tab} element={<XtrekWorkspace tab={tab} />} />)}
+          <Route path="/settings/connections/atomer" element={<XtrekWorkspace tab="connections" />} />
 
           <Route path="/login" element={<AccountPage />} />
           <Route path="/settings/users" element={<AccountPage />} />

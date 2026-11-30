@@ -67,6 +67,12 @@ async def call(operation):
         ) from None
 
 
+@router.get("/overview")
+async def overview(db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.xtrek_overview import overview as read_overview
+    return await call(read_overview(db))
+
+
 @router.get("/options")
 async def options(db: AsyncSession = Depends(get_session)):
     return await call(service.options(db))

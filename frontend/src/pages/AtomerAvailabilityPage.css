@@ -60,3 +60,20 @@
 .atomer-review-message.review { border-color:var(--color-warning,#d89c20); }
 .atomer-review-message.block,.atomer-review-message.pending { border-color:var(--color-danger,#cd4949); }
 .atomer-table td > small { display:block; margin-top:.25rem; }
+.xtrek-tabs { display:flex; flex-wrap:wrap; gap:.45rem; }
+.xtrek-tabs a,.xtrek-action { display:inline-flex; align-items:center; min-height:2.5rem; padding:.45rem .9rem; border:1px solid var(--color-border-subtle); border-radius:.5rem; text-decoration:none; }
+.xtrek-tabs .active,.xtrek-card:first-child .xtrek-action { background:var(--color-accent,#ffac18); color:#201905; }
+.xtrek-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:1rem; }
+.xtrek-card { display:flex; flex-direction:column; align-items:flex-start; gap:.75rem; }
+.xtrek-card small { display:block; }
+.xtrek-action { margin-top:auto; }
+.xtrek-attention { border-inline-start:3px solid var(--color-warning,#d89c20); }
+.xtrek-effect { font-size:.72rem; color:var(--color-text-secondary); display:block; }
+.atomer-availability .atomer-availability { padding:0; }
+.atomer-availability { min-width:0; }
+.atomer-availability .atomer-panel { min-width:0; }
+
+.xtrek-tabs button { border:1px solid var(--color-border-subtle); border-radius:.5rem; padding:.45rem .8rem; }
+.xtrek-tabs [aria-current="step"] { font-weight:700; border-color:var(--color-accent,#ffac18); }
+.xtrek-row-edit { display:block; text-decoration:underline; }
+.atomer-availability fieldset { min-width:0; }

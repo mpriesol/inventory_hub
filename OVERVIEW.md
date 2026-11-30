@@ -138,3 +138,5 @@ Návrat kódu nevracia databázové migrácie ani už vykonané externé zápisy
 ## Rozpracované spustenie a opraviteľnosť
 
 [Priebežné odovzdanie](docs/warehouse-launch-continuation.md) zaznamenáva potvrdené rozhodnutia, stav implementácie, reset testovacích dokladov, prevzatie počiatočných zásob a presný postup pokračovania. Samotná prítomnosť týchto zmien vo vetve neznamená vykonaný reset ani zapnutú skladovú autoritu. Migrácie 051 a 052 pridávajú audit spracovania/archivácie faktúr a opráv príjemiek bez automatickej zmeny skladových množstiev.
+
+The xTrek workspace lives at `/xtrek` (availability, warehouse stock, orders and sales billing). The old `/sync/atomer` URL preserves receipt and run links. Credentials and schedules live at `/settings/connections/atomer`.
