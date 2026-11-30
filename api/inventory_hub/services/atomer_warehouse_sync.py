@@ -53,7 +53,7 @@ async def opening_candidates(db, supplier_code, run_id, codes):
     supplier, warehouse, profile = await atomer_inventory.active_profile(db, supplier_code)
     run = await db.get(AtomerInventoryRun, run_id)
     if (run is None or run.supplier_id != supplier.id or run.warehouse_id != warehouse.id
-            or run.profile_revision != profile.revision):
+            or run.profile_revision != profile.revision or run.document.get('scope') == 'all_linked'):
         raise WarehouseError('invalid_baseline')
     selected = set(codes)
     rows = {r['code']: r for r in run.document['rows'] if r['status'] in ('ready', 'unchanged') and r['product_id']

@@ -344,12 +344,23 @@ async def get_run(db, identifier, offset=0, limit=100, view="all", filters=None,
             "quantity_blocked": counts["blocked"],
             "quantity_excluded": counts["excluded"],
         }
-    if run.source_fetched_at and "delivery_check" not in (run.document or {}):
-        all_rows = [dict(row) for row in all_rows]
-        result["summary"] = {**result["summary"], "unconfirmed": await atomer_delivery_check.observe(
-            db, run, all_rows, run.source_fetched_at, result["coverage"])}
-    elif run.source_fetched_at:
-        result["summary"] = {**result["summary"], "unconfirmed": run.document["delivery_check"]}
+    # Earlier previews only recorded a timestamp. Recover field evidence from
+    # the previous immutable CSV, never infer it from a new proposal alone.
+    if run.source_fetched_at:
+        missing_evidence = any(r.get("unconfirmed_export_at") and "unconfirmed_fields" not in r for r in all_rows)
+        if "delivery_check" not in (run.document or {}) or missing_evidence:
+            all_rows = [dict(row) for row in all_rows]
+            await atomer_delivery_check.observe(db, run, all_rows, run.source_fetched_at, result["coverage"],
+                                                recorded_only="delivery_check" in (run.document or {}))
+        pending = [r for r in all_rows if r.get("unconfirmed_export_at")]
+        result["summary"] = {
+            **result["summary"], "unconfirmed": len(pending),
+            "pending_products": sum(r["kind"] != "parent" for r in pending),
+            "pending_linked": sum(r["kind"] != "parent" and bool(r.get("product_id")) for r in pending),
+            "pending_availability": sum("availability" in r.get("unconfirmed_fields", {}) for r in pending),
+            "pending_visibility": sum("visibility" in r.get("unconfirmed_fields", {}) for r in pending),
+            "pending_unknown": sum(not r.get("unconfirmed_fields") for r in pending),
+        }
     rows, matching = filter_rows(all_rows, filters, sort, direction)
     can_edit = run.status == "ready" and run.trigger != "daily"
     matched_codes = {r["code"] for r in matching}

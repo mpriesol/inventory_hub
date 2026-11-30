@@ -22,6 +22,13 @@ def normalize(value):
 
 
 def matches(row, filters):
+    if filters.view == "source_issues" and not any(reason in {
+        "source_identity_invalid", "source_identity_conflict", "source_duplicate_code", "source_parent_invalid",
+        "source_parent_unknown", "source_availability_invalid",
+    } for reason in row.get("reasons") or []):
+        return False
+    if filters.view == "supplier_issues" and "supplier_evidence_unknown" not in (row.get("warnings") or []):
+        return False
     if filters.view == "unconfirmed" and not row.get("unconfirmed_export_at"):
         return False
     if filters.view == "changes" and row["status"] != "changed":

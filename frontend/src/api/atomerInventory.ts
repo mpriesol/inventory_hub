@@ -15,7 +15,7 @@ export interface InventoryOptions {
 }
 export interface InventoryRun {
   id: string; supplier_code: string; warehouse_code: string; source_warehouse: string; source_at: string;
-  preview_hash: string; parts: number; completed_parts: number[]; counts: Record<string, number>;
+  scope?: 'supplier' | 'all_linked'; source_run_id?: string | null; preview_hash: string; parts: number; completed_parts: number[]; counts: Record<string, number>;
   adopted: number; rejected: number; expired: boolean;
 }
 export type InventoryView = 'scope' | 'all' | 'ready' | 'unchanged' | 'blocked';
@@ -41,6 +41,9 @@ export function inventoryPrepare(file: File, supplier: string, sourceAt: string,
   body.append('source_at', sourceAt); body.append('request_id', request);
   return hubUpload<InventoryRun>(base + '/runs', body);
 }
+
+export const inventoryAllLinked = (id: string) =>
+  hubRequest<InventoryRun>(base + '/runs/' + encodeURIComponent(id) + '/all-linked', {});
 
 export async function inventoryAdopt(run: InventoryRun, part: number) {
   const result = await hubRequest<{ part: number }>(base + '/runs/' + encodeURIComponent(run.id) + '/adopt',

@@ -64,6 +64,11 @@ async def page(run_id: UUID, view: Literal['all', 'scope', 'ready', 'unchanged',
     return await call(service.page(db, run_id, offset, limit, view))
 
 
+@router.post('/runs/{run_id}/all-linked', dependencies=[Depends(admin_access)])
+async def all_linked_preview(run_id: UUID, request: Request, db: AsyncSession = Depends(get_session)):
+    return await call(service.all_linked_preview(db, run_id, actor(request)))
+
+
 @router.post('/runs/{run_id}/adopt', dependencies=[Depends(admin_access)])
 async def adopt(run_id: UUID, payload: AdoptInput, request: Request, db: AsyncSession = Depends(get_session)):
     return await call(service.adopt(db, run_id, payload, actor(request)))

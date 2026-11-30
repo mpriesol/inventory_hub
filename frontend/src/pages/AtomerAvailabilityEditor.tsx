@@ -26,8 +26,9 @@ interface Props {
   run: AtomerAvailabilityDetail; query: AtomerAvailabilityQuery; canEdit: boolean; busy: boolean; canRead: boolean;
   load: (query: AtomerAvailabilityQuery, offset?: number) => void;
   edit: (selection: AtomerAvailabilitySelection, changes: AtomerAvailabilityChanges) => void;
+  checkImport: () => void; checkSource: () => void;
 }
-export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, load, edit }: Props) {
+export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, load, edit, checkImport, checkSource }: Props) {
   const { t, i18n } = useTranslation();
   const [editingCode, setEditingCode] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -76,12 +77,16 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
     const cardOverride = provenance && (provenance.label !== undefined || provenance.visible !== undefined);
     const editing = editable && editingCode === row.code;
     const visibilityLabel = (v: boolean | null) => t(v === null ? 'atomerAvailability.unknown' : 'atomerAvailability.' + (v ? 'visible' : 'hidden'));
-    const warnings = [...new Set([...row.reasons, ...(row.warnings || [])])];
+    const issues = [...new Set([...row.reasons, ...(row.warnings || [])])];
+    const sourceIssue = issues.some(key => key.startsWith('source_') || key === 'parent_state_unknown');
+    const transfer = row.unconfirmed_fields;
+    const needsStock = issues.includes('stock_unconfirmed') || issues.includes('stock_invalid');
+    const showCard = row.unconfirmed_export_at || issues.length > 0;
     return <tr key={row.code} className={row.kind === 'parent' ? 'atomer-family-row' : row.kind === 'variant' ? 'atomer-variant' : ''} data-testid={`atomer-row-${row.code}`}>
       <td className="atomer-select-cell">{editable && <input type="checkbox" checked={atomerRowEditable(row) && isSelected(row)} disabled={!editable || row.matches_filter === false}
         data-testid={`atomer-select-${row.code}`} aria-label={t('atomerAvailability.selectFor', { code: row.code })} onChange={event => toggle(row.code, event.target.checked)} />}</td>
       <td><div className="atomer-product"><ProductThumb key={row.image || row.code} url={row.image} name={row.name} size={48} /><div className="atomer-product-text">
-        <strong>{row.product_id ? <StockCardLink productId={row.product_id} sku={row.sku} warehouseCode={run.warehouse_code}>{row.name}</StockCardLink> : row.name}</strong>
+        <strong>{row.product_id ? <StockCardLink productId={row.product_id} sku={row.sku} warehouseCode={run.warehouse_code}>{row.name}{showCard && <small className="atomer-before">{t('xtrek.linkedCard', { id: row.product_id })}</small>}</StockCardLink> : row.name}</strong>
         <code>{row.code}</code>{row.sku && row.sku !== row.code && <small>Hub: {row.sku}</small>}
         {row.manual_override && <span className="atomer-status" title={[provenance?.actor, provenance?.updated_at].filter(Boolean).join(' · ')}>{t(cardOverride ? 'atomerAvailability.manualOverride' : 'atomerAvailability.edited')}</span>}
       </div></div></td>
@@ -107,18 +112,38 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
       </td>
       <td><span className="atomer-status">{t(`atomerAvailability.rowStatus.${row.status}`)}</span>
         {editable && <button type="button" className="xtrek-row-edit" data-testid={`atomer-edit-${row.code}`} onClick={() => setEditingCode(editing ? null : row.code)}>{t(editing ? 'common.close' : 'common.edit')}</button>}
-        {row.unconfirmed_export_at && <small className="atomer-before">{t('xtrek.pending')}</small>}
-        {query.view === 'issues' && !!warnings.length && <div className="atomer-row-warning">{warnings.map(reason => <span key={reason}>{t(`atomerAvailability.errors.${reason}`, { defaultValue: t('atomerAvailability.requestFailed') })}</span>)}</div>}
-        {query.view === 'issues' && row.supplier_reason && <small>{t(`productEditor.supplierStatus.${row.supplier_reason === 'supplier_quantity_unknown' ? 'unknown_quantity' : row.supplier_status || 'unknown'}`, { defaultValue: t('atomerAvailability.supplierUncertain') })}</small>}
+        {row.unconfirmed_export_at && <div className="xtrek-row-review">
+          <small>{t('xtrek.previousCsv', { date: new Date(row.unconfirmed_export_at).toLocaleDateString(i18n.language, { timeZone: 'Europe/Bratislava' }) })}</small>
+          {transfer?.availability !== undefined && <span>{t('xtrek.pendingDelivery', { before: row.current_availability, target: transfer.availability })}</span>}
+          {transfer?.visibility !== undefined && <span>{t('xtrek.pendingVisibility', { before: visibilityLabel(row.current_visibility), target: visibilityLabel(transfer.visibility) })}</span>}
+          {!transfer && <span>{t('xtrek.pendingWithoutFields')}</span>}
+          <button data-testid={`atomer-check-import-${row.code}`} onClick={checkImport}>{t('xtrek.checkImport')}</button>
+        </div>}
+        {!!issues.length && <div className="xtrek-row-review">
+          {issues.map(reason => <span key={reason}>{t(`atomerAvailability.errors.${reason}`, { defaultValue: t('atomerAvailability.requestFailed') })}</span>)}
+          {issues.includes('supplier_evidence_unknown') && row.supplier_status && <small>{t('productEditor.supplierStatus.' +
+            (row.supplier_reason === 'supplier_quantity_unknown' ? 'unknown_quantity' : row.supplier_status),
+            { defaultValue: t('atomerAvailability.supplierUncertain') })}</small>}
+          {sourceIssue ? <button onClick={checkSource}>{t('xtrek.checkCatalogRow', { code: row.parent_code && issues.includes('parent_state_unknown') ? row.parent_code : row.code })}</button>
+            : needsStock ? <Link to="/xtrek/stock">{t('xtrek.checkPhysical')}</Link>
+            : issues.includes('supplier_evidence_unknown') ? <Link to="/suppliers">{t('xtrek.checkSupplierFeed')}</Link>
+            : <Link to={'/product-trace?' + new URLSearchParams({ code: row.code })}>{t('xtrek.traceCode', { code: row.code })}</Link>}
+        </div>}
       </td>
     </tr>;
   };
   return <>
+    {query.view === 'unconfirmed' && run.summary.unconfirmed !== undefined && <section className="xtrek-transfer-summary" aria-label={t('xtrek.checkImport')}>
+      <strong>{t('xtrek.pendingFields', { delivery: run.summary.pending_availability ?? '–', visibility: run.summary.pending_visibility ?? '–' })}</strong>
+      {!!run.summary.pending_unknown && <span>{t('xtrek.unknownPendingFields', { count: run.summary.pending_unknown })}</span>}
+      <span>{t('xtrek.pendingCards', { linked: run.summary.pending_linked ?? '–', products: run.summary.pending_products ?? '–' })}</span>
+      <button onClick={checkImport}>{t('xtrek.checkImport')}</button>
+    </section>}
     <form className="atomer-fields" onSubmit={event => { event.preventDefault(); patchQuery({ search: search.trim() }); }}>
       <label className="atomer-search">{t('atomerAvailability.search')}<input type="search" maxLength={255} value={search} disabled={!canRead} data-testid="atomer-search" onChange={event => setSearch(event.target.value)} /></label>
       <Button type="submit" variant="secondary" disabled={!canRead} data-testid="atomer-search-submit">{t('atomerAvailability.searchAction')}</Button>
       <label>{t('atomerAvailability.viewLabel')}<select value={query.view} disabled={!canRead} data-testid="atomer-view" onChange={event => patchQuery({ view: event.target.value as AtomerAvailabilityQuery['view'] })}>
-        {(['changes', 'unconfirmed', 'issues', 'all'] as const).map(value => <option key={value} value={value}>{t(`atomerAvailability.views.${value}`)}</option>)}
+        {(['changes', 'unconfirmed', 'source_issues', 'supplier_issues', 'issues', 'all'] as const).map(value => <option key={value} value={value}>{t(`atomerAvailability.views.${value}`)}</option>)}
       </select></label>
       <label>{t('atomerAvailability.sortBy')}<select value={query.sort || 'code'} disabled={!canRead} data-testid="atomer-sort" onChange={event => patchQuery({ sort: event.target.value as AtomerAvailabilitySort })}>
         {(['code', 'name', 'sku', 'ean', 'qty_available', 'current_visibility', 'proposed_visibility', 'current_availability', 'proposed_availability', 'status', 'include_in_export', 'manual_override'] as const).map(value => <option key={value} value={value}>{t(`atomerAvailability.sorts.${value}`)}</option>)}
@@ -158,13 +183,13 @@ export function AtomerAvailabilityEditor({ run, query, canEdit, busy, canRead, l
       <th><input type="checkbox" data-testid="atomer-select-page" ref={element => { if (element) element.indeterminate = pageRows.some(isSelected) && !pageRows.every(isSelected); }} checked={!!pageRows.length && pageRows.every(isSelected)} disabled={!canEdit || !pageRows.length} aria-label={t('atomerAvailability.selectPage')} onChange={event => selectPage(event.target.checked)} /></th>
       {['product', 'availableQty', 'includeExport', 'visibility', 'availability', 'result'].map(key => <th key={key}>{t(`atomerAvailability.${key}`)}</th>)}</tr></thead>
       {families(run.rows || []).map(([key, family]) => <tbody key={key}>
-        {family.parent && family.parent.matches_filter !== false && family.parent.status === 'changed' ? rowView(family.parent) : (family.parent || family.children[0]?.parent_code) && <tr className="atomer-family-row" data-testid={`atomer-row-${key}`}><td /><td colSpan={6}><div className="atomer-product"><ProductThumb url={family.image} name={family.name} size={48} /><div className="atomer-product-text"><strong>{family.name}</strong><code>{key}</code></div></div></td></tr>}
+        {family.parent && family.parent.matches_filter !== false && (family.parent.status === 'changed' || query.view === 'source_issues' && family.parent.reasons.length > 0) ? rowView(family.parent) : (family.parent || family.children[0]?.parent_code) && <tr className="atomer-family-row" data-testid={`atomer-row-${key}`}><td /><td colSpan={6}><div className="atomer-product"><ProductThumb url={family.image} name={family.name} size={48} /><div className="atomer-product-text"><strong>{family.name}</strong><code>{key}</code><small>{t('xtrek.groupVariants')}</small></div></div></td></tr>}
         {family.children.map(rowView)}
       </tbody>)}
     </table></div>
     {!run.rows?.length && <p>{t('atomerAvailability.noRows')}</p>}
     <div className="atomer-pagination"><Button variant="secondary" size="sm" disabled={busy || run.offset === 0} onClick={() => load(query, Math.max(0, run.offset - 100))} data-testid="atomer-previous">{t('atomerAvailability.previous')}</Button>
-      <span>{t('atomerAvailability.page', { from: run.total ? run.offset + 1 : 0, to: Math.min(run.offset + (run.rows?.length || 0), run.total), total: run.total })}</span>
+      <span>{t('atomerAvailability.page', { from: run.total ? run.offset + 1 : 0, to: Math.min(run.offset + (run.rows?.length || 0), run.total), total: run.total })}{run.matched_total !== undefined && run.total > run.matched_total && <small className="atomer-before">{t('xtrek.matchingItems', { count: run.matched_total })}</small>}</span>
       <Button variant="secondary" size="sm" disabled={busy || run.offset + (run.rows?.length || 0) >= run.total} onClick={() => load(query, run.offset + 100)} data-testid="atomer-next">{t('atomerAvailability.next')}</Button></div>
   </>;
 }

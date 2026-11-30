@@ -18,7 +18,8 @@ from inventory_hub.atomer_inventory_types import AdoptInput, ProfileInput
 from inventory_hub.db_models import IdentifierType, MovementType, Product, ProductIdentifier, Shop
 from inventory_hub.db_models_ext import ShopProduct, StockBalance, StockMovement
 from inventory_hub.fifo_models import FifoLayer
-from inventory_hub.services import atomer_inventory as service, fifo
+from inventory_hub.services import atomer_inventory as service, atomer_warehouse_sync, fifo
+from inventory_hub.adapters.atomer_warehouse import WarehouseError
 from inventory_hub.services.atomer_inventory_source import InventoryError, parse
 from inventory_hub.stock_tracking_models import StockTracking
 
@@ -102,6 +103,44 @@ class AtomerInventoryDatabaseTests(unittest.IsolatedAsyncioTestCase):
         async with self.transaction() as db:
             return await service.adopt(db, UUID(run['id']), AdoptInput(preview_hash=run['preview_hash'], part=part,
                 confirmed=True), 'admin')
+
+    async def test_one_off_across_suppliers_reuses_export_and_never_expands_automation(self):
+        await self.open_stock('LEGACY', '5', '12')
+        await self.open_stock('UNOPENED', '3', '10')
+        original = await self.prepare([('SKU-A', '-1'), ('LEGACY', '2'), ('UNKNOWN', '6')])
+        self.assertEqual(original['counts']['outside_scope'], 1)
+        source_id = UUID(original['id'])
+        async with self.transaction() as db:
+            wide = await service.all_linked_preview(db, source_id, 'admin')
+            self.assertEqual(wide['scope'], 'all_linked')
+            self.assertEqual(wide['source_run_id'], str(source_id))
+            self.assertEqual(wide['source_sha256'], original['source_sha256'])
+            self.assertEqual((wide['counts']['ready'], wide['counts']['blocked']), (2, 1))
+            self.assertEqual((await service.all_linked_preview(db, source_id, 'admin'))['id'], wide['id'])
+            with self.assertRaisesRegex(WarehouseError, 'invalid_baseline'):
+                await atomer_warehouse_sync.opening_candidates(db, 'fifo-receipt', UUID(wide['id']), [])
+        result = await self.adopt(wide)
+        self.assertEqual(result, await self.adopt(wide))
+        self.assertEqual({r['status'] for r in result['items']}, {'adopted'})
+        async with self.transaction() as db:
+            counts = dict((await db.execute(select(StockBalance.product_id, StockBalance.qty_on_hand)
+                .where(StockBalance.warehouse_id == self.warehouse_id))).all())
+            self.assertEqual([counts[self.products[sku]] for sku in ('LEGACY', 'SKU-A', 'UNOPENED')], [2, 0, 3])
+            self.assertEqual(set(await db.scalars(select(StockMovement.reference_type)
+                .where(StockMovement.reference_type == 'stock_adjustment'))), {'stock_adjustment'})
+
+    async def test_all_linked_excludes_parent_duplicate_and_conflicting_shop_codes(self):
+        async with self.transaction() as db:
+            shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'xtrek'))
+            db.add(ShopProduct(shop_id=shop_id, product_id=self.products['SKU-B'], external_code='SKU-A',
+                               external_product_id='201', external_variant_id='501', is_variant=True, parent_code='LEGACY'))
+        original = await self.prepare([('SKU-A', 2), ('LEGACY', 1), ('SAME', 1), ('SAME', 1)])
+        async with self.transaction() as db:
+            wide = await service.all_linked_preview(db, UUID(original['id']), 'admin')
+            page = await service.page(db, UUID(wide['id']), 0, 50, 'blocked')
+            self.assertEqual([r['reason'] for r in page['items']],
+                             ['identity_conflict', 'variant_required', 'code_duplicate', 'code_duplicate'])
+            self.assertEqual(wide['parts'], 0)
 
     async def test_opening_negative_override_tracked_and_repeat_receipt(self):
         await self.open_stock('SKU-A', '5', '12')

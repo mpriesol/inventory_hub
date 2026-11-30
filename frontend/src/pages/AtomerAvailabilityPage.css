@@ -78,6 +78,9 @@
 .xtrek-row-edit { display:block; text-decoration:underline; }
 .atomer-availability fieldset { min-width:0; }
 
+.xtrek-row-review { display: grid; justify-items: start; gap: .25rem; min-width: 11rem; margin-top: .35rem; }
+.xtrek-transfer-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin: .75rem 0; }
+.xtrek-transfer-summary button, .xtrek-row-review :is(a, button) { color: var(--color-accent); text-decoration: underline; text-align: left; }
 .xtrek-catalog-source { display: grid; gap: .65rem; margin-top: .75rem; }
 .xtrek-catalog-source ol { margin: 0; padding-inline-start: 1.6rem; list-style: decimal; }
 .xtrek-catalog-source li + li { margin-top: .45rem; }
