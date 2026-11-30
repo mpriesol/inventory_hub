@@ -120,7 +120,8 @@ API používa existujúci operator token a `Cache-Control: no-store`:
 | `PUT /supplier-availability/{supplier}` | Uloženie s `expected_revision`; striktne validované `enabled`, `feed_key`, `interval_seconds`, `freshness_seconds`, `min_coverage_percent` |
 | `POST /supplier-availability/{supplier}/run` | Trvalé zaradenie ručného behu s `expected_revision`; odpoveď 202 |
 | `POST /supplier-availability/{supplier}/links/reconcile` | Lokálna dávka prepojenia existujúcich údajov; `after_product_id`, limit 1–500, konflikty a pokračovací kurzor |
-| `POST /supplier-availability/{supplier}/links/confirmed-codes` | Správcom potvrdené väzby pre najviac 50 existujúcich kariet. Vyžaduje presné Hub ID, SKU, platný GTIN uložený na karte a raw dodávateľský kód. Každý konflikt má vlastný výsledok. |
+| `GET /supplier-availability/northfinder/links/identifier-preview` | Správcovský náhľad dodávateľských kódov pre príjem z katalógu a dokladov Northfinder. |
+| `POST /supplier-availability/{supplier}/links/confirmed-codes` | Najviac 50 potvrdených kódov. Vyžaduje presné Hub ID, SKU, uložený platný GTIN a dodávateľský kód. Voľba `identifiers_only=true` uloží identifikátory pre príjem. Každý konflikt má vlastný výsledok. |
 | `GET /product-editor/products/{product_id}/availability-status` | Desať posledných zmien stavu dodávateľa alebo potvrdeného textu v e-shope a posledná potvrdená synchronizácia po jednotlivých e-shopoch. |
 
 Revizia 0 znamená ešte neuložené nastavenia. Interval a plánovanie sú v PostgreSQL `supplier_availability_settings`; prihlasovacie údaje, parser a texty dostupnosti ostávajú v existujúcom súborovom dodávateľskom configu. Každý beh zachová hash celého configu a jeho revíziu. Pred prijatím sa znovu overia. Do auditu sa neukladá URL ani autentizácia.

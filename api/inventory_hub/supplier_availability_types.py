@@ -86,11 +86,12 @@ class VerifiedSupplierLinkInput(BaseModel):
 class VerifiedSupplierLinksInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     confirmed: Literal[True]
+    identifiers_only: bool = False
     items: list[VerifiedSupplierLinkInput] = Field(min_length=1, max_length=50)
 
     @model_validator(mode="after")
     def unique_items(self):
-        if (len({row.product_id for row in self.items}) != len(self.items)
+        if ((not self.identifiers_only and len({row.product_id for row in self.items}) != len(self.items))
                 or len({row.supplier_sku for row in self.items}) != len(self.items)):
             raise ValueError("Select distinct cards and supplier codes")
         return self

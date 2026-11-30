@@ -16,6 +16,12 @@ Chýbajúci EAN alebo parameter je viditeľné upozornenie. Protichodný platný
 
 Pri stratenej odpovedi obnovte výsledok uloženého náhľadu. Opakovanie tej istej potvrdenej operácie nepridá ďalší alias ani druhú väzbu. Ak sa identita medzi náhľadom a potvrdením zmení, pripravte nový náhľad po kontrole pôvodného výsledku.
 
+## Kódy Northfinderu pre príjem
+
+Správca môže v **Nastavenia → Dostupnosť → Northfinder → Dodávateľské kódy pre príjem** skontrolovať chýbajúce dodávateľské identifikátory aktuálnych skladových kariet. Náhľad používa jednoznačný GTIN z uloženého katalógu alebo faktúry, existujúce prepojenie na dodávateľskú položku a overené Northfinder PDF. Pri tovarovom riadku PDF môže Hub nájsť presné existujúce SKU z vytlačeného modelového kódu, zhodného číselného kódu farby a výslovne uvedenej veľkosti. Karta musí mať vlastný jednoznačný platný GTIN. Pri rozpore vlastníkov, GTIN alebo variantov zostane kód na kontrolu.
+
+Náhľad číta `GET /api/supplier-availability/northfinder/links/identifier-preview`. Potvrdenie použije existujúci zápis overených kódov v dávkach najviac po 50. S `identifiers_only=true` sa ukladá iba dodávateľský identifikátor k aktuálnej aktívnej karte. Zachová sa pôvodný kód a EAN na faktúre. Zápis je idempotentný a príjem môže cez dodávateľský identifikátor nájsť príslušný riadok aj po skene EAN z karty.
+
 ## Upozornenia pri zakladaní kariet
 
 [Príprava importu](product-imports.md) kontroluje existujúce karty pred uložením. Zobrazuje dôvod návrhu: zhodný platný EAN, presné SKU, dodávateľský identifikátor alebo podobný názov/SKU. Obsluha môže vybrať existujúcu kartu. Pri samotnej podobnosti môže výslovne potvrdiť, že ide o nový produkt; presný identifikačný konflikt tým nemožno obísť.

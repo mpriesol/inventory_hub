@@ -52,6 +52,17 @@ export const runSupplierAvailability = (supplier: string, expected_revision: num
 export const reconcileSupplierLinks = (supplier: string, after_product_id: number, signal?: AbortSignal) =>
   hubRequest<SupplierLinkReconciliation>(`${base}/${encodeURIComponent(supplier)}/links/reconcile`, { after_product_id, limit: 500 }, signal);
 
+export interface VerifiedSupplierCode { product_id: number; hub_sku: string; supplier_sku: string; ean: string }
+export interface SupplierCodePreview {
+  total: number; linked: number; unresolved: number; inactive_unlinked: number; conflicts: number; items: VerifiedSupplierCode[];
+}
+export interface SupplierCodeResult { product_id: number; hub_sku: string; supplier_sku: string; created_identifier?: boolean; error?: string }
+const northfinderLinks = `${base}/northfinder/links`;
+export const previewNorthfinderCodes = (signal?: AbortSignal) =>
+  hubRequest<SupplierCodePreview>(`${northfinderLinks}/identifier-preview`, undefined, signal);
+export const saveNorthfinderCodes = (items: VerifiedSupplierCode[], signal?: AbortSignal) =>
+  hubRequest<{ items: SupplierCodeResult[] }>(`${northfinderLinks}/confirmed-codes`, { confirmed: true, identifiers_only: true, items }, signal);
+
 export const getSupplierObservation = (supplier: string, sku: string, signal?: AbortSignal) =>
   hubRequest<SupplierObservation>(`${base}/${encodeURIComponent(supplier)}/observation?${new URLSearchParams({ sku })}`, undefined, signal);
 

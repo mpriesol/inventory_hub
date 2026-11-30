@@ -3882,6 +3882,13 @@
     "next": "Next",
     "itemPage": "Items {{first}} – {{last}} of {{total}}",
     "reconcileLinks": "Link supplier availability",
+    "supplierCodes": {
+      "title": "Supplier codes for receiving",
+      "preview": "Check supplier codes",
+      "apply": "Save codes ({{count}})",
+      "summary": "Northfinder cards {{total}}. Codes recorded on {{linked}} cards. After saving, {{unresolved}} cards lack a code, including {{inactive}} inactive cards. Conflicts for {{conflicts}} codes.",
+      "result": "Codes added {{saved}}. Rejected {{failed}}."
+    },
     "linksHelp": "Adds unambiguous links between existing products and supplier codes using saved data. SKUs and stock quantities stay unchanged; nothing is sent to shops. Refresh the stock table afterwards.",
     "linksComplete": "Linking completed. Products checked: {{scanned}}.",
     "linksProgress": "Linking in progress. Products checked: {{scanned}}.",

@@ -30,6 +30,8 @@ from inventory_hub.routers import receiving_db, suppliers
 from inventory_hub.services import invoice_archive as archive
 from inventory_hub.services import invoice_export
 from inventory_hub.services import invoice_processing, invoice_upload, receiving_source
+from inventory_hub.services import northfinder_supplier_codes, receiving_lookup, supplier_links
+from inventory_hub.supplier_availability_types import VerifiedSupplierLinksInput
 from test_sk_profi_bike_invoice import invoice_text
 from test_northfinder_invoice import invoice_pages
 
@@ -60,6 +62,62 @@ class InvoiceArchiveDatabaseTests(InvoiceDatabaseCase):
             result = await archive.ingest_invoice(db, **source)
             await db.commit()
             return result
+
+    async def test_northfinder_printed_variant_code_enables_ean_lookup_without_a_second_offer(self):
+        ean, sku, code = "4000000000006", "BU-7777OR-307XL", "12345-307-005"
+        description = "BU-7777OR 307blueblue XL outdoor fixture"
+        async with self.sessions.begin() as db:
+            supplier = await db.scalar(text(
+                "INSERT INTO suppliers(code,name) VALUES ('northfinder','Northfinder fixture') RETURNING id"))
+            await db.execute(text("UPDATE products SET sku=:sku,brand='Northfinder' WHERE id=:id"),
+                             {"sku": sku, "id": self.product_id})
+            await db.execute(text("""
+                INSERT INTO product_identifiers(product_id,identifier_type,value) VALUES (:product,'ean',:ean)
+            """), {"product": self.product_id, "ean": ean})
+            catalog_id = await db.scalar(text("""
+                INSERT INTO supplier_products(supplier_id,supplier_sku,name) VALUES (:supplier,'FEED-1','Fixture')
+                RETURNING id
+            """), {"supplier": supplier})
+            await db.execute(text("""
+                INSERT INTO product_supply_sources(product_id,supplier_product_id) VALUES (:product,:catalog)
+            """), {"product": self.product_id, "catalog": catalog_id})
+            await db.execute(text("""
+                INSERT INTO product_identifiers(product_id,supplier_id,identifier_type,value)
+                VALUES (:product,:supplier,'supplier_sku','FEED-1')
+            """), {"product": self.product_id, "supplier": supplier})
+        document = self.source(supplier_id=supplier)
+        document["metadata"].update(invoice_number="3260001", total_without_vat="97.46",
+                                    vat_amount="22.42", total_with_vat="119.88")
+        line = {**document["lines"][0], "supplier_sku": code, "product_name": description,
+                "ean": None, "barcodes": [], "matched_product_id": None, "source_facts": {"line_type": "goods"},
+                "quantity": "1", "unit_price": "48.73", "total_price": "48.73",
+                "unit_price_with_vat": "59.94", "total_price_with_vat": "59.94"}
+        document["lines"] = [line, {**line, "line_number": 2, "source_line_key": "wrong-colour",
+                                    "supplier_sku": "12345-377-005"}]
+        await self.ingest(document)
+        csv_folder = self.data_root / "suppliers" / "northfinder" / "invoices" / "csv"
+        csv_folder.mkdir(parents=True, exist_ok=True)
+        (csv_folder / "3260001.csv").write_text(
+            f"SCM;TITLE;QTY;PRICE;EAN\n{code};{description};1;48.73;\n", encoding="utf-8")
+
+        async with self.sessions.begin() as db:
+            before = await receiving_lookup.lookup(db, ean)
+            self.assertEqual(before["candidates"], [])
+            plan = await northfinder_supplier_codes.preview(db)
+            expected = {"product_id": self.product_id, "hub_sku": sku, "supplier_sku": code, "ean": ean}
+            self.assertEqual(plan["items"], [expected])
+            request = VerifiedSupplierLinksInput(confirmed=True, identifiers_only=True, items=plan["items"])
+            first = await supplier_links.link_verified_codes(db, "northfinder", request, actor="fixture")
+            replay = await supplier_links.link_verified_codes(db, "northfinder", request, actor="fixture")
+            self.assertTrue(first["items"][0]["created_identifier"])
+            self.assertFalse(replay["items"][0]["created_identifier"])
+            found = (await receiving_lookup.lookup(db, ean))["candidates"]
+            self.assertEqual([(row["invoice_no"], row["lines"][0]["sku"], row["lines"][0]["unit_price"])
+                              for row in found], [("3260001", code, "48.73")])
+            self.assertEqual((await northfinder_supplier_codes.preview(db))["items"], [])
+        self.assertEqual(await self.scalar("SELECT count(*) FROM supplier_products"), 1)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM product_supply_sources"), 1)
+        await self.assert_no_inventory_effects()
 
     async def test_ingest_preserves_source_rounding_lines_and_original_without_stock(self):
         result = await self.ingest(self.source())
