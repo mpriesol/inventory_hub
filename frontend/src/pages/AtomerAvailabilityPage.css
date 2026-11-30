@@ -69,7 +69,7 @@
 .xtrek-action { margin-top:auto; }
 .xtrek-attention { border-inline-start:3px solid var(--color-warning,#d89c20); }
 .xtrek-effect { font-size:.72rem; color:var(--color-text-secondary); display:block; }
-.atomer-availability .atomer-availability { padding:0; }
+.atomer-availability > .atomer-availability { margin: 0; padding: 0; }
 .atomer-availability { min-width:0; }
 .atomer-availability .atomer-panel { min-width:0; }
 

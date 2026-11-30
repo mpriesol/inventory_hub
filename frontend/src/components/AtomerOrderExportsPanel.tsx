@@ -117,13 +117,19 @@ export function AtomerOrderExportsPanel({ admin, receiptRunId, configure = false
       if (!signal.aborted) setSettings(updated);
     }, 'settingsFailed');
   }
+  const pause = settings?.paused_reason;
+  const accessRejected = !!pause && [
+    'atomer_orders_authentication_failed', 'atomer_orders_wrong_shop',
+    'atomer_order_credentials_unavailable', 'atomer_order_credentials_not_configured', 'atomer_orders_credentials_missing',
+  ].includes(pause);
+  const orderError = (code: string) => t('atomerOrders.errors.' + code, { defaultValue: label('exportFailed') });
   const actionable = !!settings?.credentials_configured && !settings?.paused_reason && !busy && !pending && !uncertain;
   const showRow = (row: OrderExportRun) => <React.Fragment key={row.id}><div className="atomer-download" data-testid={'atomer-order-run-' + row.id}>
     <div><strong>{label(row.trigger === 'manual' ? 'window.' + row.window : 'trigger.' + row.trigger)} · {label('status.' + row.status)}</strong>
       <small>{date(row.created_at)}{row.date_from && row.date_to && ` · ${row.date_from} – ${row.date_to} (${row.timezone})`}</small>
       {row.order_count !== null && <small>{label('count', { count: row.order_count })}</small>}
       {row.status === 'completed' && row.order_count === 0 && !row.source_sha256 && <small>{label('emptyExport')}</small>}
-      {row.error && <small className="atomer-error">{t('atomerOrders.errors.' + row.error, { defaultValue: label('exportFailed') })}</small>}
+      {row.error && (row !== runs[0] || row.error !== pause) && <small className="atomer-error">{orderError(row.error)}</small>}
     </div>
     <div className="atomer-actions">
       {row.status === 'completed' && (row.download_available || row.order_count === 0) && <Button variant="secondary" size="sm" aria-expanded={review?.id === row.id && !review.compare}
@@ -145,10 +151,16 @@ export function AtomerOrderExportsPanel({ admin, receiptRunId, configure = false
     {settings && <>
       <p>{label(settings.enabled ? 'dailyOn' : 'dailyOff')}{settings.enabled && settings.next_run_at && ' · ' + label('next', { date: date(settings.next_run_at) })}</p>
       {settings.checkpoint_at && <p className="atomer-muted">{label('checkpoint', { date: date(settings.checkpoint_at) })}</p>}
-      {settings.paused_reason && <p className="atomer-notice" role="alert">{t('atomerOrders.errors.' + settings.paused_reason, { defaultValue: label('paused') })}</p>}
       {!settings.credentials_configured && <p className="atomer-notice">{label(admin ? 'missingAdmin' : 'missingOperator')}</p>}
+      {pause && <div className="atomer-notice atomer-actions">
+        <p role="alert">{orderError(pause)} {!admin && label('resumeOperator')}</p>
+        {admin && settings.credentials_configured && (configure || !accessRejected) && <Button variant="secondary" size="sm"
+          disabled={busy || pending} data-testid="atomer-order-resume" onClick={() => saveSchedule(settings.enabled)}>
+          {label(settings.enabled ? 'resume' : 'resumeManual')}</Button>}
+        {admin && !configure && accessRejected && <Link to="/settings/connections/atomer#orders">{t('xtrek.connect')}</Link>}
+      </div>}
       {!configure && <>
-      {!settings.credentials_configured && <Link to="/settings/connections/atomer#orders">{t('xtrek.connect')}</Link>}
+      {!settings.credentials_configured && (!pause || !accessRejected) && <Link to="/settings/connections/atomer#orders">{t('xtrek.connect')}</Link>}
       <div className="atomer-actions">
         {!receiptRunId && <>
           <Button variant="secondary" disabled={!actionable} data-testid="atomer-order-today" onClick={() => start('manual', 'today')}>{label('today')}</Button>
@@ -169,8 +181,6 @@ export function AtomerOrderExportsPanel({ admin, receiptRunId, configure = false
           <Button type="submit" variant="secondary" disabled={busy || !username.trim() || !password} data-testid="atomer-order-save">{label('saveCredentials')}</Button>
         </form>
         <Button variant="secondary" size="sm" disabled={busy || (!settings.enabled && !settings.credentials_configured)} data-testid="atomer-order-schedule" onClick={() => saveSchedule(!settings.enabled)}>{label(settings.enabled ? 'disable' : 'enable')}</Button>
-        {settings.paused_reason && <Button variant="secondary" size="sm" data-testid="atomer-order-resume" disabled={busy || !settings.credentials_configured}
-          onClick={() => saveSchedule(settings.enabled)}>{label('resume')}</Button>}
       </section>}
     </>}
   </section>;

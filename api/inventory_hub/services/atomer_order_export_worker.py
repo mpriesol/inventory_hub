@@ -21,6 +21,7 @@ ACCESS_ERRORS = {
 SOURCE_ERRORS = ACCESS_ERRORS | {
     'atomer_orders_invalid_window', 'atomer_orders_incomplete', 'atomer_orders_timeout',
     'atomer_orders_too_large', 'atomer_orders_source_unavailable', 'atomer_orders_invalid_export',
+    'atomer_orders_xml_action_missing',
 }
 
 
