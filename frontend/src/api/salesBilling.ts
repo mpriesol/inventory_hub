@@ -22,9 +22,10 @@ export interface BillingPreview extends BillingPreviewInput {
   lines: { position: number; description: string; kind:string; unit_net:string; quantity: string; net: string; gross: string; rate: string }[];
 }
 export interface BillingIssue extends BillingPreviewInput {
+  link_to_order?:boolean;
   request_id: string; preview_hash: string; customer_type: 'consumer' | 'business'; delivered_and_advance_checked: true;
 }
-export interface BillingCredit { request_id: string; reason: string; confirmed: true; lines?:{position:number;quantity:string}[] }
+export interface BillingCredit { link_to_order?:boolean; request_id: string; reason: string; confirmed: true; lines?:{position:number;quantity:string}[] }
 export interface BillingResult { invoice_id: number; number: string }
 
 export const billingSettings = () => hubRequest<BillingSettings>(root + '/settings');

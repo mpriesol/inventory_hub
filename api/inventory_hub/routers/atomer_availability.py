@@ -1,7 +1,8 @@
-"""Authenticated local Atomer preview and download, with no Atomer writes."""
+"""Atomer previews, CSV downloads and explicit outbound delivery."""
 
 import hashlib
 import re
+from pydantic import BaseModel, Field, StrictBool
 from typing import Annotated, Literal
 from uuid import UUID
 from fastapi import (
@@ -21,7 +22,7 @@ from inventory_hub.access import admin_access, operator_access
 from inventory_hub.database import get_session
 from inventory_hub.routers.stock_publication import NoStoreRoute
 from inventory_hub.atomer_availability_types import Configure, RunInput, ExportInput, EditInput, RowFilter, ReceiptQuantityInput, FeedAccessInput
-from inventory_hub.services import atomer_availability as service, atomer_daily_feed as feed
+from inventory_hub.services import atomer_availability as service, atomer_daily_feed as feed, xtrek_delivery as delivery
 
 router = APIRouter(
     prefix="/atomer-availability",
@@ -192,3 +193,48 @@ def csv_response(file):
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+class DirectSettings(BaseModel):
+    revision: int = Field(ge=0)
+    daily: StrictBool
+
+
+@router.get('/delivery/settings')
+async def delivery_settings(db: AsyncSession = Depends(get_session)):
+    return await delivery.settings(db)
+
+
+@router.put('/delivery/settings', dependencies=[Depends(admin_access)])
+async def delivery_config(cfg: DirectSettings, request: Request, db: AsyncSession = Depends(get_session)):
+    return await call(delivery.configure(db,cfg.revision,cfg.daily,actor(request)))
+
+
+@router.get('/runs/{run_id}/delivery')
+async def delivery_status(run_id: UUID, db: AsyncSession = Depends(get_session)):
+    return await delivery.catalog_status(db,str(run_id))
+
+
+class DirectRun(BaseModel):
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
+@router.post('/runs/{run_id}/delivery', dependencies=[Depends(admin_access)])
+async def queue_delivery(run_id: UUID, payload: DirectRun, request: Request, db: AsyncSession = Depends(get_session)):
+    return await call(delivery.queue_catalog(db,str(run_id),actor(request),revision=payload.expected_revision))
+
+
+@router.post('/runs/{run_id}/delivery/check', dependencies=[Depends(admin_access)])
+async def check_delivery(run_id: UUID, db: AsyncSession = Depends(get_session)):
+    await delivery.verify_again(db,run_id=str(run_id))
+    return await delivery.catalog_status(db,str(run_id))
+
+
+class CloseDelivery(BaseModel):
+    target: str = Field(min_length=1,max_length=255)
+
+
+@router.post('/runs/{run_id}/delivery/close', dependencies=[Depends(admin_access)])
+async def close_delivery(run_id: UUID, body: CloseDelivery, request: Request, db: AsyncSession = Depends(get_session)):
+    await delivery.resolve_review(db,actor(request),run_id=str(run_id),target=body.target)
+    return await delivery.catalog_status(db,str(run_id))

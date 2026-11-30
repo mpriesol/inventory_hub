@@ -160,6 +160,8 @@ class HubSalesDatabaseTests(InvoiceDatabaseCase):
             partial = migration.with_name('070_partial_sales_credits.sql').read_text()
             await raw.execute(partial)
             await raw.execute(partial)
+            await raw.execute(migration.with_name('055_atomer_availability.sql').read_text())
+            await raw.execute(migration.with_name('071_xtrek_delivery.sql').read_text())
             self.shop_id = await connection.scalar(text("SELECT id FROM shops WHERE code='xtrek'"))
         async with self.sessions() as db:
             status = await service.configure(db, BillingProfileInput(revision=0, issuer=ISSUER, series='TEST',
@@ -249,6 +251,44 @@ class HubSalesDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual(await self.scalar('SELECT sum(total_without_vat) FROM uploaded_invoices'),0)
         self.assertEqual(await self.scalar('SELECT count(*) FROM hub_sales_issued_documents'),3)
         await self.assert_no_inventory_effects()
+
+    async def test_existing_document_can_be_linked_to_its_own_order_once(self):
+        await self.fixture_enable()
+        issue = await self.issue(await self.request())
+        async with self.sessions() as db:
+            for _ in range(2):
+                result = await service.link_existing(db, issue['invoice_id'], 'fixture')
+                self.assertEqual(result['status'], 'queued')
+            with self.assertRaisesRegex(source.BillingOrderError, 'invoice_missing'):
+                await service.link_existing(db, issue['invoice_id'] + 100, 'fixture')
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM xtrek_deliveries')), 1)
+
+    async def test_order_reference_outbox_replays_and_crash_only_verifies(self):
+        from inventory_hub.services import xtrek_delivery as delivery
+        await self.fixture_enable()
+        request=(await self.request()).model_copy(update={'link_to_order':True})
+        result=await self.issue(request)
+        self.assertEqual(await self.issue(request),result)
+        async with self.sessions() as db:
+            pending=await delivery.claim(db)
+            self.assertFalse(pending['verify'])
+            self.assertEqual(pending['payload']['order'],ORDER)
+            await db.commit()
+            restarted=await delivery.claim(db)
+            self.assertTrue(restarted['verify'])
+            self.assertEqual(restarted['id'],pending['id'])
+            await delivery.finish(db, restarted['id'], 'uncertain')
+            self.assertFalse(await delivery.resolve_review(db, 'fixture', invoice_id=result['invoice_id']))
+            await delivery.verify_again(db, invoice_id=result['invoice_id'])
+            self.assertTrue((await delivery.claim(db))['verify'])
+            await delivery.finish(db, restarted['id'], 'not_observed', checked=True)
+            self.assertTrue(await delivery.resolve_review(db, 'fixture', invoice_id=result['invoice_id']))
+            self.assertFalse((await delivery.claim(db))['verify'])
+            await delivery.finish(db,restarted['id'],None)
+            await db.commit()
+            self.assertEqual((await delivery.note_status(db,result['invoice_id']))['status'],'verified')
+            self.assertIsNone(await delivery.claim(db))
+        self.assertEqual(await self.scalar('SELECT count(*) FROM xtrek_deliveries'),1)
 
     async def test_changed_source_fails_without_consuming_a_number(self):
         await self.fixture_enable()

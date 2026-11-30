@@ -127,7 +127,9 @@ const invoiceStock = {
   items: [{ line: 2, code: 'NF-M', name: 'Fixture', product_id: 5, sku: 'HUB-M', source_quantity: '-2', quantity: '0',
     hub_quantity: '4', status: 'ready', reason: null, outcome: null }],
 };
+const latestPageRead = () => calls.filter(call => call.method === 'GET' && call.path.includes('offset=')).at(-1)?.path || '';
 const postedParts = [];
+const deliveryReports = new Map();
 const warehouseStatus = { configured: true, revision: 2, enabled: true, counts: { outbound_uncertain: 1 }, events: [] };
 let switchedToHub = false;
 global.fetch = async (path, init = {}) => {
@@ -158,6 +160,14 @@ global.fetch = async (path, init = {}) => {
   assert(path.startsWith('/api/atomer-availability/'), 'Only the local Atomer export API may be called');
   calls.push({ path, body, method: init.method || 'GET' });
   const url = new URL(path, dom.window.location.href);
+  if (url.pathname.endsWith('/delivery/settings')) return response({revision: 0, daily: false});
+  if (url.pathname.endsWith('/delivery')) {
+    if (init.method === 'POST') {
+      assert(body.expected_revision >= 1);
+      deliveryReports.set(url.pathname,{counts:{queued:1},issues:[]});
+    }
+    return response(deliveryReports.get(url.pathname) || {counts:{},issues:[]});
+  }
   if (url.pathname.endsWith('/options')) {
     if (delayedRead) { const wait = delayedRead; delayedRead = null; return new Promise(resolve => { wait.resolve = () => resolve(response(options)); }); }
     return response(options);
@@ -390,9 +400,9 @@ async function input(id, value) { await act(async () => { const target = require
   assert(document.querySelector('.atomer-family-row').textContent.includes('Large family'));
   await click('atomer-select-LEAF-100'); await input('atomer-bulk-availability', 'do 7 dní'); await click('atomer-bulk-apply');
   assert.deepEqual(editBodies.at(-1).selection.codes, ['LEAF-0', 'LEAF-100'], 'Explicit selection survives pagination');
-  assert(calls.at(-1).path.includes('offset=100'), 'Saving row edits retains the current page');
+  assert(latestPageRead().includes('offset=100'), 'Saving row edits retains the current page');
   await input('atomer-search', 'Bulk'); await click('atomer-search-submit'); await input('atomer-sort', 'qty_available');
-  assert(calls.at(-1).path.includes('search=Bulk') && calls.at(-1).path.includes('sort=qty_available'), 'Search and sorting are server-side');
+  assert(latestPageRead().includes('search=Bulk') && latestPageRead().includes('sort=qty_available'), 'Search and sorting are server-side');
   await click('atomer-select-all'); await click('atomer-select-LEAF-0');
   await input('atomer-bulk-availability', 'do 4 dní'); await input('atomer-bulk-visibility', 'false'); await click('atomer-bulk-persist'); await click('atomer-bulk-apply');
   const bulk = editBodies.at(-1);
@@ -402,7 +412,7 @@ async function input(id, value) { await act(async () => { const target = require
   assert.equal(paged.rows.find(row => row.code === 'LEAF-6001').proposed_availability, 'do 4 dní', 'Bulk edit reaches later pages beyond 5000 rows');
   assert.equal(paged.rows.find(row => row.code === 'LEAF-0').proposed_availability, 'do 7 dní', 'Excluded row preserved');
   assert.equal(paged.rows.find(row => row.code === 'STABLE').proposed_visibility, true, 'Unmatched filter rows unchanged');
-  await input('atomer-view', 'issues'); assert(calls.at(-1).path.includes('offset=0'));
+  await input('atomer-view', 'issues'); assert(latestPageRead().includes('offset=0'));
   await click('atomer-filters-toggle'); await click('atomer-reset-filters'); await input('atomer-view', 'issues');
   assert(required('atomer-row-BIG')); assert(required('atomer-row-BAD')); assert(!find('atomer-row-LEAF-0'));
   const staleFilter = { view: 'all' }; delayedDetail = staleFilter;
@@ -439,6 +449,8 @@ async function input(id, value) { await act(async () => { const target = require
   await input('atomer-availability-MANUAL-UNKNOWN', 'overíme');
   assert.equal(editBodies.at(-1).changes.availability, 'overíme');
   assert.equal(manual.rows[0].qty_available, null, 'Availability editing does not invent a confirmed zero quantity');
+  await click('xtrek-send-changes');
+  assert.equal(deliveryReports.get('/api/atomer-availability/runs/'+manual.id+'/delivery').counts.queued,1);
   await render('stock','/xtrek/stock','stock');
   assert(required('atomer-inventory-adopt').disabled);
   await click('atomer-inventory-confirm'); await click('atomer-inventory-adopt');

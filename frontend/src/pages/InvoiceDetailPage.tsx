@@ -12,6 +12,7 @@ import { invoiceDate, invoiceError, invoiceMoney, InvoicePaymentBadge } from './
 import { todayDate } from '../utils/format';
 import { InvoiceProcessingPanel } from '../components/InvoiceProcessingPanel';
 import { InvoiceProductLines } from '../components/InvoiceProductLines';
+import { InvoiceAtomerLink } from '../components/XtrekDelivery';
 import { AtomerBillingCredit } from '../components/AtomerBillingPanel';
 import './invoiceArchive.css';
 
@@ -325,6 +326,7 @@ export function InvoiceDetailPage() {
       </section>}</div></div>
       {facts?.correction && <p>{t('salesBilling.originalInvoice')}{' '}
         <Link to={`/invoices/${facts.correction.invoice_id}`}>{facts.correction.number}</Link></p>}
+      {facts?.issued_by_hub && (!hubUser() || hubUser()?.role === 'admin') && <InvoiceAtomerLink invoice={invoice.id}/>}
       {facts?.issued_by_hub && invoice.document_type === 'invoice' && (!hubUser() || hubUser()?.role === 'admin') &&
         <AtomerBillingCredit key={`${access}:${invoice.id}`} invoice={invoice.id} />}
       <InvoiceProcessingPanel key={invoice.id} invoice={invoice} disabled={busy || !!pending || conflict || editing}

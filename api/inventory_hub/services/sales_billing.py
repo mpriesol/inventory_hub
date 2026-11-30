@@ -36,6 +36,17 @@ async def shop_id(db, *, lock=False):
     return identifier
 
 
+async def link_existing(db, invoice_id, actor):
+    from inventory_hub.services import xtrek_delivery
+    row = (await db.execute(text("""SELECT order_number, document_number
+        FROM hub_sales_issued_documents WHERE invoice_id=:invoice AND shop_id=:shop"""),
+        {'invoice': invoice_id, 'shop': await shop_id(db)})).mappings().first()
+    if row is None:
+        raise BillingOrderError('invoice_missing')
+    await xtrek_delivery.queue_note(db, invoice_id, row['order_number'], row['document_number'], actor)
+    return await xtrek_delivery.note_status(db, invoice_id)
+
+
 async def profile(db, identifier, *, lock=False):
     query = 'SELECT * FROM hub_sales_billing_profiles WHERE shop_id=:shop'
     return (await db.execute(text(query + (' FOR UPDATE' if lock else '')), {'shop': identifier})).mappings().first()
@@ -214,7 +225,7 @@ async def next_number(db, current, issuer, day):
 
 
 async def store_document(db, identifier, current, values, request_id, request_hash, actor, *, correction=None,
-                         renderer=sales_invoice_pdf.render):
+                         link_to_order=False, renderer=sales_invoice_pdf.render):
     number = await next_number(db, current, values['issuer'], values['issued_on'])
     if await db.scalar(text("SELECT EXISTS(SELECT 1 FROM uploaded_invoices WHERE direction='sale' AND invoice_number=:number)"),
                        {'number': number}):
@@ -246,12 +257,15 @@ async def store_document(db, identifier, current, values, request_id, request_ha
         {'request': request_id, 'shop': identifier, 'invoice': record['id'], 'order': values['order_number'],
          'vat': values['issuer']['vat_id'], 'number': number, 'correction': correction['id'] if correction else None,
          'hash': request_hash, 'actor': actor})
+    if link_to_order:
+        from inventory_hub.services.xtrek_delivery import queue_note
+        await queue_note(db, record['id'], values['order_number'], number, actor)
     return {'invoice_id': record['id'], 'number': number}
 
 
 async def issue(db, request, actor, *, source=load_order, renderer=sales_invoice_pdf.render):
     identifier = await shop_id(db)
-    request_hash = fifo.digest(request.model_dump(mode='json', exclude_none=True))
+    request_hash = fifo.digest(request.model_dump(mode='json', exclude_none=True, exclude=set() if request.link_to_order else {'link_to_order'}))
     if saved := await recover(db, identifier, request.request_id, request_hash):
         return saved
     current = await profile(db, identifier)
@@ -274,7 +288,7 @@ async def issue(db, request, actor, *, source=load_order, renderer=sales_invoice
         raise BillingOrderError('business_case_review')
     if fifo.digest(serializable(values)) != request.preview_hash:
         raise BillingOrderError('preview_changed')
-    return await store_document(db, identifier, current, values, request.request_id, request_hash, actor, renderer=renderer)
+    return await store_document(db, identifier, current, values, request.request_id, request_hash, actor, link_to_order=request.link_to_order, renderer=renderer)
 
 
 async def credit_basis(db, identifier, invoice_id):
@@ -351,7 +365,7 @@ def credit_items(rows, selected):
 
 async def credit(db, invoice_id, request, actor, *, renderer=sales_invoice_pdf.render):
     identifier = await shop_id(db)
-    request_hash = fifo.digest([invoice_id, request.model_dump(mode='json', exclude_none=True)])
+    request_hash = fifo.digest([invoice_id, request.model_dump(mode='json', exclude_none=True, exclude=set() if request.link_to_order else {'link_to_order'})])
     current = await profile(db, identifier, lock=True)
     if saved := await recover(db, identifier, request.request_id, request_hash):
         return saved
@@ -371,4 +385,4 @@ async def credit(db, invoice_id, request, actor, *, renderer=sales_invoice_pdf.r
                   customer_type=facts.get('customer_type','consumer'), net=sum(r['net'] for r in items),
                   gross=sum(r['gross'] for r in items), due_on=None, issued_on=day, rates=vat_groups(items))
     return await store_document(db, identifier, current, values, request.request_id, request_hash, actor,
-                                correction=correction, renderer=renderer)
+                                correction=correction, link_to_order=request.link_to_order, renderer=renderer)

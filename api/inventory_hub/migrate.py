@@ -75,6 +75,7 @@ MIGRATIONS = (
     "atomer_warehouse_migrate",          # 068; opt-in native warehouse movement journal
     "sales_billing_migrate",             # 069; controlled Hub issuance
     "sales_credit_migrate",              # 070; multiple independently archived credits
+    "xtrek_delivery_migrate",            # 071; outbound Atomer work
 )
 
 

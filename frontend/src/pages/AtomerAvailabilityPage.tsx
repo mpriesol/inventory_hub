@@ -9,6 +9,7 @@ import { createAtomerAvailabilityRun, downloadAtomerAvailabilityRun, downloadAto
   type AtomerAvailabilityOverride, type AtomerAvailabilityRun, type AtomerAvailabilityQuery, type AtomerAvailabilityEdit, type AtomerAvailabilitySelection, type AtomerAvailabilityChanges } from '../api/atomerAvailability';
 import { Button } from '../components/ui/Button.new';
 import { AtomerOrderExportsPanel } from '../components/AtomerOrderExportsPanel';
+import { XtrekDeliveryRun } from '../components/XtrekDelivery';
 import { AtomerAvailabilityEditor } from './AtomerAvailabilityEditor';
 import { StockCardLink } from '../components/product/StockCardLink';
 import { AtomerReviewNotices } from './AtomerReviewNotices';
@@ -198,7 +199,7 @@ export function AtomerAvailabilityPage() {
   }
   return <div className="atomer-availability">
     <header>{batch && <p><Link to={`/receiving?batch=${encodeURIComponent(batch)}`}>{t('atomerAvailability.backToReceiving')}</Link></p>}</header>
-    <nav className="atomer-tabs" aria-label={t('atomerAvailability.sections')}><Button variant={section === 'preview' ? 'primary' : 'secondary'} onClick={() => setSection('preview')} data-testid="atomer-tab-preview">{t('atomerAvailability.editablePreview')}</Button><Button variant={section === 'history' ? 'primary' : 'secondary'} onClick={() => setSection('history')} data-testid="atomer-tab-history">{t('atomerAvailability.history')}</Button></nav>
+    <nav className="atomer-tabs" aria-label={t('atomerAvailability.sections')}><Button variant={section === 'preview' ? 'primary' : 'secondary'} onClick={() => setSection('preview')} data-testid="atomer-tab-preview">{t('xtrek.currentRun')}</Button><Button variant={section === 'history' ? 'primary' : 'secondary'} onClick={() => setSection('history')} data-testid="atomer-tab-history">{t('atomerAvailability.history')}</Button></nav>
     {invalidBatch && <p role="alert" className="atomer-error">{t('atomerAvailability.invalidBatch')}</p>}
     {!hubUnlocked() ? <form className="atomer-fields" onSubmit={event => { event.preventDefault(); unlockHub(token); setToken(''); }}>
       <label>{t('atomerAvailability.access')}<input type="password" value={token} data-testid="atomer-token" autoComplete="off" onChange={event => setToken(event.target.value)} /></label>
@@ -236,6 +237,7 @@ export function AtomerAvailabilityPage() {
           {pendingExport && <div className="atomer-notice" role="alert"><p>{t('atomerAvailability.exportUncertain')}</p><Button variant="secondary" disabled={busy} onClick={recoverRun} data-testid="atomer-recover-export">{t('atomerAvailability.recover')}</Button></div>}
           {pendingEdit && <div className="atomer-notice" role="alert"><p>{t('atomerAvailability.editUncertain')}</p><Button variant="secondary" disabled={busy} onClick={recoverEdit} data-testid="atomer-recover-edit">{t('atomerAvailability.recover')}</Button>{editMissing && <Button variant="secondary" disabled={busy} onClick={() => submitEdit(run.id, pendingEdit)} data-testid="atomer-retry-edit">{t('atomerAvailability.retryEdit')}</Button>}</div>}
           {dirty && <p className="atomer-notice">{t('atomerAvailability.previousDraft')}</p>}
+          {(run.status === 'exported' || run.status === 'ready' && !active(run) && !pendingEdit && !pendingExport && !dirty && !busy) && <XtrekDeliveryRun key={run.id} run={run.id} revision={run.revision} sent={refresh}/>}
           {receiptOrders}
           {run.receiving_batch_id && run.summary.quantity_exportable !== undefined && <ReceiptQuantities key={`${run.id}-${run.revision}`} run={run}
             busy={busy || dirty || !!pendingEdit || !!pendingExport}

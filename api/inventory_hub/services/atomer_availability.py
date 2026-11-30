@@ -864,6 +864,8 @@ async def export(db, identifier, payload, actor="operator-token"):
     run.document = {
         **run.document,
         "rows": rows,
+        "publication_hash": (projection_hash(await projections(db, original, run.warehouse_id), run.product_ids)
+                             if persistent else run.document["projection_hash"]),
         "summary": {**summarize(rows), **({"unconfirmed": run.document["delivery_check"]} if "delivery_check" in run.document else {})},
         "overrides": [o.model_dump(exclude_none=True) for o in payload.overrides],
         "warnings": [w for w in run.document.get("warnings", [])

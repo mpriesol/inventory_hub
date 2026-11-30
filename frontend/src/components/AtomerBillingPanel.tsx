@@ -5,6 +5,7 @@ import { accessRevision, hubUser } from '../api/access';
 import { billingPreview, billingSettings, configureBilling, creditBilling, issueBilling, recoverBilling, switchBilling,
   type BillingCredit, type BillingIssue, type BillingIssuer, type BillingPreview, type BillingPreviewInput,
   type BillingResult, type BillingSettings } from '../api/salesBilling';
+import { InvoiceAtomerLink } from './XtrekDelivery';
 import { BillingDraftEditor } from './BillingDraftEditor';
 import { creditOptions, type CreditBalance } from '../api/salesBilling';
 import { invoiceMoney } from '../pages/invoiceArchiveUi';
@@ -83,6 +84,7 @@ function OperationResult<T extends { request_id: string }>({ action }: { action:
       {t('salesBilling.issued')}{' '}
       <Link to={'/invoices/' + action.result.invoice_id}>{action.result.number}</Link>
     </p>}
+    {action.result && <InvoiceAtomerLink invoice={action.result.invoice_id}/>}
   </>;
 }
 
@@ -195,8 +197,8 @@ export function AtomerBillingPanel({ onIssued = () => {}, configure = false }: {
           onChange={event => setConfirmed(event.target.checked)} />{label('confirmIssue')}</label>
         <button type="button" className="primary" data-testid="billing-issue" disabled={!confirmed} onClick={() => {
           void issuance.submit({ ...params, request_id: crypto.randomUUID(), preview_hash: preview.preview_hash,
-            customer_type: preview.customer_type || 'consumer', delivered_and_advance_checked: true }, false);
-        }}>{label('issue')}</button>
+            link_to_order:true, customer_type: preview.customer_type || 'consumer', delivered_and_advance_checked: true }, false);
+        }}>{t('xtrek.issueAndLink')}</button>
       </fieldset>}
     </section>}
   </section>;
@@ -223,7 +225,7 @@ export function AtomerBillingCredit({ invoice }: { invoice: number }) {
     {failed && <p role="alert">{t('xtrek.creditLoadFailed')} <button onClick={()=>setAttempt(v=>v+1)}>{t('atomerAvailability.refresh')}</button></p>}
     {!action.result && balance && <form onSubmit={event => {
       event.preventDefault();
-      if (confirmed) void action.submit({ request_id:crypto.randomUUID(), reason:note.trim(), confirmed:true,...(all?{}:{lines}) },false);
+      if (confirmed) void action.submit({ request_id:crypto.randomUUID(), reason:note.trim(), confirmed:true, link_to_order:true,...(all?{}:{lines}) },false);
     }}><fieldset disabled={action.busy || !!action.pending}>
       <label>{t('xtrek.creditScope')}<select value={all?'all':'some'} onChange={e=>{setAll(e.target.value==='all');setConfirmed(false);}}>
         <option value="all">{t('xtrek.creditAll')}</option><option value="some">{t('xtrek.creditSome')}</option>
@@ -233,7 +235,7 @@ export function AtomerBillingCredit({ invoice }: { invoice: number }) {
           onChange={e=>{setSelected({...selected,[r.position]:e.target.value});setConfirmed(false);}}/></label>)}
       <label>{t('salesBilling.creditReason')}<input required minLength={3} maxLength={250} value={note} onChange={e=>{setNote(e.target.value);setConfirmed(false);}}/></label>
       <label className="check"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>{t('xtrek.confirmCredit')}</label>
-      <button type="submit" className="primary" disabled={!confirmed || !balance.some(r=>Number(r.remaining)>0) || !all && !lines.length}>{t('salesBilling.issueCredit')}</button>
+      <button type="submit" className="primary" disabled={!confirmed || !balance.some(r=>Number(r.remaining)>0) || !all && !lines.length}>{t('xtrek.creditAndLink')}</button>
     </fieldset></form>}
   </section>;
 }

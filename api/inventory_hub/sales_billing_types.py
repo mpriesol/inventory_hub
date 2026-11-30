@@ -101,6 +101,7 @@ class InvoicePreview(BillingInput):
 
 
 class InvoiceIssue(InvoicePreview):
+    link_to_order: StrictBool = False
     request_id: UUID
     preview_hash: Hash
     customer_type: Literal['consumer', 'business']
@@ -113,6 +114,7 @@ class CreditLine(BillingInput):
 
 
 class CreditIssue(BillingInput):
+    link_to_order: StrictBool = False
     lines: list[CreditLine] | None = Field(default=None, min_length=1, max_length=260)
 
     request_id: UUID

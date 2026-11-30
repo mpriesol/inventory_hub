@@ -76,3 +76,27 @@ async def operation(request_id: UUID, db: AsyncSession = Depends(get_session)):
     if result is None:
         raise HTTPException(404, detail={'code': 'sales_billing_operation_not_found'})
     return result
+
+@router.post('/invoices/{invoice_id}/atomer')
+async def attach_linked_order(invoice_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    return await call(db, service.link_existing(db, invoice_id, actor(request)), commit=True)
+
+
+@router.get('/invoices/{invoice_id}/atomer')
+async def linked_order(invoice_id: int, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.xtrek_delivery import note_status
+    return await note_status(db, invoice_id)
+
+
+@router.post('/invoices/{invoice_id}/atomer/check')
+async def check_linked_order(invoice_id: int, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.xtrek_delivery import note_status, verify_again
+    await verify_again(db,invoice_id=invoice_id)
+    return await note_status(db,invoice_id)
+
+
+@router.post('/invoices/{invoice_id}/atomer/retry')
+async def retry_linked_order(invoice_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.xtrek_delivery import note_status, resolve_review
+    await resolve_review(db, actor(request), invoice_id=invoice_id)
+    return await note_status(db,invoice_id)

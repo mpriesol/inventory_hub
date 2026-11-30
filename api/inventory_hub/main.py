@@ -93,6 +93,7 @@ async def lifespan(app: FastAPI):
     invoice_archive_worker = None
     atomer_availability_worker = None
     atomer_order_export_worker = None
+    xtrek_delivery_worker = None
     atomer_warehouse_worker = None
     if settings.USE_POSTGRES:
         if settings.ATOMER_CATALOG_WORKER_ENABLED:
@@ -124,6 +125,8 @@ async def lifespan(app: FastAPI):
         atomer_availability_worker = asyncio.create_task(prepare_atomer_availability(), name="atomer-availability")
         from inventory_hub.services.atomer_order_export_worker import run as export_atomer_orders
         atomer_order_export_worker = asyncio.create_task(export_atomer_orders(), name="atomer-order-exports")
+        from inventory_hub.services.xtrek_delivery import run as deliver_xtrek
+        xtrek_delivery_worker = asyncio.create_task(deliver_xtrek(), name="xtrek-delivery")
         from inventory_hub.services.atomer_warehouse_worker import run as sync_atomer_warehouse
         atomer_warehouse_worker = asyncio.create_task(sync_atomer_warehouse(), name="atomer-warehouse-sync")
     yield
@@ -145,7 +148,7 @@ async def lifespan(app: FastAPI):
             await publication_worker
     for background_worker in (catalog_worker, source_card_worker, supplier_availability_worker, supplier_catalog_worker,
                               stock_sync_worker, fifo_cost_worker, invoice_archive_worker, webhook_worker, atomer_availability_worker,
-                              atomer_order_export_worker, atomer_warehouse_worker):
+                              atomer_order_export_worker, atomer_warehouse_worker, xtrek_delivery_worker):
         if background_worker:
             background_worker.cancel()
             with suppress(asyncio.CancelledError):

@@ -6,12 +6,13 @@ import type { AtomerAvailabilityRun } from '../api/atomerAvailability';
 import { AtomerInventoryPanel } from '../components/AtomerInventoryPanel';
 import { AtomerOrderExportsPanel } from '../components/AtomerOrderExportsPanel';
 import { AtomerBillingPanel } from '../components/AtomerBillingPanel';
+import { XtrekDeliverySettings } from '../components/XtrekDelivery';
 import { AtomerSourceSettings } from '../components/AtomerSourceSettings';
 import { AtomerAvailabilityPage } from './AtomerAvailabilityPage';
 import './AtomerAvailabilityPage.css';
 
 interface Overview {
-  daily: boolean; next_run_at: string | null; last_csv: AtomerAvailabilityRun | null;
+  direct_daily:boolean; daily: boolean; next_run_at: string | null; last_csv: AtomerAvailabilityRun | null;
   suppliers: {code: string; name: string; automatic: boolean; last_checked_at: string | null; last_movement_at: string | null}[];
   orders: {configured: boolean; enabled: boolean; paused: boolean; checkpoint: string | null};
   billing: {enabled: boolean; issuer: boolean; series: boolean; source: boolean};
@@ -43,8 +44,8 @@ function OverviewPage() {
       <div>{description}</div><Link className="xtrek-action" to={url}>{t('xtrek.'+action)}</Link></section>;
   }
   return <>
-    <p className="atomer-panel">{t(data.daily ? 'xtrek.dailyOn':'xtrek.dailyOff')}
-      {data.daily && data.next_run_at && ' · '+t('atomerAvailability.nextRun',{date:date(data.next_run_at)})}</p>
+    <p className="atomer-panel">{data.direct_daily && <strong>{t('xtrek.dailyPushOn')} </strong>}{t(data.daily ? 'xtrek.dailyOn':'xtrek.dailyOff')}
+      {data.daily && data.next_run_at && ' '+t('atomerAvailability.nextRun',{date:date(data.next_run_at)})}</p>
     <div className="xtrek-grid">
       {card('availability', <>{data.last_csv ? <p>{t('xtrek.lastCsv')} {date(data.last_csv.completed_at || data.last_csv.created_at)} · {t('atomerAvailability.changedCount',{count:data.last_csv.summary.exportable || 0})}</p> : t('atomerAvailability.noHistory')}
         {pending > 0 && <p>{t('xtrek.unconfirmedMessage',{count:pending})}</p>}</>, 'openAvailability', paths.availability, pending > 0)}
@@ -54,7 +55,7 @@ function OverviewPage() {
         {data.orders.checkpoint && <p>{date(data.orders.checkpoint)}</p>}</>, data.orders.configured?'openOrders':'connect', data.orders.configured?paths.orders:connections+'#orders',data.orders.paused)}
       {card('billing', <>{t(data.billing.enabled?'salesBilling.active':'salesBilling.inactive')}
         {(!data.billing.issuer || !data.billing.series || !data.billing.source) && <p>{t('xtrek.billingNeeds',{fields:[
-          !data.billing.issuer && t('xtrek.issuer'), !data.billing.series && t('xtrek.series'), !data.billing.source && t('xtrek.orderAccess')].filter(Boolean).join(', ')})}</p>}</>,
+          !data.billing.issuer && t('xtrek.issuer'), !data.billing.series && t('xtrek.series'), !data.billing.source && t('xtrek.orderAccess').toLocaleLowerCase(i18n.language)].filter(Boolean).join(', ')})}</p>}</>,
         data.billing.issuer && data.billing.series && data.billing.source?'openBilling':'completeBilling',
         data.billing.issuer && data.billing.series && data.billing.source?paths.billing:connections+'#billing')}
     </div>
@@ -66,7 +67,7 @@ export function XtrekWorkspace({ tab }: {tab: Tab | 'connections'}) {
   const admin = !hubUser() || hubUser()?.role === 'admin';
   useEffect(() => { if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView?.(); }, [location.hash, tab]);
   if (tab === 'connections') return <main className="atomer-availability"><header><Link to="/xtrek">xTrek</Link><h1>{t('xtrek.connections')}</h1></header>
-    {admin ? <React.Fragment key={rev}><AtomerSourceSettings canConfigure /><AtomerOrderExportsPanel admin configure />
+    {admin ? <React.Fragment key={rev}><AtomerSourceSettings canConfigure /><XtrekDeliverySettings /><AtomerOrderExportsPanel admin configure />
       <AtomerInventoryPanel admin settings /><AtomerBillingPanel configure /></React.Fragment> : <p>{t('atomerAvailability.adminRequired')}</p>}</main>;
   return <main className="atomer-availability"><header><h1>xTrek{tab !== 'overview' && ' · '+t('xtrek.'+tab)}</h1></header>
     <nav className="xtrek-tabs" aria-label="xTrek">{(Object.keys(paths) as Tab[]).map(k =>
