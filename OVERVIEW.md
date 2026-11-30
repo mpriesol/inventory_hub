@@ -101,7 +101,7 @@ Atomer náhľad rozlišuje zahrnutie do CSV od viditeľnosti, podporuje celý fi
 
 ## Databázové migrácie
 
-Repozitár obsahuje 67 SQL súborov (`001`–`067`). Aktuálny upgrade runner má 56 modulov (`005`–`038` a `046`–`067`). Modul `atomer_review_migrate` vykonáva **SQL `038`–`045` spolu**. API obraz balí všetkých 63 upgrade SQL súborov `005`–`067`.
+Repozitár obsahuje 72 SQL súborov (`001`–`072`). Upgrade runner vykoná 61 modulov (`005`–`038` a `046`–`072`). Modul `atomer_review_migrate` vykoná SQL `038`–`045` spolu. API obraz obsahuje všetkých 68 upgrade SQL súborov `005`–`072`.
 
 Migrácia 067 pridáva nastavenia a audit prevzatých stavov z fakturačného skladu xTrek. Pri nasadení nevytvára pohyby ani nezapína profily.
 
