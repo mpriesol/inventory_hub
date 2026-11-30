@@ -27,6 +27,9 @@ def render_html(snapshot, number, *, correction=None):
     heading = 'Dobropis' if correction else 'Faktúra'
     note = (f'<p>Opravuje faktúru <strong>{label(correction["number"])}</strong> '
             f'z {label(correction["issued_on"])}. {label(correction["reason"])}</p>' if correction else '')
+    if replacement := snapshot.get('replaces'):
+        note = (f'<p>Nahrádza dobropisovanú faktúru <strong>{label(replacement["number"])}</strong> '
+                f'z {label(replacement["issued_on"])}. {label(replacement["reason"])}</p>')
     rows = ''.join(
         f'<tr><td>{label(row["description"])}'
         + (f'<br><small>{label(row["code"])}</small>' if row['code'] else '')

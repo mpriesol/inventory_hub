@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router-dom';
 import { accessRevision, hubUser } from '../api/access';
-import { billingPreview, billingSettings, configureBilling, creditBilling, issueBilling, recoverBilling, switchBilling,
+import { billingPreview, billingSettings, currentOrderInvoice, configureBilling, creditBilling, issueBilling, recoverBilling, switchBilling,
   type BillingCredit, type BillingIssue, type BillingIssuer, type BillingPreview, type BillingPreviewInput,
   type BillingResult, type BillingSettings } from '../api/salesBilling';
 import { InvoiceAtomerLink } from './XtrekDelivery';
@@ -40,7 +40,7 @@ function useIssuance<T extends { request_id: string }>(key: string, send: (body:
     active.current = true; setBusy(true); setError(''); setResult(null);
     try {
       // An interrupted request can be located by UUID without persisting the buyer's address.
-      const data = JSON.stringify('edits' in body && body.edits ? { request_id:body.request_id } : body);
+      const data = JSON.stringify(('edits' in body && body.edits || 'replacement' in body && body.replacement) ? { request_id:body.request_id } : body);
       sessionStorage.setItem(storage, data);
       if (sessionStorage.getItem(storage) !== data) throw { code: 'recovery_storage_unavailable' };
       setPending(body);
@@ -97,7 +97,22 @@ export function AtomerBillingPanel({ onIssued = () => {}, configure = false }: {
   const [stopped, confirmStopped] = useState(false);
   const [query] = useSearchParams();
   const order = query.get('order') || '';
-  const [params, setParams] = useState(() => ({...emptyPreview, order_number: /^[1-9][0-9]{0,19}$/.test(order) ? order : ''}));
+  const replaces = query.get('replace') || '';
+  const [params, setParams] = useState<BillingPreviewInput>(() => ({...emptyPreview,
+    order_number: /^[1-9][0-9]{0,19}$/.test(order) ? order : '',
+    ...(/^[1-9][0-9]{0,9}$/.test(replaces) ? {replacement:{invoice_id:Number(replaces),reason:''}} : {})}));
+  const [existing, setExisting] = useState<BillingResult | null>(null);
+  useEffect(() => {
+    setExisting(null);
+    if (configure || !/^[1-9][0-9]{0,19}$/.test(params.order_number)) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      currentOrderInvoice(params.order_number, controller.signal).then(result => {
+        if (!controller.signal.aborted && result?.invoice_id && result.number) setExisting(result);
+      }).catch(() => { /* Issuance separately enforces order identity and uniqueness. */ });
+    }, 250);
+    return () => {window.clearTimeout(timer); controller.abort();};
+  }, [configure, params.order_number]);
   const [preview, setPreview] = useState<BillingPreview | null>(null);
   const [editing, setEditing] = useState(false);
   const [confirmed, setConfirmed] = useState(false), [error, setError] = useState('');
@@ -135,9 +150,12 @@ export function AtomerBillingPanel({ onIssued = () => {}, configure = false }: {
   useEffect(() => { void perform(billingSettings, adopt); }, []);
   return <section id="billing" className="panel atomer-panel"><h2 data-testid="atomer-billing-open">{label(configure ? 'settings' : 'title')}</h2>
 
-    {error && <p role="alert" className="notice error">{label('errors.' + error)}</p>}
+    {error && <p role="alert" className="notice error">{label('errors.' + error)}{' '}
+      {error === 'sales_billing_credit_original_first' && params.replacement &&
+        <Link to={'/invoices/'+params.replacement.invoice_id+'?credit=1'}>{t('xtrek.createCredit')}</Link>}</p>}
     {busy && <p role="status">{t('common.loading')}</p>}
     <OperationResult action={issuance} />
+    {existing && <p>{t('xtrek.orderDocument')} <Link to={'/invoices/'+existing.invoice_id}>{existing.number}</Link></p>}
     {settings && <>
       <p><strong>{label(settings.enabled ? 'active' : 'inactive')}</strong></p>
       {!settings.source_configured && <p className="notice warning">{label('sourceMissing')}{' '}
@@ -171,10 +189,15 @@ export function AtomerBillingPanel({ onIssued = () => {}, configure = false }: {
       }}><fieldset disabled={locked}><div className="fields">
         {previewFields.map(key => <label key={key}>{label('field.' + key)}
           <input required data-testid={'billing-' + key} type={key === 'order_number' ? 'text' : 'date'} inputMode={key === 'order_number' ? 'numeric' : undefined}
-            pattern={key === 'order_number' ? '[1-9][0-9]{0,19}' : undefined} value={params[key]}
+            pattern={key === 'order_number' ? '[1-9][0-9]{0,19}' : undefined} value={params[key]} readOnly={key==='order_number' && !!params.replacement}
             onChange={event => { setParams({ ...params, [key]: event.target.value, ...(key==='order_number' ? {edits:undefined} : {}) }); setEditing(false); setPreview(null); setConfirmed(false); }} />
         </label>)}
-      </div><footer><button type="submit" data-testid="billing-preview">{label('preview')}</button></footer></fieldset></form>}
+        {params.replacement && <label>{t('xtrek.replaceReason')}<input required minLength={3} maxLength={250}
+          data-testid="billing-replace-reason" value={params.replacement.reason} onChange={event=>{
+            setParams({...params,replacement:{invoice_id:params.replacement!.invoice_id,reason:event.target.value}});
+            setPreview(null);setEditing(false);setConfirmed(false);
+          }}/></label>}
+      </div><footer><button type="submit" disabled={!!existing && !params.replacement} data-testid="billing-preview">{label('preview')}</button></footer></fieldset></form>}
     </>}
     {!configure && (preview || error === 'sales_billing_business_case_review') && !editing && <button type="button" disabled={locked} onClick={() => {setEditing(true);setConfirmed(false);}}>{t('xtrek.editDraft')}</button>}
     {editing && <BillingDraftEditor preview={preview} previous={params.edits} busy={locked} cancel={()=>setEditing(false)} apply={edits=>{
@@ -204,11 +227,13 @@ export function AtomerBillingPanel({ onIssued = () => {}, configure = false }: {
   </section>;
 }
 
-export function AtomerBillingCredit({ invoice }: { invoice: number }) {
+export function AtomerBillingCredit({ invoice, order }: { invoice: number; order?: string }) {
   const { t } = useTranslation();
   const [note, setNote] = useState(''), [confirmed, setConfirmed] = useState(false);
   const action = useIssuance('credit:' + invoice, (body: BillingCredit) => creditBilling(invoice, body));
-  const [open, setOpen] = useState(false), [all, setAll] = useState(true);
+  const [query] = useSearchParams();
+  const replacementUrl = order && /^[1-9][0-9]{0,19}$/.test(order) ? '/xtrek/billing?'+new URLSearchParams({order,replace:String(invoice)}) : null;
+  const [open, setOpen] = useState(query.get('credit')==='1'), [all, setAll] = useState(true);
   const [balance, setBalance] = useState<CreditBalance[] | null>(null), [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<Record<number,string>>({});
   const [attempt,setAttempt] = useState(0);
@@ -219,11 +244,15 @@ export function AtomerBillingCredit({ invoice }: { invoice: number }) {
     return ()=>{current=false;};
   },[invoice,open,attempt,action.result]);
   const lines = Object.entries(selected).filter(([,qty])=>Number(qty)>0).map(([k,quantity])=>({position:Number(k),quantity}));
-  if (!open && !action.pending) return <button type="button" onClick={()=>setOpen(true)}>{t('xtrek.createCredit')}</button>;
+  if (!open && !action.pending) return <div className="atomer-actions">
+    <button type="button" onClick={()=>setOpen(true)}>{t('xtrek.createCredit')}</button>
+    {replacementUrl && <Link to={replacementUrl}>{t('xtrek.replaceInvoice')}</Link>}</div>;
   return <section className="panel"><h3>{t('xtrek.createCredit')}</h3>
     <OperationResult action={action} />
     {failed && <p role="alert">{t('xtrek.creditLoadFailed')} <button onClick={()=>setAttempt(v=>v+1)}>{t('atomerAvailability.refresh')}</button></p>}
-    {!action.result && balance && <form onSubmit={event => {
+    {replacementUrl && balance && !balance.some(row=>Number(row.remaining)>0) &&
+      <Link to={replacementUrl}>{t('xtrek.prepareReplacement')}</Link>}
+    {!action.result && balance?.some(row=>Number(row.remaining)>0) && <form onSubmit={event => {
       event.preventDefault();
       if (confirmed) void action.submit({ request_id:crypto.randomUUID(), reason:note.trim(), confirmed:true, link_to_order:true,...(all?{}:{lines}) },false);
     }}><fieldset disabled={action.busy || !!action.pending}>

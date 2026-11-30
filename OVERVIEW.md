@@ -142,3 +142,5 @@ Návrat kódu nevracia databázové migrácie ani už vykonané externé zápisy
 The xTrek workspace lives at `/xtrek` (availability, warehouse stock, orders and sales billing). The old `/sync/atomer` URL preserves receipt and run links. Credentials and schedules live at `/settings/connections/atomer`.
 
 Outbound Atomer worker owns the durable `xtrek_deliveries` queue. Administrator-approved Northfinder catalogue updates and internal references to issued documents use native Atomer forms and fresh read-back. The catalogue schedule is opt-in.
+
+V xTrek → Fakturácia sa k objednávke dohľadá aktuálny doklad. Po úplnom dobropisovaní môže správca vystaviť náhradu s vlastným číslom, dôvodom a odkazom na pôvodnú faktúru. Migrácia 072 zachováva všetky vydané originály.

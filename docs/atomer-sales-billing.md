@@ -34,3 +34,9 @@ Pred produkčným prechodom overte vystavovateľa, číselný rad a skúšobné 
 **Vystaviť a pripojiť k objednávke** uloží PDF a v rovnakej databázovej transakcii pripraví odkaz. Hub doplní číslo a interný odkaz do poznámky konkrétnej objednávky. Používa funkciu Atomeru na doplnenie textu s vypnutou voľbou prepísania. Zápis overí na detaile. Elektronické doručenie zákazníkovi a natívny archív Extranetu sú samostatné funkcie. Po prerušení overte stav na detaile faktúry.
 
 Rovnaký odkaz možno pripojiť z detailu už vydanej faktúry. Pri staršej objednávke Hub použije presné vyhľadávanie podľa ID. Po negatívnom spätnom overení môže správca zopakovať pripojenie. Pred zápisom sa vždy overí aktuálna poznámka.
+
+## Oprava vystavenej faktúry
+
+Na detaile vyberte **Opraviť vystavenú faktúru**. Ak má faktúra zostatok, Hub otvorí vytvorenie dobropisu. Po úplnom dobropisovaní vyberte **Pripraviť opravenú faktúru**. Objednávka sa predvyplní, dôvod opravy sa zobrazí aj na novom PDF. Pred vystavením môžete upraviť dátumy, odberateľa a položky. Po predchádzajúcej skutočnej vratke skontrolujte množstvá, ktoré majú zostať na novom doklade.
+
+Nové číslo dostane iba jedna náhrada konkrétneho originálu. Pôvodná faktúra, dobropisy aj náhrada majú vlastné PDF. V objednávkach odkaz na fakturáciu nájde aktuálnu faktúru. Vystavenie ani oprava nemenia úhrady alebo skladové pohyby.

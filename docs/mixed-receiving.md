@@ -82,3 +82,5 @@ Zámky finalizácie: UUID operácie → dávka → dodávatelia v poradí ID →
 Databázové regresie `test_mixed_receiving_db.py` overujú opakovaný čiastočný príjem, dokončené čiastočné doklady, súbeh skenov/finalizácie, uvoľnenie kapacity, výber dátumu a cenového riadka, prepočty balení, obnovu, rollback celej dávky a jednoznačný exportný rozsah. `test_mixed_receiving_routes.py` overuje autorizáciu a zákaz cache. Ide o izolované testy, nie potvrdenie produkčného príjmu alebo externých skladových zápisov.
 
 After confirmation the channel summary shows the current BIKETREK statuses and supplier warehouse modes. Prepare for xTrek opens availability scoped to this receipt.
+
+Po potvrdení sa riadky rovnakého variantu a skladovej jednotky spočítajú. Rozpis príjmu naďalej ukazuje jednotlivé faktúry, ručné výnimky a výsledok za kanál.

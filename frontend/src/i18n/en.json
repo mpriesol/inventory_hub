@@ -1,5 +1,13 @@
 {
   "xtrek": {
+    "hideReceiptLines": "Hide receipt details",
+    "showReceiptLines": "View receipt details",
+    "receivedVariants": "Received variants",
+    "orderDocument": "Invoice for this order",
+    "replacesInvoice": "Replaces credited invoice",
+    "prepareReplacement": "Prepare replacement invoice",
+    "replaceReason": "Reason for the replacement",
+    "replaceInvoice": "Correct issued invoice",
     "closeAttempt": "Close this attempt without sending",
     "retryLink": "Link the document again",
     "deliveryState_closed": "Closed by operator",
@@ -5781,6 +5789,8 @@
       "sales_billing_pdf_failed": "The PDF could not be generated.",
       "sales_billing_credit_quantity": "Check quantities and repeated lines against the remaining balance.",
       "sales_billing_discount_review": "Check the original invoice discount against the selected lines.",
+      "sales_billing_credit_original_first": "Credit the remaining value of the original invoice before issuing its replacement.",
+      "sales_billing_already_replaced": "This invoice has already been replaced. Open the current invoice for the order.",
       "sales_billing_electronic_delivery_required": "This business document requires an electronic invoicing delivery provider.",
       "sales_billing_draft_line_missing": "Order lines changed. Load a fresh preview.",
       "draft_preview_required": "No document found. Reopen the preview and review your changes."

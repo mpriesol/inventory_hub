@@ -50,6 +50,25 @@ function ReceiptChannels({ batch }: {batch: ReceivingBatchSummary}) {
   </section>;
 }
 
+function ReceivedVariants({batch}:{batch:ReceivingBatchSummary}) {
+  const {t,i18n}=useTranslation();
+  const groups=new Map<string,{item:ReceivingBatchItem; quantity:number}>();
+  for (const item of batch.items) {
+    const key=JSON.stringify([item.product_id ?? [item.session_id,item.line_id,item.scan_id],item.stock_unit]);
+    const group=groups.get(key) ?? {item,quantity:0};
+    group.quantity+=Number(item.stock_quantity ?? item.qty);
+    groups.set(key,group);
+  }
+  const stock=(value:string|null|undefined)=>value==null ? t('receiving.mixed.unknown') : formatNumber(value,i18n.language);
+  return <section><h3>{t('xtrek.receivedVariants')}</h3><ul className="receiving-scan-list">
+    {[...groups].map(([key,{item,quantity}])=><li key={key} data-testid="received-variant">
+      <div><strong><StockCardLink productId={item.product_id} sku={item.sku || undefined} warehouseCode={batch.warehouse_code}>
+        {item.title}</StockCardLink></strong><p className="receiving-muted">{t('receiving.mixed.stockChange',{
+          before:stock(item.stock_qty_before),after:stock(item.stock_qty_after)})}</p></div>
+      <strong>+{formatNumber(quantity,i18n.language)} {t('receiving.mixed.units.'+(item.stock_unit || 'pcs'))}</strong>
+    </li>)}</ul></section>;
+}
+
 type PendingCommand = { kind: 'finalize'; body: ReceivingBatchFinalizeCommand }
   | { kind: 'scan'; body: ReceivingBatchMutation }
   | { kind: 'manual'; body: ReceivingManualScanCommand }
@@ -154,6 +173,7 @@ function ReceivingBatchWorkspace({ operator }: { operator: string }) {
   const codeRef = useRef('');
   const input = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState(false);
+  const [showReceiptDetail, setShowReceiptDetail] = useState(false);
   const [pending, setPending] = useState<PendingCommand | null>(() => readPending(keys.pending));
   const [unassigned, setUnassigned] = useState(() => readUnassigned(operator, id));
   const [localBatches] = useState(() => id ? new Map<string, number>() : waitingBatches(operator));
@@ -500,7 +520,9 @@ function ReceivingBatchWorkspace({ operator }: { operator: string }) {
             <Button type="button" variant="ghost" onClick={() => resolveUnassigned(row.request_id)}>{c('dismissUnassigned')}</Button></li>)}</ul>
         </div>}
         {completed && !archived && <ReceiptChannels batch={batch} />}
-        {itemCards(batch.items)}
+        {completed && !archived && <><ReceivedVariants batch={batch}/><Button type="button" variant="ghost" aria-expanded={showReceiptDetail}
+          onClick={()=>setShowReceiptDetail(!showReceiptDetail)}>{t(showReceiptDetail?'xtrek.hideReceiptLines':'xtrek.showReceiptLines')}</Button></>}
+        {(!completed || archived || showReceiptDetail) && itemCards(batch.items)}
         <h3>{c('invoiceProgress')}</h3><ul className="receiving-invoice-progress">{batch.invoices.map(invoice => <li key={`${invoice.supplier}:${invoice.session_id}`}>
           <Link to={`/receiving/${encodeURIComponent(invoice.invoice_no)}?${new URLSearchParams({ supplier: invoice.supplier, session: String(invoice.session_id) })}`}>{invoice.invoice_no}</Link>
           <span>{number(invoice.received_qty)}{!closed && ` + ${number(invoice.scanned_qty)}`} / {number(invoice.ordered_qty)}</span>

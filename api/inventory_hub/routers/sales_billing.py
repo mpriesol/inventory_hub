@@ -8,7 +8,7 @@ from inventory_hub.access import admin_access
 from inventory_hub.adapters.atomer_invoice_order import BillingOrderError
 from inventory_hub.database import get_session
 from inventory_hub.routers.fifo import NoStoreRoute
-from inventory_hub.sales_billing_types import BillingProfileInput, BillingSwitch, CreditIssue, InvoiceIssue, InvoicePreview
+from inventory_hub.sales_billing_types import BillingProfileInput, BillingSwitch, CreditIssue, InvoiceIssue, InvoicePreview, OrderNumber
 from inventory_hub.services import atomer_order_credentials, invoice_archive, sales_billing as service
 
 
@@ -47,6 +47,12 @@ async def configure(payload: BillingProfileInput, request: Request, db: AsyncSes
 @router.put('/mode')
 async def switch(payload: BillingSwitch, request: Request, db: AsyncSession = Depends(get_session)):
     return await call(db, service.switch(db, payload, actor(request)), commit=True)
+
+
+@router.get('/orders/{order_number}/invoice')
+async def order_invoice(order_number: OrderNumber, db: AsyncSession = Depends(get_session)):
+    identifier = await call(db, service.shop_id(db))
+    return await service.current_order_invoice(db, identifier, order_number)
 
 
 @router.post('/preview')

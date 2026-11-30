@@ -76,6 +76,7 @@ MIGRATIONS = (
     "sales_billing_migrate",             # 069; controlled Hub issuance
     "sales_credit_migrate",              # 070; multiple independently archived credits
     "xtrek_delivery_migrate",            # 071; outbound Atomer work
+    "sales_replacement_migrate",         # 072; link reissued invoices to credited originals
 )
 
 

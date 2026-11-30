@@ -1,5 +1,13 @@
 {
   "xtrek": {
+    "hideReceiptLines": "Skryť rozpis príjmu",
+    "showReceiptLines": "Zobraziť rozpis príjmu",
+    "receivedVariants": "Prijaté varianty",
+    "orderDocument": "Faktúra k tejto objednávke",
+    "replacesInvoice": "Nahrádza dobropisovanú faktúru",
+    "prepareReplacement": "Pripraviť opravenú faktúru",
+    "replaceReason": "Dôvod vystavenia opravenej faktúry",
+    "replaceInvoice": "Opraviť vystavenú faktúru",
     "closeAttempt": "Uzavrieť tento pokus bez zápisu",
     "retryLink": "Znova pripojiť doklad",
     "deliveryState_closed": "Uzavreté obsluhou",
@@ -5782,6 +5790,8 @@
       "sales_billing_pdf_failed": "PDF sa nepodarilo vytvoriť.",
       "sales_billing_credit_quantity": "Počet prekračuje zostatok alebo sa položka opakuje. Skontrolujte množstvá.",
       "sales_billing_discount_review": "Zľavu nemožno rozdeliť k tejto vratke. Skontrolujte položky pôvodnej faktúry.",
+      "sales_billing_credit_original_first": "Najprv vystavte dobropis na zostávajúcu hodnotu pôvodnej faktúry. Potom môžete vystaviť opravenú faktúru.",
+      "sales_billing_already_replaced": "K tejto faktúre už existuje opravená verzia. Otvorte aktuálnu faktúru k objednávke.",
       "sales_billing_electronic_delivery_required": "Pre tento firemný doklad treba zabezpečiť doručenie eFaktúry cez digitálneho poštára.",
       "sales_billing_draft_line_missing": "Položky objednávky sa zmenili. Načítajte nový náhľad.",
       "draft_preview_required": "Doklad sa zatiaľ nenašiel. Obnovte náhľad a skontrolujte úpravy."

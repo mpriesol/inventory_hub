@@ -190,12 +190,40 @@ def snapshot(order, current, request, day):
             'manual_reason': request.edits.reason if request.edits else None}
 
 
+async def current_order_invoice(db, identifier, order):
+    row = (await db.execute(text("""SELECT doc.invoice_id, doc.document_number AS number
+        FROM hub_sales_issued_documents doc
+        WHERE doc.shop_id=:shop AND doc.order_number=:order
+          AND (doc.correction_of IS NULL OR doc.is_replacement)
+          AND NOT EXISTS(SELECT 1 FROM hub_sales_issued_documents next
+                         WHERE next.correction_of=doc.request_id AND next.is_replacement)"""),
+        {'shop': identifier, 'order': order})).mappings().one_or_none()
+    return dict(row) if row else None
+
+
+async def replacement_basis(db, identifier, request, issuer):
+    old, rows = await credit_basis(db, identifier, request.replacement.invoice_id)
+    if (old['order_number'] != request.order_number or old['document_facts']['issuer']['vat_id'] != issuer['vat_id']):
+        raise BillingOrderError('original_not_found')
+    current = await current_order_invoice(db, identifier, request.order_number)
+    if not current or current['invoice_id'] != request.replacement.invoice_id:
+        raise BillingOrderError('already_replaced')
+    if any(r['used_net'] != r['net'] or r['used_gross'] != r['gross']
+           or r['kind'] != 'discount' and r['used'] != r['quantity'] for r in rows):
+        raise BillingOrderError('credit_original_first')
+    return {'id': str(old['request_id']), 'invoice_id': request.replacement.invoice_id,
+            'number': old['document_number'], 'issued_on': old['invoice_date'], 'reason': request.replacement.reason}
+
+
 async def preview(db, request, *, source=load_order):
-    current = await profile(db, await shop_id(db))
+    identifier = await shop_id(db)
+    current = await profile(db, identifier)
     if not current:
         raise BillingOrderError('profile_missing')
     await db.rollback()  # Remote reads are never performed inside a locked transaction.
     values = snapshot(await source(request.order_number), current, request, today())
+    if request.replacement:
+        values['replaces'] = await replacement_basis(db, identifier, request, current['issuer'])
     result = serializable(values)
     return {**result, 'preview_hash': fifo.digest(result)}
 
@@ -240,6 +268,8 @@ async def store_document(db, identifier, current, values, request_id, request_ha
     details = {key: values[key] for key in ('buyer', 'issuer', 'order_number', 'order_placed', 'delivered_on', 'rates')}
     details.update(issued_by_hub=True, delivery_date=values['delivered_on'])
     details.update({key: values[key] for key in ('customer_type','source_hash','manual_reason') if values.get(key)})
+    if values.get('replaces'):
+        details['replaces'] = {key: value for key, value in values['replaces'].items() if key != 'id'}
     if correction:
         details['correction'] = {key: correction[key] for key in ('number', 'issued_on', 'reason', 'invoice_id')}
     record = await invoice_archive.ingest_invoice(db, direction='sale', source_kind='shop',
@@ -252,10 +282,11 @@ async def store_document(db, identifier, current, values, request_id, request_ha
             'vat_amount': values['gross'] - values['net'], 'document_facts': serializable(details)},
         lines=lines, files=[{'filename': f'{number}.pdf', 'content': content}])
     await db.execute(text('''INSERT INTO hub_sales_issued_documents
-        (request_id,shop_id,invoice_id,order_number,issuer_vat_id,document_number,correction_of,request_hash,issued_by,issued_at)
-        VALUES(:request,:shop,:invoice,:order,:vat,:number,:correction,:hash,:actor,now())'''),
+        (request_id,shop_id,invoice_id,order_number,issuer_vat_id,document_number,correction_of,is_replacement,request_hash,issued_by,issued_at)
+        VALUES(:request,:shop,:invoice,:order,:vat,:number,:correction,:is_replacement,:hash,:actor,now())'''),
         {'request': request_id, 'shop': identifier, 'invoice': record['id'], 'order': values['order_number'],
-         'vat': values['issuer']['vat_id'], 'number': number, 'correction': correction['id'] if correction else None,
+         'vat': values['issuer']['vat_id'], 'number': number, 'correction': correction['id'] if correction else values.get('replaces', {}).get('id'),
+         'is_replacement': bool(values.get('replaces')),
          'hash': request_hash, 'actor': actor})
     if link_to_order:
         from inventory_hub.services.xtrek_delivery import queue_note
@@ -279,11 +310,14 @@ async def issue(db, request, actor, *, source=load_order, renderer=sales_invoice
     day = today()
     if not current or not current['enabled'] or current['starts_on'] > day:
         raise BillingOrderError('issuing_disabled')
-    if await db.scalar(text('''SELECT EXISTS(SELECT 1 FROM hub_sales_issued_documents
-        WHERE shop_id=:shop AND order_number=:order AND correction_of IS NULL)'''),
-        {'shop': identifier, 'order': request.order_number}):
+    replacement = None
+    if request.replacement:
+        replacement = await replacement_basis(db, identifier, request, current['issuer'])
+    elif await current_order_invoice(db, identifier, request.order_number):
         raise BillingOrderError('order_already_invoiced')
     values = snapshot(order, current, request, day)
+    if replacement:
+        values['replaces'] = replacement
     if request.customer_type != values['customer_type']:
         raise BillingOrderError('business_case_review')
     if fifo.digest(serializable(values)) != request.preview_hash:
@@ -295,7 +329,7 @@ async def credit_basis(db, identifier, invoice_id):
     original = (await db.execute(text("""SELECT doc.request_id,doc.document_number,doc.order_number,
         archive.document_facts,archive.invoice_date,archive.currency
         FROM hub_sales_issued_documents doc JOIN uploaded_invoices archive ON archive.id=doc.invoice_id
-        WHERE doc.shop_id=:shop AND doc.invoice_id=:invoice AND doc.correction_of IS NULL"""),
+        WHERE doc.shop_id=:shop AND doc.invoice_id=:invoice AND (doc.correction_of IS NULL OR doc.is_replacement)"""),
         {'shop': identifier, 'invoice': invoice_id})).mappings().first()
     if not original:
         raise BillingOrderError('original_not_found')
@@ -306,7 +340,7 @@ async def credit_basis(db, identifier, invoice_id):
         FROM uploaded_invoice_lines l LEFT JOIN (
           SELECT cl.source_line_key,sum(cl.quantity) quantity,sum(cl.total_price) net,sum(cl.total_price_with_vat) gross
           FROM uploaded_invoice_lines cl JOIN hub_sales_issued_documents cd ON cd.invoice_id=cl.invoice_id
-          WHERE cd.correction_of=:original GROUP BY cl.source_line_key
+          WHERE cd.correction_of=:original AND NOT cd.is_replacement GROUP BY cl.source_line_key
         ) r ON r.source_line_key=CAST(l.line_number AS text)
         WHERE l.invoice_id=:id ORDER BY l.line_number"""),
         {'original': original['request_id'], 'id': invoice_id})).mappings().all()

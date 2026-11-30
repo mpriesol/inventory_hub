@@ -238,6 +238,10 @@ async function scan(code) {
   const originalFinalize = requests.at(-1);
   await mount('/receiving?batch=' + id); assert(find('mixed-retry-operation')); await click('mixed-retry-operation');
   assert.equal(posted, 1); assert.deepEqual(requests.at(-1), originalFinalize, 'Finalization recovery preserves exact request');
+  assert.equal(document.querySelectorAll('[data-testid="received-variant"]').length,1,'One variant is grouped across invoices and manual scans');
+  const postedItems = summary().items;
+  assert(postedItems.length > 1);
+  assert(find('received-variant').textContent.includes('+'+postedItems.length));
   assert.equal(find('mixed-atomer').getAttribute('href'), '/xtrek/availability?receiving_batch=' + id);
   assert(!find('mixed-confirm')); assert(document.body.textContent.includes(i18n.t('receiving.mixed.shopStatus.queued')));
   status = 'open'; blocked = true; await mount('/receiving?batch=' + id); await click('mixed-preview');

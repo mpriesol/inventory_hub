@@ -93,7 +93,13 @@ class DraftEdit(BillingInput):
         return self
 
 
+class Replacement(BillingInput):
+    invoice_id: StrictInt = Field(gt=0)
+    reason: StrictStr = Field(min_length=3, max_length=250, pattern=r"^[^\r\n]+$")
+
+
 class InvoicePreview(BillingInput):
+    replacement: Replacement | None = None
     order_number: OrderNumber
     delivered_on: date
     due_on: date

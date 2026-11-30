@@ -126,6 +126,9 @@ global.fetch = async (path, init = {}) => {
   const body = init.body && typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
   calls.push({ path, method: init.method || 'GET', body: clone(body || null) });
   const url = new URL(path, dom.window.location.href);
+  if (/^\/api\/atomer-billing\/orders\/\d+\/invoice$/.test(url.pathname))
+    return reply(billingOperations.size ? {invoice_id:95,number:'TEST-2026-000017'} : null);
+  if (/^\/api\/atomer-billing\/invoices\/\d+\/atomer$/.test(url.pathname)) return reply({status:'verified',error:null});
   if (url.pathname === '/api/atomer-billing/settings') return reply({ revision: 2, enabled: true, source_configured: true });
   if (url.pathname === '/api/atomer-billing/preview') return reply({ ...body, preview_hash: 'a'.repeat(64),
     issued_on: '2026-11-29', currency: 'EUR', gross: '12.30', buyer: { lines: ['Fixture consumer'] },
@@ -704,6 +707,14 @@ global.fetch = async (path, init = {}) => {
   assert.deepEqual(chunks[1], [1501], 'Repeated SKU already assigned by the previous draft is not selected again');
   assert.equal(router.state.location.pathname, '/invoices/25');
   assert(!element('invoice-select-products') && element('invoice-resume-product-1501'));
+  await render('/xtrek/billing?order=90242&replace=95');
+  assert.equal(required('billing-order_number').value, '90242');
+  assert(required('billing-order_number').readOnly, 'A replacement stays on its original order');
+  await input('billing-delivered_on', '2026-11-27'); await input('billing-due_on', '2026-11-30');
+  await input('billing-replace-reason', 'Corrected invoice address'); await click('billing-preview');
+  const revision = calls.filter(call=>call.path === '/api/atomer-billing/preview').at(-1).body;
+  assert.deepEqual(revision.replacement,{invoice_id:95,reason:'Corrected invoice address'});
+  assert(required('billing-issue').disabled, 'Previewing the replacement does not authorize issuing it');
   await act(async () => root.unmount());
   console.log('invoice UI: suppliers, financial overview, original uploads/exports, payment recovery, reasoned processing/archive, exact UUID retries, archived filters and receipt safeguards passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
