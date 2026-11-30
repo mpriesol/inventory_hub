@@ -8,7 +8,7 @@ import hashlib
 from uuid import uuid5
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import String, and_, any_, cast, func, or_, select, text, true
+from sqlalchemy import DateTime, String, and_, any_, cast, func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from inventory_hub.atomer_availability_models import AtomerAvailabilityRun
@@ -136,28 +136,47 @@ async def catalogue_parents(db, codes):
     return parents
 
 
-async def recent_catalogue_variants(db, codes):
-    if not codes:
+async def recent_catalogue_variants(db, codes, *, families=None, warehouse_id=None):
+    if not codes and not families:
         return {}
     now = fifo.now()
     source = AtomerAvailabilityRun.document['source']
-    snapshot = select(source.label('source')).where(
+    lookup = select(source.label('source')).where(
         AtomerAvailabilityRun.status.in_(('ready', 'exported')),
         AtomerAvailabilityRun.source_fetched_at.between(now - MAX_AGE, now),
         func.jsonb_typeof(source) == 'array',
-    ).order_by(AtomerAvailabilityRun.source_fetched_at.desc(), AtomerAvailabilityRun.id.desc()).limit(1).subquery()
+    )
+    if families:
+        # A public buyers feed may omit hidden siblings with the same name.
+        coverage = AtomerAvailabilityRun.document['coverage']
+        lookup = lookup.where(AtomerAvailabilityRun.warehouse_id == warehouse_id,
+            AtomerAvailabilityRun.product_ids.is_(None), coverage['kind'].astext == 'admin_complete',
+            cast(coverage['admin_source_at'].astext, DateTime(timezone=True)).between(now - MAX_AGE, now))
+    snapshot = lookup.order_by(AtomerAvailabilityRun.source_fetched_at.desc(), AtomerAvailabilityRun.id.desc()).limit(1).subquery()
     entry = func.jsonb_array_elements(snapshot.c.source, type_=JSONB).column_valued('entry', joins_implicitly=True)
     # Count every occurrence on a leaf, including those not in the warehouse
     # export. A parent may repeat a barcode without being a saleable variant.
     code, parent_code = entry['code'].astext, entry['parent_code'].astext
     variants = select(entry.label('item'),
         func.count().over(partition_by=code).label('code_rows'),
+        func.count().over(partition_by=(parent_code, func.lower(func.btrim(entry['name'].astext)))).label('name_rows'),
         func.count().over(partition_by=func.ltrim(entry['ean'].astext, '0')).label('barcode_rows'),
     ).select_from(snapshot).where(parent_code != '', parent_code != code).subquery()
-    rows = await db.scalars(select(variants.c.item).where(variants.c.code_rows == 1, variants.c.barcode_rows == 1,
-        variants.c.item['code'].astext == any_(cast(sorted(codes), ARRAY(String)))))
-    return {r['code']: r for r in rows if not r.get('reasons') and r.get('ean')
-            and r['ean'] in verified_barcodes((r['ean'],))}
+    key = 'parent_code' if families else 'code'
+    keys = families if families else codes
+    query = select(variants.c.item).where(variants.c.code_rows == 1, variants.c.barcode_rows == 1,
+        variants.c.item[key].astext == any_(cast(sorted(keys), ARRAY(String))))
+    if families:
+        query = query.where(variants.c.name_rows == 1)
+        parent_rows = await db.scalars(select(entry).select_from(snapshot).where(
+            code == any_(cast(sorted(families), ARRAY(String)))))
+        families = {r['code']: families[r['code']] for r in parent_rows if not r.get('reasons')
+                    and r.get('name') and r['name'].strip().casefold() != families[r['code']].strip().casefold()}
+        if not families:
+            return {}
+    return {r[key]: r for r in await db.scalars(query) if not r.get('reasons')
+            and r.get('ean') and r['ean'] in verified_barcodes((r['ean'],))
+            and (not families or r[key] in families and r.get('name', '').strip().casefold() == families[r[key]].strip().casefold())}
 
 
 async def matching_variant_parents(db, ids):
@@ -168,16 +187,19 @@ async def matching_variant_parents(db, ids):
                    ShopProduct.product_id.in_(ids[start:start + 500])))
         for row in rows:
             mappings[row.product_id].append(row)
-    return {pid: rows[0].parent_code for pid, rows in mappings.items() if len(rows) == 1
+    return {pid: rows[0] for pid, rows in mappings.items() if len(rows) == 1
             and rows[0].is_variant and rows[0].external_code and rows[0].native_id
             and not rows[0].shared_stock}
 
 
-async def resolve_catalogue_variants(db, identities, codes):
+async def resolve_catalogue_variants(db, identities, codes, *, families=None, warehouse_id=None):
     candidates = await recent_catalogue_variants(db, codes)
+    if families:
+        candidates.update(await recent_catalogue_variants(db, (), families=families, warehouse_id=warehouse_id))
     if not candidates:
         return {}, {}
-    requests = {code: replace(identities[code], barcodes=(row['ean'],)) for code, row in candidates.items()}
+    requests = {code: (RemoteIdentity(0, barcodes=(row['ean'],)) if families and code in families
+                       else replace(identities[code], barcodes=(row['ean'],))) for code, row in candidates.items()}
     variants = await load_identity_index(db, 0, list(requests.values()), local=True)
     proposed = {code: variants.resolve(identity) for code, identity in requests.items()}
     parents = await matching_variant_parents(db, sorted({
@@ -185,7 +207,10 @@ async def resolve_catalogue_variants(db, identities, codes):
     }))
     matches = {code: match for code, match in proposed.items() if match.status == 'conflict'
                or (match.matched_by == 'validated_barcode'
-                   and parents.get(match.product_id) == candidates[code]['parent_code'])}
+                   and match.product_id in parents
+                   and parents[match.product_id].parent_code == candidates[code]['parent_code']
+                   and (not families or code not in families
+                        or parents[match.product_id].external_code == candidates[code]['code']))}
     products = {match.product_id: variants.products[match.product_id] for match in matches.values() if match.product_id}
     return matches, products
 
@@ -208,7 +233,12 @@ async def project(db, source_rows, supplier, warehouse, profile, source_at, *, a
     candidate_codes = unresolved - parents - existing_shop_codes if allowed_brand or all_linked else set()
     unlinked_variants = {r['code'] for r in source_rows if r['code'] in candidate_codes
                          and not r['source_issue'] and (all_linked or export_brand(r['name']) == allowed_brand)}
-    extra_matches, extra_products = await resolve_catalogue_variants(db, identities, unlinked_variants)
+    family_candidates = (parents & unresolved) - ambiguous if all_linked else set()
+    families = {r['code']: r['name'] for r in source_rows if not r['source_issue']
+                and r['code'] in family_candidates and export_brand(r['name'])}
+    extra_matches, extra_products = await resolve_catalogue_variants(db, identities, unlinked_variants,
+                                                                    families=families, warehouse_id=warehouse.id)
+    parents -= {code for code in families if code in extra_matches and extra_matches[code].product_id}
     resolved.update(extra_matches)
     catalogue.update({code: match.product_id for code, match in extra_matches.items() if match.product_id})
     claims = Counter(r.product_id for r in resolved.values() if r.product_id)

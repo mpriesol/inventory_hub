@@ -119,7 +119,7 @@ async def adopt(db, identifier, revision, actor):
                      ean=row.get("ean"), parent=row["parent_code"])
         if state is not None and not row["reasons"]:
             entry["inputs"] = inputs(state)
-            if state["product_id"] and state["reason"] not in ("identity_conflict", "shared_sale_mapping_required"):
+            if state["product_id"] and state["reason"] != "identity_conflict":
                 cards[str(state["product_id"])].append(dict(code=code, availability=entry["availability"],
                                                           visible=entry["visible"]))
         entries[code] = entry
