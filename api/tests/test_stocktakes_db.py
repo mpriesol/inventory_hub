@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import datetime, timezone, timedelta
 import unittest
 from decimal import Decimal
 from pathlib import Path
@@ -12,7 +13,8 @@ from sqlalchemy import select, text
 import test_receiving_db as fixture
 from inventory_hub.db_models import Product, ProductGroup
 from inventory_hub.db_models_ext import StockBalance
-from inventory_hub.services import stocktakes as service, stock_card_prices as prices
+from inventory_hub.services import stocktakes as service, stock_card_prices as prices, stocktake_acceptance as acceptance, stock_adjustments
+from inventory_hub.stock_adjustment_types import StockAdjustmentPreview, StockAdjustmentApply
 from inventory_hub.services.identifiers import ProductIdentifierService
 
 
@@ -24,7 +26,7 @@ class StocktakeTests(unittest.IsolatedAsyncioTestCase):
         await fixture.ReceivingDatabaseTests.asyncSetUp(self)
         async with self.engine.begin() as conn:
             raw = await conn.get_raw_connection()
-            for name in ('004_shop_product_content.sql','055_atomer_availability.sql','073_stocktakes.sql','074_stocktake_scopes.sql'):
+            for name in ('004_shop_product_content.sql','017_stock_adjustments.sql','020_user_sessions.sql','055_atomer_availability.sql','073_stocktakes.sql','074_stocktake_scopes.sql','075_stocktake_review.sql'):
                 await raw.driver_connection.execute((Path(__file__).resolve().parents[2] / 'infra/db-init' / name).read_text())
         async with self.sessions() as db:
             await ProductIdentifierService(db).add_identifier(self.product_id,'5901234123457')
@@ -180,6 +182,162 @@ class StocktakeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(line['family_key'], f'p:{self.product_id}')
             self.assertIn('5901234123457', line['search_codes'])
             self.assertEqual((Decimal(line['expected']), Decimal(line['counted'])), (7, 3))
+
+    async def physical_adjustment(self, product_id, qty):
+        async with self.sessions.begin() as db:
+            sku = await db.scalar(text('SELECT sku FROM products WHERE id=:pid'), {'pid':product_id})
+            wh = await db.scalar(text('SELECT code FROM warehouses WHERE id=:wh'), {'wh':self.warehouse_id})
+            payload = StockAdjustmentPreview(request_id=uuid4(),sku=sku,warehouse_code=wh,counted_quantity=qty,
+                counted_at=datetime.now(timezone.utc)-timedelta(seconds=1),source_reference='fixture',operator_name='fixture',
+                reason='Physical opening balance for test',unit_cost='7',cost_status='known')
+            preview = await stock_adjustments.preview(db, payload, commit=False)
+            await stock_adjustments.apply(db, preview['id'], StockAdjustmentApply(preview_hash=preview['preview_hash'],
+                confirmed=True,quantities_verified=True,costs_documented=True),commit=False)
+
+    async def test_acceptance_preview_fifo_posting_replay_and_event_order(self):
+        async with self.sessions.begin() as db:
+            pid = await db.scalar(select(Product.id).where(Product.sku=='UNCHECKED'))
+        await self.physical_adjustment(pid,'5')
+        async with self.sessions.begin() as db:
+            await service.create(db,service.Create(request_id=self.id,warehouse_id=self.warehouse_id,
+                scope={'kind':'items','product_ids':[pid]}),'counter')
+        scan = service.Scan(action='scan',code='4006381333931',request_id=uuid4())
+        await self.post(scan)
+        await self.post(scan)
+        await self.post(service.Edit(action='edit',key=f'p:{pid}',version=1,quantity=3,request_id=uuid4()))
+        body = acceptance.Review(request_id=uuid4())
+        with self.assertRaises(HTTPException):
+            async with self.sessions.begin() as db:
+                await acceptance.review(db,self.id,body,'reviewer')
+        await self.post(service.Close(action='close',revision=2,request_id=uuid4()))
+        async with self.sessions.begin() as db:
+            journal = await service.journal(db,self.id,None,2)
+            self.assertTrue(journal['has_more'])
+            self.assertEqual([e['event_no'] for e in journal['items']],[3,2])
+            self.assertEqual(Decimal(journal['items'][1]['before_count']),1)
+            self.assertEqual(Decimal(journal['items'][1]['after_count']),3)
+            first = (await service.journal(db,self.id,2,2))['items'][0]
+            self.assertEqual((first['event_no'],first['scanned_code'],first['before_count']),(1,scan.code,None))
+            prepared = await acceptance.review(db,self.id,body,'reviewer')
+            self.assertEqual(prepared['plan']['exceptions'],[])
+            self.assertEqual(prepared['plan']['changes'][0]['delta'],'-2')
+        async with self.sessions.begin() as db:
+            self.assertEqual(await db.scalar(text('SELECT qty_on_hand FROM stock_balances WHERE product_id=:id'),{'id':pid}),5)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM stock_adjustments')),1)
+            self.assertEqual((await acceptance.review(db,self.id,body,'reviewer'))['preview_hash'],prepared['preview_hash'])
+        confirm = acceptance.Accept(preview_id=body.request_id,preview_hash=prepared['preview_hash'],confirmed=True)
+        async with self.sessions.begin() as db:
+            posted = await acceptance.accept(db,self.id,confirm,'approver')
+            self.assertEqual(posted['result']['applied'],1)
+        async with self.sessions.begin() as db:
+            self.assertEqual((await acceptance.accept(db,self.id,confirm,'approver'))['result'],posted['result'])
+            movement = posted['result']['movements'][0]['movement_id']
+            self.assertEqual(await db.scalar(text('SELECT total_cost FROM stock_movements WHERE id=:id'),{'id':movement}),14)
+            self.assertEqual(await db.scalar(text('SELECT qty_on_hand FROM stock_balances WHERE product_id=:id'),{'id':pid}),3)
+
+    async def test_acceptance_stale_second_item_rolls_back_first_item(self):
+        async with self.sessions.begin() as db:
+            products = [Product(sku='SPOT-1',name='One'),Product(sku='SPOT-2',name='Two')]
+            db.add_all(products)
+            await db.flush()
+            ids = [p.id for p in products]
+            await service.create(db,service.Create(request_id=self.id,warehouse_id=self.warehouse_id,
+                scope={'kind':'items','product_ids':ids}),'counter')
+        for pid in ids:
+            await self.post(service.Edit(action='edit',key=f'p:{pid}',version=0,quantity=2,request_id=uuid4()))
+        await self.post(service.Close(action='close',revision=2,request_id=uuid4()))
+        async with self.sessions.begin() as db:
+            prepared = await acceptance.review(db,self.id,acceptance.Review(request_id=uuid4()),'reviewer')
+            self.assertEqual(len(prepared['plan']['changes']),2)
+        await self.physical_adjustment(ids[1],'1')
+        with self.assertRaises(HTTPException):
+            async with self.sessions.begin() as db:
+                await acceptance.accept(db,self.id,acceptance.Accept(preview_id=prepared['id'],
+                    preview_hash=prepared['preview_hash'],confirmed=True),'approver')
+        async with self.sessions.begin() as db:
+            self.assertIsNone(await db.scalar(text('SELECT qty_on_hand FROM stock_balances WHERE product_id=:id'),{'id':ids[0]}))
+            self.assertFalse((await acceptance.latest(db,self.id))['accepted_at'])
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM stock_movements WHERE reference_source LIKE 'stocktake:%'")),0)
+
+    async def test_expected_without_card_has_evidence_and_never_posts(self):
+        async with self.sessions.begin() as db:
+            await service.create(db,self.start,'counter')
+        note = service.ExpectedNote(action='expected',name='Unlabelled sample',code='00099',reference='Fixture list 1',
+                                    quantity=3,request_id=uuid4())
+        line = (await self.post(note))['line']
+        self.assertIsNone(line['product_id'])
+        self.assertEqual((Decimal(line['counted']),Decimal(line['expected']),line['expected_reference']),(0,3,note.reference))
+        self.assertTrue((await self.post(note))['replayed'])
+        with self.assertRaises(HTTPException):
+            await self.post(note.model_copy(update={'request_id':uuid4()}))
+        with self.assertRaises(HTTPException):
+            await self.post(note.model_copy(update={'request_id':uuid4(),'code':'5901234123457'}))
+        await self.post(service.Scan(action='scan',code='00099',request_id=uuid4()))
+        await self.post(service.Close(action='close',revision=2,request_id=uuid4()))
+        async with self.sessions.begin() as db:
+            result = await acceptance.review(db,self.id,acceptance.Review(request_id=uuid4()),'reviewer')
+            self.assertFalse(result['plan']['changes'])
+            self.assertEqual({row['reason'] for row in result['plan']['exceptions']},{'no_card','not_counted'})
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM stock_movements')),0)
+            entries = (await service.journal(db,self.id,None,5))['items']
+            self.assertEqual([e['action'] for e in entries],['close','scan','expected'])
+
+    async def test_confirming_unseen_zero_does_not_zero_untracked_or_break_reservations(self):
+        async with self.sessions.begin() as db:
+            await service.create(db,self.start,'counter')
+        await self.post(service.Close(action='close',request_id=uuid4(),revision=0))
+        async with self.sessions.begin() as db:
+            preview = await acceptance.review(db,self.id,acceptance.Review(request_id=uuid4(),include_unseen=True),'reviewer')
+            self.assertFalse(preview['plan']['changes'])
+            self.assertIn(preview['plan']['exceptions'][0]['reason'],('fifo_cutover_required','adjustment_below_committed'))
+            self.assertEqual(await db.scalar(text('SELECT qty_on_hand FROM stock_balances WHERE product_id=:id'),{'id':self.product_id}),5)
+
+    async def test_two_person_review_requires_a_different_named_account(self):
+        async with self.sessions.begin() as db:
+            await service.create(db,self.start,'user:1')
+        await self.post(service.Close(action='close',revision=0,request_id=uuid4()))
+        body = acceptance.Review(request_id=uuid4(),require_second=True)
+        with self.assertRaises(HTTPException):
+            async with self.sessions.begin() as db:
+                await acceptance.review(db,self.id,body,'operator-token')
+        async with self.sessions.begin() as db:
+            await acceptance.review(db,self.id,body,'user:1')
+        async with self.sessions.begin() as db:
+            # Refreshing the preview cannot remove the two-account requirement.
+            preview = await acceptance.review(db,self.id,acceptance.Review(request_id=uuid4()),'user:1')
+            self.assertTrue(preview['require_second'])
+        confirm = acceptance.Accept(preview_id=preview['id'],preview_hash=preview['preview_hash'],confirmed=True)
+        for actor in ('user:1','operator-token'):
+            with self.assertRaises(HTTPException) as error:
+                async with self.sessions.begin() as db:
+                    await acceptance.accept(db,self.id,confirm,actor)
+            self.assertEqual(error.exception.status_code,403)
+        async with self.sessions.begin() as db:
+            result = await acceptance.accept(db,self.id,confirm,'user:2')
+            self.assertEqual(result['accepted_by'],'user:2')
+            log = await service.journal(db,self.id,None,3)
+            self.assertEqual(log['items'][0]['action'],'accept')
+
+    async def test_journal_backfill_recovers_old_scans_and_absolute_edits(self):
+        async with self.sessions.begin() as db:
+            await service.create(db,self.start,'counter')
+            key = f'p:{self.product_id}'
+            for step,event in enumerate([{'action':'scan','code':'5901234123457'}, {'action':'edit','quantity':'7'},
+                                         {'action':'scan','code':'5901234123457'}, {'action':'edit','quantity':'0'}]):
+                await db.execute(text("""INSERT INTO stocktake_events(stocktake_id,request_id,payload,actor,line_key,created_at)
+                    VALUES (:id,:rid,CAST(:payload AS jsonb),'counter',:key,now()+:n*interval '1 second')"""),
+                    {'id':self.id,'rid':uuid4(),'key':key,'payload':json.dumps(event),'n':step})
+            await db.execute(text('UPDATE stocktakes SET revision=4 WHERE id=:id'),{'id':self.id})
+        async with self.engine.begin() as conn:
+            raw = await conn.get_raw_connection()
+            sql = (Path(__file__).resolve().parents[2] / 'infra/db-init/075_stocktake_review.sql').read_text()
+            await raw.driver_connection.execute(sql)
+            await raw.driver_connection.execute(sql)
+        async with self.sessions.begin() as db:
+            events = list(reversed((await service.journal(db,self.id,None,10))['items']))
+            self.assertEqual([e['event_no'] for e in events],[1,2,3,4])
+            self.assertEqual([None if e['before_count'] is None else Decimal(e['before_count']) for e in events],[None,1,7,8])
+            self.assertEqual([Decimal(e['after_count']) for e in events],[1,7,8,0])
 
     async def test_native_shop_snapshot_is_distinct_from_upgates_prices(self):
         cfg = {'export_url':'https://fixture.invalid/catalogue'}

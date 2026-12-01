@@ -66,6 +66,14 @@ class Edit(Command):
     note: str | None = Field(default=None, max_length=500)
 
 
+class ExpectedNote(Command):
+    action: Literal['expected']
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    reference: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)]
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100, pattern=r'^[0-9]+$')] | None = None
+    quantity: int = Field(gt=0, le=999999999)
+
+
 class Close(Command):
     action: Literal['close']
     revision: int = Field(ge=0)
@@ -78,11 +86,14 @@ def fail(code, status=409):
 HEADER = """SELECT s.id,s.warehouse_id,w.name AS warehouse,s.started_at,s.closed_at,s.revision,s.scope
             FROM stocktakes s JOIN warehouses w ON w.id=s.warehouse_id"""
 LINE = """SELECT line_key AS key,product_id,sku,name,brand,category,unit,ean,size_label,colour,note,
-                 family_key,search_codes,expected::text,counted::text,version,movement_changed FROM stocktake_lines"""
-CARDS = """ FROM stocktake_catalog_cards c
+                 family_key,family_name,family_code,search_codes,expected_reference,expected::text,counted::text,version,movement_changed FROM stocktake_lines"""
+FAMILY = """ FROM stocktake_catalog_cards c JOIN products owner ON owner.id=c.product_id
+             LEFT JOIN product_groups family ON family.id=owner.group_id """
+WAREHOUSE = """
             LEFT JOIN stock_tracking t ON t.product_id=c.product_id AND t.warehouse_id=:wh
             LEFT JOIN stock_balances b ON b.product_id=t.product_id AND b.warehouse_id=t.warehouse_id
             WHERE (c.is_active OR t.product_id IS NOT NULL) """
+CARDS = " FROM stocktake_catalog_cards c " + WAREHOUSE
 EXPECTED = "CASE WHEN t.product_id IS NOT NULL THEN coalesce(b.qty_on_hand,0) END"
 
 
@@ -129,7 +140,7 @@ async def detail(db, identifier):
     result = await db.execute(text(LINE + """ WHERE stocktake_id=:id
             ORDER BY name NULLS LAST,sku NULLS LAST,line_key"""), {'id': identifier})
     last_key = await db.scalar(text("""SELECT line_key FROM stocktake_events
-        WHERE stocktake_id=:id AND payload->>'action'='scan' ORDER BY created_at DESC LIMIT 1"""), {'id': identifier})
+        WHERE stocktake_id=:id AND payload->>'action'='scan' ORDER BY event_no DESC NULLS LAST,created_at DESC LIMIT 1"""), {'id': identifier})
     return {**head, 'lines': result.mappings().all(), 'last_scan_key': last_key}
 
 
@@ -157,9 +168,9 @@ async def create(db, body, actor):
     # Freeze membership, identity and the confirmed physical balance in one snapshot.
     inserted_count = await db.scalar(text("""WITH captured AS (
         INSERT INTO stocktake_lines (stocktake_id,line_key,product_id,sku,name,brand,category,unit,
-            expected,opening_movement,ean,family_key,search_codes)
+            expected,opening_movement,ean,family_key,search_codes,family_name,family_code)
         SELECT :id,'p:'||c.product_id,c.product_id,c.sku,c.name,c.brand,c.category,c.unit,""" +
-        EXPECTED + ",b.last_movement_id,c.ean,c.family_key,c.search_codes" + CARDS + ' AND ' + where +
+        EXPECTED + ",b.last_movement_id,c.ean,c.family_key,c.search_codes,family.name,family.code" + FAMILY + WAREHOUSE + ' AND ' + where +
         " RETURNING 1) SELECT count(*) FROM captured"), params)
     if ((isinstance(scope, ItemScope) and inserted_count != len(scope.product_ids))
             or (isinstance(scope, CategoryScope) and not inserted_count)):
@@ -187,23 +198,24 @@ async def scan(db, identifier, code, scope_kind):
         ean=coalesce(ean,:code),
         search_codes=CASE WHEN :code=ANY(search_codes) THEN search_codes ELSE array_append(search_codes,:code) END,
         version=version+1 WHERE stocktake_id=:id AND line_key=:key
-        RETURNING line_key""", id=identifier, key=key, code=code)
+        RETURNING counted,version""", id=identifier, key=key, code=code)
     if updated:
-        return key
+        before = None if updated['version'] == 1 else updated['counted'] - 1
+        return key, before
     if scope_kind != 'full':
         fail('outside_scope', 422)
     if product:
         created = await one(db, """INSERT INTO stocktake_lines
-            (stocktake_id,line_key,product_id,sku,name,brand,category,unit,ean,family_key,search_codes,counted,version)
-            SELECT :id,:key,c.product_id,c.sku,c.name,c.brand,c.category,c.unit,:ean,c.family_key,c.search_codes,1,1
-            FROM stocktake_catalog_cards c WHERE c.product_id=:pid RETURNING line_key""",
+            (stocktake_id,line_key,product_id,sku,name,brand,category,unit,ean,family_key,search_codes,family_name,family_code,counted,version)
+            SELECT :id,:key,c.product_id,c.sku,c.name,c.brand,c.category,c.unit,:ean,c.family_key,c.search_codes,family.name,family.code,1,1"""
+            + FAMILY + " WHERE c.product_id=:pid RETURNING line_key",
             id=identifier, key=key, ean=code, pid=product.id)
         if not created:
             fail('changed')
     else:
         await db.execute(text("""INSERT INTO stocktake_lines(stocktake_id,line_key,unit,ean,counted,version)
             VALUES (:id,:key,'pcs',:ean,1,1)"""), {'id': identifier, 'key': key, 'ean': code})
-    return key
+    return key, None
 
 
 async def edit(db, identifier, body):
@@ -221,7 +233,29 @@ async def edit(db, identifier, body):
                 params[field] = getattr(body, field) or None
     await db.execute(text('UPDATE stocktake_lines SET ' + ','.join(fields) +
                           ' WHERE stocktake_id=:id AND line_key=:key'), params)
-    return body.key
+    return body.key, line['counted']
+
+
+async def expected_note(db, identifier, body):
+    # This is explicit external evidence, never a warehouse balance. Keep a
+    # found EAN and its counted quantity if the operator adds the evidence later.
+    key = 'e:'+body.code if body.code else 'm:'+str(body.request_id)
+    if body.code and verified_barcodes((body.code,)):
+        identity = RemoteIdentity(0,barcodes=(body.code,))
+        index = await load_identity_index(db,0,[identity],local=True)
+        resolution = index.resolve(identity)
+        if resolution.product_id or resolution.candidate_product_ids:
+            fail('use_card', 422)
+    previous = await one(db, """SELECT counted,expected_reference FROM stocktake_lines
+        WHERE stocktake_id=:id AND line_key=:key""",id=identifier,key=key)
+    if previous and previous['expected_reference']:
+        fail('reference_exists')
+    await db.execute(text("""INSERT INTO stocktake_lines(stocktake_id,line_key,name,ean,unit,expected,expected_reference,counted,version)
+        VALUES (:id,:key,:name,:ean,'pcs',:qty,:ref,0,1)
+        ON CONFLICT (stocktake_id,line_key) DO UPDATE SET name=excluded.name,expected=excluded.expected,
+        expected_reference=excluded.expected_reference,version=stocktake_lines.version+1"""),
+        {'id':identifier,'key':key,'name':body.name,'ean':body.code,'qty':body.quantity,'ref':body.reference})
+    return key, previous['counted'] if previous else None
 
 
 async def apply(db, identifier, body, actor):
@@ -231,7 +265,7 @@ async def apply(db, identifier, body, actor):
     payload = body.model_dump(mode='json', exclude_unset=True)
     prior = await one(db, 'SELECT payload,line_key FROM stocktake_events WHERE stocktake_id=:id AND request_id=:rid',
                       id=identifier, rid=body.request_id)
-    key = None
+    key = before = None
     if prior:
         if prior['payload'] != payload:
             fail('request_conflict')
@@ -249,13 +283,36 @@ async def apply(db, identifier, body, actor):
                 {'id':identifier, 'wh':head['warehouse_id']})
             await db.execute(text('UPDATE stocktakes SET closed_at=now(),closed_by=:actor WHERE id=:id'),
                              {'id':identifier, 'actor':actor})
+        elif isinstance(body, ExpectedNote):
+            key, before = await expected_note(db, identifier, body)
         elif isinstance(body, Scan):
-            key = await scan(db, identifier, body.code, head['scope']['kind'])
+            key, before = await scan(db, identifier, body.code, head['scope']['kind'])
         else:
-            key = await edit(db, identifier, body)
+            key, before = await edit(db, identifier, body)
         await db.execute(text('UPDATE stocktakes SET revision=revision+1 WHERE id=:id'), {'id':identifier})
-        await db.execute(text("""INSERT INTO stocktake_events(stocktake_id,request_id,payload,actor,line_key)
-            VALUES (:id,:rid,CAST(:payload AS jsonb),:actor,:key)"""),
-            {'id':identifier,'rid':body.request_id,'payload':json.dumps(payload),'actor':actor,'key':key})
+        await db.execute(text("""INSERT INTO stocktake_events(stocktake_id,request_id,payload,actor,line_key,event_no,before_count,after_count)
+            VALUES (:id,:rid,CAST(:payload AS jsonb),:actor,:key,:seq,:before,
+                (SELECT counted FROM stocktake_lines WHERE stocktake_id=:id AND line_key=:key))"""),
+            {'id':identifier,'rid':body.request_id,'payload':json.dumps(payload),'actor':actor,'key':key,
+             'seq':head['revision']+1,'before':before})
     line = await one(db, LINE + ' WHERE stocktake_id=:id AND line_key=:key', id=identifier, key=key) if key else None
     return {'revision':head['revision'] + (0 if prior else 1), 'replayed':bool(prior), 'line':line}
+
+
+async def journal(db, identifier, before, limit):
+    if not await one(db, 'SELECT id FROM stocktakes WHERE id=:id', id=identifier):
+        fail('missing', 404)
+    sql = """SELECT e.event_no,e.created_at,coalesce(nullif(u.display_name,''),u.username,e.actor) AS actor,e.payload->>'action' AS action,
+             e.payload->>'code' AS scanned_code,e.payload->>'reference' AS expected_reference,
+             CASE WHEN e.payload->>'action'='expected' THEN e.payload->>'quantity' END AS documented_quantity,e.line_key,l.sku,l.name,l.ean,l.unit,
+             e.before_count::text,e.after_count::text
+             FROM stocktake_events e LEFT JOIN stocktake_lines l
+             ON l.stocktake_id=e.stocktake_id AND l.line_key=e.line_key
+             LEFT JOIN hub_users u ON e.actor='user:'||u.id
+             WHERE e.stocktake_id=:id"""
+    params = {'id':identifier,'limit':limit+1}
+    if before is not None:
+        sql += ' AND e.event_no<:before'
+        params['before'] = before
+    rows = (await db.execute(text(sql+' ORDER BY e.event_no DESC NULLS LAST LIMIT :limit'), params)).mappings().all()
+    return {'items':rows[:limit], 'has_more':len(rows)>limit}
