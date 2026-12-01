@@ -28,8 +28,20 @@ class CardTests(unittest.TestCase):
             {'name':'Trade','price_with_vat':90},{'name':'Retail','price_original':'150','price_with_vat':'123'}]}
         options={'prices_with_vat':False,'pricelists':[{'name':'Retail','default':True}]}
         observation=prices.upgates_price([group],options)
-        self.assertEqual((observation['gross'],observation['net'],observation['original']),(123,100,246))
+        self.assertEqual((observation['gross'],observation['net'],observation['original']),(123,100,D('184.50')))
         self.assertIsNone(prices.upgates_price([group],{})['gross'])
+
+    def test_native_active_inactive_promotion_and_comparison_price(self):
+        item={'name':'Retail','price_original':100,'product_discount_real':10,'price_sale':80}
+        group={'language':'sk','currency':'EUR','vat':23,'pricelists':[item],'price_common':190}
+        settings={'prices_with_vat':True}
+        active=prices.upgates_price([group],settings,True)
+        self.assertEqual((active['gross'],active['original']), (80,90))
+        ordinary=prices.upgates_price([group],settings,False)
+        self.assertEqual((ordinary['gross'],ordinary['original']),(90,100))
+        item.pop('product_discount_real')
+        self.assertIsNone(prices.upgates_price([group],settings,True)['original'])
+        self.assertIsNone(prices.upgates_price([group],settings,False)['gross'])
 
     def test_invoice_variant_identity_padded_gtin_and_ambiguous_code(self):
         original=Record(ean=None,product_name='Original document label')

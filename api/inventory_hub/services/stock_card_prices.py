@@ -37,7 +37,7 @@ def pricing(gross=None, old=None, net=None, vat=None, iso=None):
                 net=net, currency=currency(iso))
 
 
-def upgates_price(groups, options):
+def upgates_price(groups, options, action=None):
     groups = [g for g in groups or [] if isinstance(g, dict)]
     candidates = [g for g in groups if g.get('language') == 'sk']
     if not candidates and len(groups) == 1 and not groups[0].get('language'):
@@ -65,12 +65,24 @@ def upgates_price(groups, options):
         return None
     gross = amount(item.get('price_with_vat', g.get('price_with_vat')))
     net = amount(item.get('price_without_vat', g.get('price_without_vat')))
-    # price_original is the input base; price_with_vat is the calculated selling price.
-    old = to_gross(g.get('price_common'))
     original = to_gross(item.get('price_original'))
-    if gross is not None and original is not None and original > gross and (old is None or old <= gross):
-        old = original
-    return pricing(gross, old, net, vat, iso)
+    gross = amount(item.get('price_with_vat', g.get('price_with_vat')))
+    net = amount(item.get('price_without_vat', g.get('price_without_vat')))
+    discount = amount(item.get('product_discount_real'))
+    regular = None
+    if original is not None and discount is not None and discount <= 100:
+        regular = original * (100 - discount) / 100
+    sale = to_gross(item.get('price_sale'))
+    active_sale = action is True and sale is not None and sale > 0
+    if gross is None and net is None:
+        if active_sale:
+            gross = sale
+        elif action is False or sale is None or sale == 0:
+            gross = regular
+    # Upgates price_common can be another retailer's comparison price.
+    # The price before a special offer can already include regular discounts.
+    previous = regular if active_sale else original
+    return pricing(gross, previous, net, vat, iso)
 
 
 def cost_view(rows):
@@ -110,7 +122,8 @@ def offer(code, visible, factor, price, cost):
 SHOP_ROWS = """SELECT s.code AS shop_code,sp.external_code AS code,sp.is_listed,sp.sale_to_stock_factor AS factor,
     sp.shared_stock,sp.last_pull_at,c.data->'active_yn' AS parent_visible,
     (CASE WHEN sp.is_variant THEN v.leaf ELSE c.data END)->'active_yn' AS visible,
-    (CASE WHEN sp.is_variant THEN v.leaf ELSE c.data END)->'prices' AS prices
+    (CASE WHEN sp.is_variant THEN v.leaf ELSE c.data END)->'prices' AS prices,
+    coalesce(v.leaf->'action_currently_yn',c.data->'action_currently_yn') AS action
     FROM shop_products sp JOIN shops s ON s.id=sp.shop_id
     LEFT JOIN shop_product_content c ON c.shop_id=sp.shop_id
       AND c.external_code=CASE WHEN sp.is_variant THEN sp.parent_code ELSE sp.external_code END
@@ -183,7 +196,7 @@ async def overview(db, product_id, warehouse_code):
             continue
         options = saved_shop_options(code)
         records = [offer(r['code'], False if not r['is_listed'] or r['parent_visible'] is False else r['visible'],
-                         r['factor'],upgates_price(r['prices'],options), costs['next_cost']) for r in rows]
+                         r['factor'],upgates_price(r['prices'],options,r['action']), costs['next_cost']) for r in rows]
         shops[code] = dict(source='Upgates', observed_at=max((r['last_pull_at'] for r in rows if r['last_pull_at']),default=None),
                            present=presence(records), offers=records)
     return {**costs, 'shops':shops}
