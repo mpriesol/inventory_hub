@@ -70,6 +70,9 @@ global.fetch = async (url, request = {}) => {
     if (path === '/api/supplier-preorders') return reply({ items: [] });
     reads.push({ path, query: parsed.search });
     if (path === '/api/settings/catalogs/availabilities') return reply({ items: [{ id: 1, label: 'SKLADOM', is_active: true, sort_order: 0, revision: 1 }] });
+    if (path.endsWith('/price-overview')) return reply({ next_cost:'80', average_cost:'90', shops:{
+      biketrek:{source:'Upgates',present:true,offers:[{code:'fixture',gross:123,original:150,currency:'EUR',margin:20,markup:25}]},
+      xtrek:{source:'Atomer',present:false,offers:[]}} });
     if (path === '/api/product-editor/options' || path === '/api/fifo/options') return reply(options);
     if (path === '/api/product-editor/products/resolve' || /^\/api\/product-editor\/products\/\d+$/.test(path)) {
       const id = path.endsWith('/resolve') ? Number(parsed.searchParams.get('sku').split('-').at(-1)) : Number(path.split('/').at(-1));
@@ -145,7 +148,17 @@ async function editName(value) { await click('stock-card-edit-product'); await i
   assert.equal(required('stock-card-parent-xtrek').textContent, 'xtrek-PARENT');
   assert(required('stock-card-native-biketrek').textContent.includes('40') && required('stock-card-native-biketrek').textContent.includes('400'));
   assert(!required('stock-card-parent-biketrek').textContent.includes('HUB-GROUP'), 'Native parent is never inferred from the Hub group');
-  await click('stock-card-tab-stock'); await click('stock-card-tab-prices'); await click('stock-card-tab-history');
+  const offers = document.querySelector('.stock-card__overview .card-offers');
+  assert(offers.textContent.includes('BIKETREK.sk') && offers.textContent.includes('xTrek.sk') && offers.textContent.includes('123'));
+  await click('stock-card-tab-stock'); await click('stock-card-tab-prices');
+  const costs = document.querySelector('.stock-card__fifo details.hub-section'), sales = document.querySelector('.stock-card__sales details.hub-section');
+  assert(costs.compareDocumentPosition(sales) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert(costs.textContent.includes('80') && costs.textContent.includes('90'));
+  assert(sales.textContent.includes('20 %') && sales.textContent.includes('25 %'));
+  costs.querySelector('summary').click(); assert.equal(costs.open,false);
+  await act(async () => { document.querySelector('.stock-card__content--prices nav button').click(); await tick(); });
+  assert.equal(costs.open,true);
+  await click('stock-card-tab-history');
   assert.equal(required('stock-card-all-movements').getAttribute('href'), '/stock/movements?sku=PART-1');
   assert.equal(required('stock-card-product-trace').getAttribute('href'), '/product-trace?product_id=1');
   for (const id of ['stock-card-all-movements', 'stock-card-product-trace']) { assert.equal(required(id).target, '_blank'); assert.equal(required(id).rel, 'noopener noreferrer'); }

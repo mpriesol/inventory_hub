@@ -1,0 +1,7 @@
+.hub-section { width:100%; min-width:0; border-top:1px solid #d6dfdc; margin:.6rem 0; scroll-margin-top:12px; }
+.hub-section>summary { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.7rem .25rem; cursor:pointer; color:#193e37; list-style:none; }
+.hub-section>summary::-webkit-details-marker { display:none; }
+.hub-section>summary strong { font-size:1.04rem; }
+.hub-section>summary span { font-size:.8rem; font-weight:600; }
+.hub-section[open]>summary>.hub-section-closed,.hub-section:not([open])>summary>.hub-section-open { display:none; }
+.hub-section-body { min-width:0; }

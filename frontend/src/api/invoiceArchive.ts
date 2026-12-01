@@ -38,7 +38,7 @@ export interface ArchivedInvoice {
   archived_at?: string | null;
 }
 export interface ArchivedInvoiceLine {
-  id: number; line_number: number; ean: string | null; supplier_sku: string | null;
+  id: number; line_number: number; display_ean?: string | null; short_product_name?: string | null; ean: string | null; supplier_sku: string | null;
   product_name: string | null; quantity: InvoiceAmount | null; unit: string | null;
   unit_price: InvoiceAmount | null; total_price: InvoiceAmount | null; vat_rate: InvoiceAmount | null;
   unit_price_with_vat: InvoiceAmount | null; total_price_with_vat: InvoiceAmount | null;

@@ -1,0 +1,24 @@
+.stocktake { max-width:1600px; margin:auto; padding:clamp(12px,2.4vw,36px); color:#172f2a; }
+.stocktake h1 { font-size:clamp(1.6rem,3vw,2.3rem); margin:0 0 .8rem; }
+.stocktake h2 { font-size:1.15rem; }
+.st-toolbar,.st-heading,.st-scan,.st-editor,.st-legend { display:flex; flex-wrap:wrap; align-items:end; gap:.55rem .85rem; margin:.6rem 0; }
+.st-heading,.st-legend { align-items:center; justify-content:space-between; }
+.stocktake label { display:grid; gap:.2rem; font-size:.8rem; font-weight:600; }
+.stocktake select,.stocktake input,.stocktake button { max-width:100%; min-width:0; border:1px solid #acbeb8; border-radius:5px; background:white; padding:.35rem .55rem; font:inherit; }
+.stocktake button { cursor:pointer; font-weight:600; color:#215846; }
+.stocktake button:disabled { opacity:.5; cursor:default; }
+.st-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:1px; border:1px solid #c9d6d1; background:#c9d6d1; }
+.st-metrics>div { display:grid; gap:.12rem; padding:.4rem .6rem; background:#f7faf9; }
+.st-metrics strong { font-size:1.1rem; }
+.st-legend,.st-row small { font-size:.76rem; color:#47605a; }
+.st-list { display:grid; gap:.26rem; padding:0; list-style:none; margin:.5rem 0; }
+@media(min-width:1250px){.st-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.st-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:.4rem; border-inline-start:4px solid #8caaa2; padding:.3rem .5rem; border-radius:4px; background:#f5f8f7; }
+.st-row>div { display:grid; min-width:0; overflow-wrap:anywhere; }
+.st-row>div:nth-child(2) { text-align:end; }
+.st-match { background:#e9f5eb; border-color:#498956; }.st-short,.st-extra,.st-unknown,.st-unconfirmed {background:#fff1df; border-color:#b1742e;}.st-unseen {background:#f8f3f2; border-color:#c49c97;}
+.st-editor { padding:.8rem; border:1px solid #9bb9ae; }.st-error {color:#963723;}
+.st-dialog { border:1px solid #95aea4; border-radius:8px; max-width:94vw; max-height:85vh; padding:1.2rem; margin:auto; }.st-dialog::backdrop{background:#10241f66;}
+.st-scroll{overflow:auto;}.st-dialog td,.st-dialog th{padding:.35rem .5rem;text-align:left;border-bottom:1px solid #d5dfda;}
+
+@media(max-width:650px){.st-metrics{grid-template-columns:repeat(3,minmax(0,1fr));}.st-metrics>div{padding:.32rem;}.st-metrics strong{font-size:.92rem;}}

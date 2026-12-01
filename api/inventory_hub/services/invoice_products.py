@@ -1,4 +1,5 @@
 """Current supplier invoice/card identity and durable, receipt-free product preparation."""
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -8,6 +9,8 @@ from inventory_hub import config_io
 from inventory_hub.db_models import Supplier
 from inventory_hub.product_import_models import ProductImportDraft
 from inventory_hub.services.catalog import CatalogError
+from inventory_hub.services.identifiers import ProductIdentifierService
+from inventory_hub.services.product_identity import verified_barcodes
 from inventory_hub.services.receiving_products import inspect_products, prepare_products
 from inventory_hub.supplier_prefix import SupplierPrefixError, get_supplier_prefix
 
@@ -96,13 +99,39 @@ async def load_for_draft(db, invoice_id, *, lock=False):
     return await _document(db, header, lines, for_draft=True)
 
 
+def display_gtin(code):
+    # A transport feed may spell an EAN-13 in its zero-padded GTIN-14 container.
+    # This normalizes comparison only and never modifies a product identifier.
+    value = code[1:] if len(code) == 14 and code.startswith('0') else code
+    return ProductIdentifierService.gtin_key(value)
+
+
+def presentation(original, product, source, item):
+    if item['status'] == 'ambiguous':
+        return {'display_ean': original.ean, 'short_product_name': original.product_name}
+    # Different spellings of a single GTIN are equivalent; keep source padding.
+    codes = [code.strip() for code in source.eans if code.strip()] if source and source.eans else verified_barcodes((item['display_ean'],))
+    keys = {display_gtin(code) for code in codes}
+    display_ean = original.ean or (codes[0] if len(keys) == 1 and None not in keys else None)
+    titles = [' '.join(name.split()) for name in (source.name if source else None, product.name if product else None) if name and name.strip()]
+    title = min(titles, key=len) if titles else original.product_name
+    if title and source:
+        for axis in source.variant_attributes:
+            value = axis.value.strip()
+            if value and not re.search(r'(?<!\w)' + re.escape(value) + r'(?!\w)', title, re.IGNORECASE):
+                title += ' ' + value
+    return {'display_ean': display_ean, 'short_product_name': title}
+
+
 async def project(db, header, rows):
     document = await _document(db, header, rows)
     if document is None:
         return {}
-    report, _ = await inspect_products(db, document, get_supplier_prefix(document.supplier_cfg),
+    originals = {row.id: row for row in rows}
+    report, resolved = await inspect_products(db, document, get_supplier_prefix(document.supplier_cfg),
                                        supplier_cfg=document.supplier_cfg)
     return {row['line_id']: {
+        **presentation(originals[row['line_id']], *resolved[row['line_id']][:2], row),
         'card_status': row['status'], 'matched_product_id': row['product_id'],
         'product_sku': row['product_code'] if row['product_id'] else None,
         'matched_product_name': row['product_name'] if row['product_id'] else None,

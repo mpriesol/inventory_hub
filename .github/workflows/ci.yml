@@ -185,6 +185,7 @@ jobs:
       - name: Unified stock card and selected-shop price publication
         run: |
           node frontend/tests/stock-card-ui.cjs
+          node frontend/tests/stocktake-ui.cjs
           node frontend/tests/stock-card-navigation-ui.cjs
           node frontend/tests/product-price-publication-ui.cjs
 

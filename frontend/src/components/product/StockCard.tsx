@@ -1,3 +1,5 @@
+import { HubSection, showHubSection } from '../HubSection';
+import { useStockCardPrices, CostSummary, ShopPrices } from './StockCardPrices';
 import { SupplierPreorderInfo } from './SupplierPreorderInfo';
 import { ProductAvailabilityOverridePanel } from './ProductAvailabilityOverridePanel';
 import { ProductAvailabilityActivity } from './ProductAvailabilityActivity';
@@ -296,6 +298,7 @@ export function StockCard({ productId, sku, warehouseCode, initialSection = 'ove
   const suppliers = row?.suppliers || [];
   const supplier = suppliers.find(value => value.is_primary && value.is_active) || suppliers.find(value => value.is_active) || suppliers[0];
   const effectiveWarehouse = row?.warehouse_context?.code || warehouse;
+  const priceSummary = useStockCardPrices(row?.id, effectiveWarehouse, refresh + stockRefresh, credential);
   const warehouseName = row?.warehouse_context?.name || options?.warehouses.find(value => value.code === warehouse)?.name || c('noWarehouse');
   const imageUrl = stockCardSafeUrl(row?.image_url);
   const unitLabel = row ? t(`productEditor.units.${row.stock_unit}`) : '';
@@ -350,6 +353,7 @@ export function StockCard({ productId, sku, warehouseCode, initialSection = 'ove
           {row && <>
             {editor && <><div className="stock-card__section-heading"><h3>{editorTitle}</h3></div><StockCardEditor draft={editor} disabled={isBusy || !!pending || !!readOnlyReason} onChange={(key, value) => { setEditor(previous => previous ? { ...previous, values: { ...previous.values, [key]: value } } : null); setError(''); }} /><p className="stock-card__note">{c('saveLocalHelp')}</p></>}
             <div className="stock-card__overview" hidden={!!editor || !!tool || section !== 'overview'}>
+              <HubSection title={t('cardFinance.channels')}><ShopPrices summary={priceSummary}/></HubSection>
               <div className="stock-card__section-heading"><h3>{c('productData')}</h3>{mutationButton(c('edit'), () => edit('product'), 'stock-card-edit-product')}</div>
               <dl className="stock-card__details" data-testid="stock-card-product-data">
                 <div><dt>{c('supplier')}</dt><dd data-testid="stock-card-overview-supplier">{supplier?.supplier_name || c('notLinked')}{supplier && !supplier.is_active && <span className="stock-card__badge stock-card__supplier-status">{c('inactiveSupplierSource')}</span>}<span className="stock-card__detail-secondary">{external(supplier?.product_url, c('supplierProduct'), '', 'stock-card-supplier-link')}</span></dd></div>
@@ -389,10 +393,23 @@ export function StockCard({ productId, sku, warehouseCode, initialSection = 'ove
                 {!readOnlyReason && visited.has('stock') && <section className="stock-card__block"><h4>{c('adjustStock')}</h4><StockAdjustmentPanel key={`adjustment-${row.id}-${effectiveWarehouse}-${childVersion}`} productId={row.id} sku={row.sku} warehouseCode={effectiveWarehouse} stockUnit={row.stock_unit} embedded refreshKey={stockRefresh} onReadRefresh={refreshed} onChanged={changed} onDirtyChange={dirtyCallbacks.adjustment} onBusyChange={busyCallbacks.adjustment} /></section>}
               </>}
             </div>
+            {section === 'prices' && !editor && !tool && <nav className="stock-card__actions" aria-label={t('cardFinance.sections')}>
+              {(['cost','sale'] as const).map(key=><button type="button" className="stock-card__button" key={key} onClick={()=>showHubSection(uid+'-'+key)}>{key==='cost'?t('cardFinance.purchase'):c('sellingPrices')}</button>)}</nav>}
+            <div className="stock-card__fifo" hidden={!!editor || !!tool || !['prices', 'history'].includes(section)}>
+              <HubSection id={uid+'-cost'} title={section === 'history' ? c('stockHistory') : t('cardFinance.purchase')}>
+              {section === 'prices' && <CostSummary summary={priceSummary}/>}
+              <div hidden={section !== 'prices'}><div className="stock-card__section-heading stock-card__section-heading--spaced"><h3>{c('fifoCosts')}</h3></div><p className="stock-card__muted">{c('fifoHelp')}</p>
+                {row.item_type === 'service' && <p className="stock-card__note">{c('nonstockHelp')}</p>}</div>
+              {showFifo && <FifoPanel key={`fifo-${row.id}-${effectiveWarehouse}-${childVersion}`} productId={row.id} warehouseCode={effectiveWarehouse} embedded readOnly={!!readOnlyReason}
+                view={section === 'history' ? 'history' : 'costs'} refreshKey={stockRefresh} onReadRefresh={refreshed} onChanged={changed} onDirtyChange={dirtyCallbacks.fifo} onBusyChange={busyCallbacks.fifo} />}
+              </HubSection>
+            </div>
             <div className="stock-card__sales" hidden={!!editor || !!tool || section !== 'prices'}>
-              <div className="stock-card__section-heading"><h3>{c('sellingPrices')}</h3>{mutationButton(c('editPrice'), () => edit('prices'), 'stock-card-edit-price')}</div>
+              <HubSection title={c('sellingPrices')} id={uid+'-sale'}><ShopPrices summary={priceSummary} margins/>
+              <div className="stock-card__section-heading"><h3>{t('cardFinance.hubPrice')}</h3>{mutationButton(c('editPrice'), () => edit('prices'), 'stock-card-edit-price')}</div>
               <div className="stock-card__selling-price"><div><span>{c('sellingPriceGross')}</span><strong>{money(row.variant.sale_price_gross)}</strong><small>{row.variant.vat_rate == null ? c('vatUnknown') : c('vatIncluded', { rate: number(row.variant.vat_rate) })}</small></div><p>{c('priceFlowHelp')}</p></div>
               {!readOnlyReason && visited.has('prices') && <ProductPricePublicationPanel row={row} showSavedPrice={false} onChanged={changed} onBusyChange={busyCallbacks.price} />}
+              </HubSection>
             </div>
             <div hidden={!!editor || !!tool || section !== 'shops'}>
               <div className="stock-card__section-heading"><h3>{c('shopsTitle')}</h3>{mutationButton(c('manageMappings'), () => openTool('mapping'), 'stock-card-mappings')}</div>
@@ -420,12 +437,6 @@ export function StockCard({ productId, sku, warehouseCode, initialSection = 'ove
               {!row.audit.length ? <p className="stock-card__note">{c('noAudit')}</p> : <ol className="stock-card__audit">{row.audit.map(audit => <li key={audit.id}><details><summary><History size={15} aria-hidden="true" /><time dateTime={audit.created_at}>{new Date(audit.created_at).toLocaleString(i18n.language)}</time><span>{c('cardChanged')}</span></summary><dl>{stockCardAuditChanges(audit.before, audit.after).map(change => <div key={change.field}><dt>{t(`stockCard.fields.${change.field}`, { defaultValue: change.field })}</dt><dd><del>{displayValue(change.before)}</del><span aria-hidden="true"> → </span><ins>{displayValue(change.after)}</ins></dd></div>)}</dl></details></li>)}</ol>}
               <div className="stock-card__section-heading stock-card__section-heading--spaced"><h3>{c('stockHistory')}</h3></div>
               {row.item_type === 'service' && <p className="stock-card__note">{c('nonstockHelp')}</p>}
-            </div>
-            <div className="stock-card__fifo" hidden={!!editor || !!tool || !['prices', 'history'].includes(section)}>
-              <div hidden={section !== 'prices'}><div className="stock-card__section-heading stock-card__section-heading--spaced"><h3>{c('fifoCosts')}</h3></div><p className="stock-card__muted">{c('fifoHelp')}</p>
-                {row.item_type === 'service' && <p className="stock-card__note">{c('nonstockHelp')}</p>}</div>
-              {showFifo && <FifoPanel key={`fifo-${row.id}-${effectiveWarehouse}-${childVersion}`} productId={row.id} warehouseCode={effectiveWarehouse} embedded readOnly={!!readOnlyReason}
-                view={section === 'history' ? 'history' : 'costs'} refreshKey={stockRefresh} onReadRefresh={refreshed} onChanged={changed} onDirtyChange={dirtyCallbacks.fifo} onBusyChange={busyCallbacks.fifo} />}
             </div>
             {!readOnlyReason && tool && <div key={`${tool}-${row.id}-${childVersion}`}>
               <button type="button" className="stock-card__back" disabled={isBusy} onClick={closeTool}><ArrowLeft size={16} aria-hidden="true" />{c('backToSection')}</button>
