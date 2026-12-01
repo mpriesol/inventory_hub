@@ -9,7 +9,7 @@ from inventory_hub.access import operator_access
 from inventory_hub.database import get_session
 from inventory_hub.routers.product_editor import NoStoreRoute
 from inventory_hub.routers.mixed_receiving import actor
-from inventory_hub.services import stocktakes as service
+from inventory_hub.services import stocktake_acceptance as acceptance, stocktakes as service
 
 router = APIRouter(prefix='/stocktakes', tags=['stocktakes'], route_class=NoStoreRoute,
                    dependencies=[Depends(operator_access)])
@@ -43,7 +43,28 @@ async def detail(identifier: UUID, db: AsyncSession = Depends(get_session)):
     return await service.detail(db, identifier)
 
 
+@router.get('/{identifier}/journal')
+async def journal(identifier: UUID, before: Annotated[int | None, Query(gt=0)] = None,
+                  limit: Annotated[int, Query(ge=1, le=100)] = 30, db: AsyncSession = Depends(get_session)):
+    return await service.journal(db, identifier, before, limit)
+
+
 @router.post('/{identifier}/events')
-async def event(identifier: UUID, body: Annotated[service.Scan | service.Edit | service.Close, Body(discriminator='action')],
+async def event(identifier: UUID, body: Annotated[service.Scan | service.Edit | service.ExpectedNote | service.Close, Body(discriminator='action')],
                 request: Request, db: AsyncSession = Depends(get_session)):
     return await service.apply(db, identifier, body, actor(request))
+
+
+@router.get('/{identifier}/acceptance')
+async def last_review(identifier: UUID, db: AsyncSession = Depends(get_session)):
+    return await acceptance.latest(db, identifier)
+
+
+@router.post('/{identifier}/acceptance/preview')
+async def review(identifier: UUID, body: acceptance.Review, request: Request, db: AsyncSession = Depends(get_session)):
+    return await acceptance.review(db, identifier, body, actor(request))
+
+
+@router.post('/{identifier}/acceptance/confirm')
+async def accept(identifier: UUID, body: acceptance.Accept, request: Request, db: AsyncSession = Depends(get_session)):
+    return await acceptance.accept(db, identifier, body, actor(request))

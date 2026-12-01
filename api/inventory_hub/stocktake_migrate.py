@@ -17,9 +17,9 @@ def main():
     ) as connection:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_xact_lock(691432173)")
-            for name in ("073_stocktakes.sql", "074_stocktake_scopes.sql"):
+            for name in ("073_stocktakes.sql", "074_stocktake_scopes.sql", "075_stocktake_review.sql"):
                 sql = Path(__file__).with_name("migrations") / name
                 if not sql.exists():
                     sql = Path(__file__).resolve().parents[2] / "infra" / "db-init" / name
                 cursor.execute(sql.read_text(encoding="utf-8"))
-    print("Stocktake migrations 073–074 ready")
+    print("Stocktake migrations 073–075 ready")

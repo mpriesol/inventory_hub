@@ -14,7 +14,7 @@ for (const ext of ['.ts', '.tsx']) require.extensions[ext] = (module, filename) 
 require.extensions['.css'] = () => {};
 const React = require('react'); const { act } = React; const { createRoot } = require('react-dom/client');
 const i18n = require('../src/i18n/index.ts').default;
-const { summarize } = require('../src/pages/stocktakeReport.ts');
+const { summarize, familiesOf, outcome } = require('../src/pages/stocktakeReport.ts');
 const { default: StocktakePage } = require('../src/pages/StocktakePage.tsx');
 const { setHubUser } = require('../src/api/access.ts');
 const { MemoryRouter } = require('react-router-dom');
@@ -27,6 +27,12 @@ function line(key, expected, counted, product_id, family_key) {
 const rows = [line('A','5','3',1,'g:10'),line('B','0','2',2,'g:10'),line('C','1',null,3,'p:3'),line('X',null,'2',null,null)];
 rows[0].name='Ľahká bunda'; rows[0].search_codes=['5901234123457','96385074'];
 rows[1].brand='B'; rows[3].brand=null;
+rows[0].family_name=rows[1].family_name='Bunda Solisko III';
+const balanced=[line('Blue XL','2','1',1,'g:10'),line('Red M','2','3',2,'g:10')];
+const parent=familiesOf(balanced,false,'sk')[0];assert.equal(parent.state,'familyDifference');
+assert.equal(parent.rows.length,2);assert.equal(outcome(balanced[0]),'missing');assert.equal(outcome(balanced[1]),'extraKnown');
+assert.equal(familiesOf([line('Unseen','2',null,1,'g:10')],false,'sk')[0].state,'familyPending');
+assert.equal(familiesOf([line('Unseen','2',null,1,'g:10')],true,'sk')[0].state,'familyDifference');
 const totals = summarize(rows);
 assert.deepEqual(Object.values(totals).map(b=>[b.products,b.variants,b.units.pcs||0]),
   [[1,2,7],[2,2,6],[2,2,3],[1,1,2],[0,0,2],[0,0,0]]);
@@ -44,6 +50,8 @@ global.fetch = async (path, init={}) => {
   }
   if(path.startsWith('/api/stocktakes/preview?')) return reply({items:[rows[0]],has_more:false});
   if(path.startsWith('/api/stocktakes/categories?')) return reply(['Equipment']);
+  if(path.endsWith('/acceptance'))return reply(null);
+  if(path.includes('/journal?'))return reply({items:[{event_no:1,created_at:header.started_at,actor:'Test',action:'scan',scanned_code:'96385074',line_key:'A',sku:'SKU-A',name:'Ľahká bunda',unit:'pcs',before_count:null,after_count:'1'}],has_more:false});
   if(path.endsWith('/events')) {
     const job=JSON.parse(init.body);
     if(!events.includes(job.request_id)) {
@@ -73,6 +81,13 @@ async function change(el,value) {
   const button=(label)=>[...document.querySelectorAll('button')].find(el=>el.textContent===label);
   const click=async(el)=>{assert(el);await act(async()=>{el.click();await tick();});};
   assert.equal(visible().length,4);
+  const viewSelector=document.querySelector('.hub-section .st-toolbar label:last-of-type select');
+  await change(viewSelector,'parents');
+  assert.equal(document.querySelectorAll('.st-family').length,3);
+  assert([...document.querySelectorAll('.st-family')].find(row=>row.textContent.includes('Bunda Solisko III')).textContent.includes('Rozdiel vo variante'));
+  await change(document.querySelectorAll('.hub-section .st-toolbar select')[2],'familyDifference');
+  assert.equal(document.querySelectorAll('.st-family').length,1);
+  await change(viewSelector,'variants');
   const search=document.querySelector('.hub-section input[type=search]');
   const scan=document.querySelector('.st-scan');
   for(const term of ['lahka bunda','SKU-A','96385074','5901234123457']) {
@@ -107,6 +122,12 @@ async function change(el,value) {
   dom.window.confirm=()=>true;
   await click(button('Ukončiť inventúru'));
   assert(api.closed_at);assert.equal(document.querySelector('.st-scan'),null);
+  assert(document.querySelector('.st-outcomes'));
+  await change(document.querySelector('.st-outcomes select'),'extraUnknown');
+  assert.equal(document.querySelectorAll('.st-outcomes tbody tr').length,1);
+  assert(document.querySelector('.st-outcomes tbody').textContent.includes('Navyše bez karty'));
+  await click(document.querySelector('.st-evidence summary'));
+  assert(document.querySelector('.st-journal').textContent.includes('96385074'));
   await click(button('Nová inventúra'));
   await act(async()=>{await tick();});
   const setup=document.querySelector('.st-setup');

@@ -22,7 +22,7 @@ function spreadsheetCell(value: unknown): string {
 function originalCell(value: string): string {
   return /^'[=+\-@\t\r']/.test(value) ? value.slice(1) : value;
 }
-function csv(rows: unknown[][]): string {
+export function spreadsheetCsv(rows: unknown[][]): string {
   return '\uFEFF' + rows.map(row => row.map(value => {
     const text = spreadsheetCell(value);
     return /[;"\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
@@ -32,7 +32,7 @@ function csv(rows: unknown[][]): string {
 export function categoryMappingCsv(context: CategoryCsvContext, rules: Rule[]): string {
   const bySource = new Map(rules.map(rule => [rule.source, rule.target_code]));
   const paths = new Map(context.categories.map(category => [category.code, category.path]));
-  return csv([
+  return spreadsheetCsv([
     ['supplier', 'feed_key', 'shop', 'mapping_revision', 'source', 'source_label', 'product_count', 'target_code', 'target_path'],
     ...context.sources.map(source => {
       const target = bySource.get(source.source) || '';
@@ -43,7 +43,7 @@ export function categoryMappingCsv(context: CategoryCsvContext, rules: Rule[]): 
 }
 
 export function shopCategoriesCsv(context: CategoryCsvContext): string {
-  return csv([
+  return spreadsheetCsv([
     ['shop', 'code', 'name', 'path', 'parent_code', 'active', 'assignable'],
     ...context.categories.map(category => [context.shop, category.code, category.name, category.path,
       category.parent_code || '', category.active !== false, category.assignable !== false]),

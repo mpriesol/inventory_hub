@@ -94,6 +94,7 @@ COPY infra/db-init/071_xtrek_delivery.sql /app/inventory_hub/migrations/071_xtre
 COPY infra/db-init/072_sales_invoice_replacements.sql /app/inventory_hub/migrations/072_sales_invoice_replacements.sql
 COPY infra/db-init/073_stocktakes.sql /app/inventory_hub/migrations/073_stocktakes.sql
 COPY infra/db-init/074_stocktake_scopes.sql /app/inventory_hub/migrations/074_stocktake_scopes.sql
+COPY infra/db-init/075_stocktake_review.sql /app/inventory_hub/migrations/075_stocktake_review.sql
 COPY api/pl_pdf_invoice_extractor.py /app/pl_pdf_invoice_extractor.py
 
 EXPOSE 8000

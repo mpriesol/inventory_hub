@@ -77,7 +77,7 @@ MIGRATIONS = (
     "sales_credit_migrate",              # 070; multiple independently archived credits
     "xtrek_delivery_migrate",            # 071; outbound Atomer work
     "sales_replacement_migrate",         # 072; link reissued invoices to credited originals
-    "stocktake_migrate",              # 073–074; physical counts and targeted scopes
+    "stocktake_migrate",              # 073–075; physical counts, audit and acceptance
 )
 
 

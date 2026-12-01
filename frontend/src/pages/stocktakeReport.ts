@@ -3,7 +3,7 @@ export interface CountLine {
   name: string | null; brand: string | null; category: string | null; unit: string;
   size_label: string | null; colour: string | null; note: string | null;
   expected: string | null; counted: string | null; version: number; movement_changed: boolean;
-  family_key: string | null; search_codes: string[];
+  family_key: string | null; family_name: string | null; expected_reference: string | null; family_code: string | null; search_codes: string[];
 }
 export type Scope = {kind: 'full'} | {kind: 'items'; product_ids: number[]} | {kind: 'category'; category: string};
 export interface CountHeader {
@@ -32,7 +32,7 @@ export function lookupTokens(value: string) {
 }
 export function matchesLookup(row: CountLine, tokens: string[]) {
   if (!tokens.length) return true;
-  const haystack = fold([row.name, row.sku, row.ean, ...row.search_codes, row.size_label, row.colour].filter(Boolean).join(' '));
+  const haystack = fold([row.name, row.family_name, row.family_code, row.sku, row.ean, ...row.search_codes, row.size_label, row.colour].filter(Boolean).join(' '));
   return tokens.every(word => haystack.includes(word));
 }
 
@@ -56,11 +56,57 @@ export function summarize(rows: CountLine[]) {
   for (const row of rows) {
     const actual = Number(row.counted), expected = Number(row.expected);
     if (row.counted !== null) add('scanned', row, actual);
-    if (expected > 0) add('expected', row, expected);
+    if (row.product_id && expected > 0) add('expected', row, expected);
     if (expected > actual) add('missing', row, expected - actual);
     if (row.product_id && row.expected === null) {
       if (actual > 0) add('unconfirmed', row, actual);
     } else if (actual > expected) add(row.product_id ? 'extraKnown' : 'extraUnknown', row, actual - expected);
   }
   return sums;
+}
+
+export type FamilyStatus = 'familyMatch' | 'familyDifference' | 'familyPending' | 'familyUnverified';
+export interface CountFamily {key: string; name: string; code: string | null; rows: CountLine[]; state: FamilyStatus}
+
+export function familiesOf(rows: CountLine[], closed: boolean, locale: string) {
+  const families = new Map<string, CountFamily>();
+  for (const row of rows) {
+    const key = row.family_key ?? row.key;
+    let group = families.get(key);
+    if (!group) {
+      group = {key, name:row.family_name || row.name || row.ean || row.sku || '—', code:row.family_code, rows:[], state:'familyMatch'};
+      families.set(key, group);
+    }
+    group.rows.push(row);
+    const state = status(row);
+    if (state === 'short' || state === 'extra' || (closed && state === 'unseen' && Number(row.expected)>0)) group.state='familyDifference';
+    else if (group.state !== 'familyDifference') {
+      if (row.expected === null || row.product_id === null) group.state='familyUnverified';
+      else if (group.state === 'familyMatch' && row.counted === null) group.state=closed?'familyUnverified':'familyPending';
+    }
+  }
+  const byName = new Intl.Collator(locale, {numeric:true,sensitivity:'base'}).compare;
+  for (const family of families.values()) family.rows.sort((a,b) => byName(a.name || '', b.name || '') || byName(a.sku || a.key,b.sku || b.key));
+  return [...families.values()].sort((a,b) => byName(a.name,b.name) || byName(a.key,b.key));
+}
+export function outcome(row: CountLine) {
+  if (row.product_id === null) {
+    if (row.expected === null) return Number(row.counted)>0 ? 'extraUnknown' : 'notChecked';
+    return Number(row.expected)>Number(row.counted) ? 'missingNoCard' : Number(row.expected)<Number(row.counted) ? 'extraUnknown' : 'match';
+  }
+  if (row.expected === null) return 'unconfirmed';
+  if (row.counted === null && Number(row.expected) === 0) return 'notChecked';
+  const difference = Number(row.counted) - Number(row.expected);
+  return difference < 0 ? 'missing' : difference > 0 ? 'extraKnown' : 'match';
+}
+
+export function familyQuantity(rows: CountLine[], field: 'counted'|'expected', locale: string, unitName: (unit:string)=>string) {
+  const sums = new Map<string,number>();
+  for (const row of rows) {
+    if (row[field] === null) continue;
+    sums.set(row.unit, (sums.get(row.unit) || 0) + Math.round(Number(row[field])*1000));
+  }
+  const values = [...sums].map(([unit,amount]) => (amount/1000).toLocaleString(locale)+' '+unitName(unit));
+  if (field==='expected' && rows.some(r=>r.expected===null)) values.push('?');
+  return values.join(' + ') || '—';
 }
