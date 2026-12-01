@@ -63,6 +63,8 @@ class StocktakeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.post(change))['replayed'])
         with self.assertRaises(HTTPException):
             await self.post(change.model_copy(update={'request_id':uuid4()}))
+        corrected = await self.post(change.model_copy(update={'request_id':uuid4(),'version':4,'quantity':Decimal(1)}))
+        self.assertEqual(Decimal(corrected['line']['counted']),1)
         found = (await self.post(scan('001234')))['line']
         self.assertIsNone(found['product_id'])
         note = service.Edit(action='edit',request_id=uuid4(),key=found['key'],version=1,quantity=2,name='Sample',colour='Blue')

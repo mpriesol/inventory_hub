@@ -20,6 +20,7 @@
     "hubPrice": "Cena uložená v Hube"
   },
   "stocktake": {
+    "unassigned": "Neurčené",
     "pending": "Ostali rozpracované zápisy. Pokračovaním overíte alebo dokončíte tie isté skeny.",
     "missingAll": "Všetky chýbajúce",
     "title": "Inventúra",

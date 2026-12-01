@@ -193,7 +193,7 @@ function StocktakeWorkspace() {
         <button disabled={disabled}>{s('save')}</button><button type="button" onClick={()=>setEditing(null)}>{s('cancel')}</button></form>}
       <HubSection title={s('items')}><div className="st-toolbar">
         {(['brand','category'] as const).map(key=><label key={key}>{s(key)}<select value={key==='brand'?brand:category} onChange={e=>{ (key==='brand'?setBrand:setCategory)(e.target.value); setPage(0); }}>
-          <option value="">{s('all')}</option>{options(key).map(v=><option key={v}>{v}</option>)}</select></label>)}
+          <option value="">{s('all')}</option>{options(key).map(v=><option key={v} value={v}>{v === '—' ? s('unassigned') : v}</option>)}</select></label>)}
         <label>{s('state')}<select value={phase} onChange={e=>{setPhase(e.target.value);setPage(0);}}><option value="">{s('all')}</option>{phases.map(v=><option key={v} value={v}>{s(v)}</option>)}</select></label>
         <span>{s('items')} <b>{filtered.length}</b> · {s('pair')}</span></div>
         <ul className="st-list">{filtered.slice(pageIndex*pageSize,(pageIndex+1)*pageSize).map(row=><li key={row.key} className={'st-row st-'+status(row)}>
@@ -208,7 +208,7 @@ function StocktakeWorkspace() {
         <div className="st-heading"><h2>{s('report')}</h2><button onClick={()=>report.current?.close()}>{s('dismiss')}</button></div>
         <label>{s('groupBy')} <select value={group} onChange={e=>setGroup(e.target.value as typeof group)}><option value="brand">{s('brand')}</option><option value="category">{s('category')}</option></select></label>
         <p>{s('legend')}{hasFilter && ' · '+s('filtered')}</p><div className="st-scroll"><table><thead><tr><th>{s(group)}</th>{metricKeys.map(k=><th key={k}>{s(k)}</th>)}</tr></thead><tbody>
-          {groups.map(([name,rows])=>{ const stats=summarize(rows); return <tr key={name}><th>{name}</th>{metricKeys.map(k=><td key={k}>{amount(stats[k])}</td>)}</tr>; })}</tbody></table></div></dialog>
+          {groups.map(([name,rows])=>{ const stats=summarize(rows); return <tr key={name}><th>{name === '—' ? s('unassigned') : name}</th>{metricKeys.map(k=><td key={k}>{amount(stats[k])}</td>)}</tr>; })}</tbody></table></div></dialog>
     </>}
   </main>;
 }

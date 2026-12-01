@@ -20,6 +20,7 @@
     "hubPrice": "Price saved in Hub"
   },
   "stocktake": {
+    "unassigned": "Unspecified",
     "pending": "Pending entries were recovered. Resume to verify or complete the same scans.",
     "missingAll": "All shortages",
     "title": "Stocktake",

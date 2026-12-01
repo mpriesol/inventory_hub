@@ -6,6 +6,7 @@ from sqlalchemy import select, text
 
 from inventory_hub.db_models import Product
 from inventory_hub.services import atomer_availability, fifo_cost_projection as fifo
+from inventory_hub.services.canonical_products import effective_product_ids
 from inventory_hub.services.product_editor import EditorError, _warehouse
 from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index, verified_barcodes
 from inventory_hub.services.product_trace import saved_shop_options
@@ -137,9 +138,11 @@ async def native_offers(db, cfg, product, mappings, next_cost):
     result = dict(source='Atomer', observed_at=saved.source_fetched_at if saved else None, present=None, offers=[])
     if not saved:
         return result
+    owners = await effective_product_ids(db, [product.id])
     identity_rows = (await db.execute(text("""SELECT identifier_type::text AS kind,value FROM product_identifiers
-        WHERE product_id=:id AND identifier_type IN ('ean','upc','internal_sku')"""), {'id':product.id})).mappings().all()
-    codes = {product.sku, *(r['value'] for r in identity_rows if r['kind']=='internal_sku')}
+        WHERE product_id=ANY(:owners) AND identifier_type IN ('ean','upc','internal_sku')"""), {'owners':list(owners)})).mappings().all()
+    codes = set(await db.scalars(select(Product.sku).where(Product.id.in_(owners))))
+    codes.update(r['value'] for r in identity_rows if r['kind'] == 'internal_sku')
     eans = verified_barcodes(r['value'] for r in identity_rows if r['kind'] != 'internal_sku')
     candidates = (await db.execute(text("""WITH src AS MATERIALIZED (
         SELECT document->'source' AS data,document #>> '{coverage,kind}' AS coverage FROM atomer_availability_runs WHERE id=:rid)
