@@ -84,7 +84,7 @@ def project_product(product, warehouse, balance, state, layers, roots=None) -> d
         "quantity_quarantined": fifo.number(balance.qty_quarantined)})
 
 
-async def product_cost(db, product_id: int, warehouse_id: int) -> dict:
+async def product_cost_rows(db, product_id: int, warehouse_id: int):
     root = aliased(FifoLayer)
     query = (select(Product, Warehouse, StockBalance, FifoState, FifoLayer, root,
                     fifo.stock_tracking.confirmed_stock(Product.id, Warehouse.id))
@@ -97,7 +97,11 @@ async def product_cost(db, product_id: int, warehouse_id: int) -> dict:
         .where(Product.id == product_id, Warehouse.id == warehouse_id)
         .order_by(FifoLayer.id).execution_options(populate_existing=True))
     with db.no_autoflush:
-        rows = (await db.execute(query)).all()
+        return (await db.execute(query)).all()
+
+
+async def product_cost(db, product_id: int, warehouse_id: int) -> dict:
+    rows = await product_cost_rows(db, product_id, warehouse_id)
     if not rows:
         _fail("product_or_warehouse_not_found", 404)
     if not rows[0][6]:

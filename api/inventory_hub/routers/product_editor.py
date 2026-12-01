@@ -103,6 +103,12 @@ async def publication_preview(product_id: int, payload: PublicationPreviewReques
     return await _call(product_publication.preview(db, product_id, payload))
 
 
+@router.get("/products/{product_id}/price-overview")
+async def price_overview(product_id: int, warehouse_code: str | None = None, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services import stock_card_prices
+    return await _call(stock_card_prices.overview(db, product_id, warehouse_code))
+
+
 @router.get("/products/{product_id}/publications")
 async def publications(product_id: int, db: AsyncSession = Depends(get_session)):
     return await _call(product_publication.history(db, product_id))

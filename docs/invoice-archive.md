@@ -211,3 +211,7 @@ A malformed supplier source may not yet have an invoice row. Its exact index key
 Source retirement blocks automatic reconciliation and both parsed and original-only upload ingestion under the same supplier lock. A queued upload for a retired key finishes with `archived_skipped:1`, creates no invoice and leaves the original document untouched; it does not keep retrying a deliberately excluded source. The latest event for that exact supplier/key determines the state.
 
 Restore the source through the same preview/apply endpoints using `action:"restore"`, a new UUID and a reason. Restoration itself creates no invoice, receipt, payment or stock movement. A subsequent upload/reconciliation can ingest the source again; repeated attempts retain one invoice through the existing source identity. Restore an archived invoice before restoring its receipt. If a restored historical invoice is marked processed without stock, first reopen that manual handling before restoring an old receipt. Historical receipt movements remain visible throughout.
+
+## Identifikácia v riadku faktúry
+
+Tabuľka zobrazuje pôvodný EAN z dokladu. Pri chýbajúcom EAN využije jednoznačný variant v katalógu daného dodávateľa alebo overenú väzbu na kartu. Konflikt alebo viac neekvivalentných EAN sa zobrazí pomlčkou. Krátky názov pochádza z feedu či karty a zachováva rozlišujúce variantové hodnoty. Pôvodný názov zostáva dostupný nad riadkom. Doplnenie slúži na zobrazenie a zachováva pôvodné údaje dokladu.

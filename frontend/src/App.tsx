@@ -1,3 +1,4 @@
+import StocktakePage from './pages/StocktakePage';
 import React from 'react';
 import { AccountPage } from './pages/AccountPage';
 import { AtomerMigrationProgress } from './pages/AtomerMigrationProgress';
@@ -64,6 +65,7 @@ const router = createBrowserRouter(createRoutesFromElements(
           <Route path="/receiving/:invoiceId" element={<ReceivingSessionPage />} />
 
           {/* Stock */}
+          <Route path="/stocktakes" element={<StocktakePage />} />
           <Route path="/stock" element={<ProductEditorPage />} />
           <Route path="/stock/movements" element={<StockHistoryPage />} />
           <Route path="/stock/opening" element={<OpeningStockPage />} />

@@ -92,6 +92,7 @@ COPY infra/db-init/069_hub_sales_invoicing.sql /app/inventory_hub/migrations/069
 COPY infra/db-init/070_partial_sales_credits.sql /app/inventory_hub/migrations/070_partial_sales_credits.sql
 COPY infra/db-init/071_xtrek_delivery.sql /app/inventory_hub/migrations/071_xtrek_delivery.sql
 COPY infra/db-init/072_sales_invoice_replacements.sql /app/inventory_hub/migrations/072_sales_invoice_replacements.sql
+COPY infra/db-init/073_stocktakes.sql /app/inventory_hub/migrations/073_stocktakes.sql
 COPY api/pl_pdf_invoice_extractor.py /app/pl_pdf_invoice_extractor.py
 
 EXPOSE 8000

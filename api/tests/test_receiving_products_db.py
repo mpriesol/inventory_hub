@@ -176,6 +176,9 @@ class ReceivingProductsDatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([r.get('card_status') for r in read],
                 ['matched', 'matched', 'not_found', 'not_found', None, 'ambiguous', 'not_found'])
             self.assertEqual([r['matched_product_id'] for r in read], [self.product_id, self.product_id, None, None, None, None, None])
+            self.assertEqual(read[0]['display_ean'], '5901234123457')
+            self.assertTrue(read[0]['short_product_name'])
+            self.assertIsNone(read[2]['display_ean'])
             self.assertFalse(read[5]['can_prepare'])
             for bad in ([lines[4]], [lines[5]], [lines[0]]):
                 with self.assertRaises(CatalogError):

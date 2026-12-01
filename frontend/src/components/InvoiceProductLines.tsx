@@ -45,8 +45,8 @@ export function InvoiceProductLines({ invoice, disabled, onPrepare }: Props) {
       {eligible.length > 0 && <td>{line.can_prepare && !line.draft_id && <input type="checkbox"
         aria-label={t('receiving.products.selectLine', { name: line.product_name || line.supplier_sku || line.line_number })}
         data-testid={`invoice-select-product-${line.id}`} disabled={disabled} checked={selection.has(line.id)} onChange={() => toggle(line.id)} />}</td>}
-      <td>{line.line_number}</td><td>{line.ean || '—'}</td><td>{line.supplier_sku || '—'}</td>
-      <td>{line.matched_product_id ? <StockCardLink productId={line.matched_product_id} sku={line.product_sku}>{line.product_name || line.product_sku}</StockCardLink> : line.product_name || '—'}</td>
+      <td>{line.line_number}</td><td>{line.display_ean || line.ean || '—'}</td><td>{line.supplier_sku || '—'}</td>
+      <td title={line.product_name || undefined}>{line.matched_product_id ? <StockCardLink productId={line.matched_product_id} sku={line.product_sku}>{line.short_product_name || line.product_name || line.product_sku}</StockCardLink> : line.short_product_name || line.product_name || '—'}</td>
       <td className="amount">{line.quantity ?? '—'} {line.unit || '—'}</td>
       <td className="amount">{money(invoice.vat_included ? line.unit_price_with_vat ?? line.unit_price : line.unit_price)}</td>
       <td className="amount">{money(invoice.vat_included ? line.total_price_with_vat ?? line.total_price : line.total_price)}</td>

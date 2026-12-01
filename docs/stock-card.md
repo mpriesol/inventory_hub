@@ -58,13 +58,25 @@ selling price appears once in the card; the standalone publication panel still
 shows its own price by default. Preview, confirmation and recovery remain in
 the same persistent panel instances.
 
-At widths of at least 1280 px, Prices and FIFO uses two columns: the saved
-selling price and publication controls on the left, acquisition costs and FIFO
-layers on the right. The FIFO column keeps at least 620 px for its table, with
-three metrics per row. The same FIFO instance serves Costs and History; switching
-tabs or opening an editor does not remount it or discard a pending operation.
-Publication results stay in one column inside the narrower sales panel. Below
-1280 px these sections retain their vertical layout and accessible content scroll.
+The Overview begins with separate BIKETREK.sk and xTrek.sk listing and price rows.
+On the Prices tab, the purchase section comes first, followed by selling prices.
+Both span the full width on desktop and mobile, with links above and labelled
+disclosure controls. The FIFO and publication panels retain their edit state.
+
+The next dispatch cost is the oldest available confirmed FIFO layer in the
+selected warehouse. The average weights confirmed non-quarantined layers by
+their remaining quantities. Reservations have no individual layer assignment.
+When all stock is reserved, both dispatch costs are unavailable. A missing cost
+prevents an exact weighted average. Margin divides profit by net selling price;
+markup divides it by net FIFO cost. A verified pack uses its sale-to-stock
+factor. Acquisition costs are EUR excluding VAT. Each channel shows its latest
+observed current and pre-discount selling prices including VAT and source date.
+Upgates uses the public pricelist and its active promotion flag. A verified final
+price takes precedence. The regular price before a promotion can already carry
+a discount. Where only the original public list price is evidenced, the card labels it as a list price. A comparison price (`price_common`) does not establish a former
+selling price. Native Atomer data supplies xTrek prices when its catalogue source is configured.
+Older snapshots without price fields gain prices on the next catalogue read.
+An unknown currency, VAT basis or zero divisor leaves the affected calculation blank.
 
 The target is a complete routine overview on a desktop or laptop, not clipping
 arbitrarily long descriptions, parameters, validation messages or history. Those

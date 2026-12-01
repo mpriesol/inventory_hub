@@ -240,10 +240,6 @@
   .stock-card .fifo-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 @media (min-width: 1280px) {
-  .stock-card__content--prices { display: grid; grid-template-columns: minmax(300px, .8fr) minmax(620px, 1.5fr); align-content: start; align-items: start; column-gap: 24px; }
-  .stock-card__content--prices > * { grid-column: 1 / -1; }
-  .stock-card__content--prices > .stock-card__sales { grid-column: 1; min-width: 0; }
-  .stock-card__content--prices > .stock-card__fifo { grid-column: 2; min-width: 0; }
   .stock-card__content--prices .stock-card__fifo > div > .stock-card__section-heading { margin-top: 0; min-height: 36px; }
   .stock-card__content--prices .stock-card__selling-price { flex-wrap: wrap; gap: 8px; }
   .stock-card__content--prices .stock-card__selling-price > div { min-width: 0; flex-shrink: 1; }
@@ -365,3 +361,16 @@
   .stock-card__footer .stock-card__button { padding: 5px 10px; white-space: nowrap; }
   .stock-card__footer .action-control { flex-direction: row; align-items: center; gap: 6px; }
 }
+
+.stock-card__shop-grid { grid-template-columns: minmax(0,1fr); }
+.card-offers { display:grid; gap:4px; }
+.card-offer { display:grid; grid-template-columns:minmax(8rem, .45fr) 1fr; gap:.6rem; padding:.55rem .65rem; background:#f4f8f6; border-left:3px solid #7a9b91; align-items:center; }
+.card-offer-shop,.card-costs>div { display:grid; gap:.1rem; }
+.card-offer small,.card-costs small {font-size:.77rem; color:#4e625d;}
+.card-offer-live {color:#185b38;font-weight:650;}
+.card-offer-pair,.card-costs {display:flex;flex-wrap:wrap;gap:.2rem 1rem;}
+.card-offer-pair>small {flex-basis:100%;}
+.card-offer-pair b {display:block;font-size:1.04rem;}
+.card-costs {padding:.6rem;background:#edf5f1;gap:1rem 2rem;}
+.card-costs strong {font-size:1.25rem;}
+@media(max-width:520px){.card-offer { grid-template-columns:1fr; }}

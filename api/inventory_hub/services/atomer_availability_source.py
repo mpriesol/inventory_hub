@@ -56,6 +56,31 @@ def northfinder_brand(*labels):
     return supplied == {"northfinder"} if supplied else None
 
 
+def price_fields(node):
+    # Optional pricing must never prevent an availability import.
+    fields = {}
+    for key, tags in {"gross": ("PRICE_VAT",), "original": ("PRICE_OLD",), "vat": ("VAT",),
+                      "currency": ("CURRENCY", "CURRENCY_ID")}.items():
+        values = {n.text.strip() for tag in tags for n in node.findall(tag)
+                  if not len(n) and n.text and 0 < len(n.text.strip()) <= 32}
+        if len(values) == 1:
+            fields[key] = values.pop()
+    return fields
+
+
+def admin_price(rows, buyers):
+    fields = {}
+    for key, label in {"gross": "Bežná cena", "net": "Bežná cena bez DPH", "original": "Stará cena",
+                       "vat": "DPH", "currency": "Mena"}.items():
+        values = {named(r, label).strip() for r in rows}
+        if len(values) == 1 and (value := values.pop()) and len(value) <= 32:
+            fields[key] = value
+    # Keep one coherent observation. Never combine older admin prices with a buyers discount.
+    if buyers.get("gross"):
+        return {**buyers, "currency": buyers.get("currency") or fields.get("currency")}
+    return fields or buyers
+
+
 def parse_buyers(raw):
     stream = io.BytesIO(raw)
     digest, _ = _preflight(stream)
@@ -89,6 +114,7 @@ def parse_buyers(raw):
                 ean=_text(node, "EAN"),
                 image=image_url(_text(node, "MAIN_IMAGE")),
                 current_visibility=flag(_text(node, "VISIBILITY")),
+                sale_price=price_fields(node),
                 current_availability=_text(node, "AVAILABILITY").strip(),
                 reasons=[],
             )
@@ -214,6 +240,7 @@ def apply_admin(buyers, raw, complete, *, capture=None):
             name=item.get("name") or before.get("name") or code,
             ean=item.get("ean") or before.get("ean") or "",
             image=next(iter(pictures)) if len(pictures) == 1 else before.get("image"),
+            sale_price=admin_price(raw_rows, before.get("sale_price") or {}),
             current_visibility=item.get("visibility"),
             current_availability=value,
             reasons=problems,
