@@ -81,8 +81,8 @@ def upgates_price(groups, options, action=None):
             gross = regular
     # Upgates price_common can be another retailer's comparison price.
     # The price before a special offer can already include regular discounts.
-    previous = regular if active_sale else original
-    return pricing(gross, previous, net, vat, iso)
+    previous = regular if active_sale and regular is not None else original
+    return dict(pricing(gross, previous, net, vat, iso), list_gross=original)
 
 
 def cost_view(rows):

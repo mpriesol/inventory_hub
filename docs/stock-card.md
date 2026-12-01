@@ -73,7 +73,7 @@ factor. Acquisition costs are EUR excluding VAT. Each channel shows its latest
 observed current and pre-discount selling prices including VAT and source date.
 Upgates uses the public pricelist and its active promotion flag. A verified final
 price takes precedence. The regular price before a promotion can already carry
-a discount. A comparison price (`price_common`) does not establish a former
+a discount. Where only the original public list price is evidenced, the card labels it as a list price. A comparison price (`price_common`) does not establish a former
 selling price. Native Atomer data supplies xTrek prices when its catalogue source is configured.
 Older snapshots without price fields gain prices on the next catalogue read.
 An unknown currency, VAT basis or zero divisor leaves the affected calculation blank.

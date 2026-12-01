@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { hubRequest } from '../../api/access';
 
 type Value = string | number | null;
-interface Offer { code: string|null; gross: Value; original: Value; currency: string|null; visible: boolean|null; factor: Value; margin: Value; markup: Value }
+interface Offer { code: string|null; gross: Value; original: Value; list_gross?:Value; currency: string|null; visible: boolean|null; factor: Value; margin: Value; markup: Value }
 interface Channel { source:string; observed_at:string|null; present:boolean|null; offers:Offer[] }
 interface Prices { next_cost:Value; average_cost:Value; shops:Record<string,Channel> }
 
@@ -46,6 +46,7 @@ export function ShopPrices({summary,margins=false}:{summary:Summary;margins?:boo
         <div>{channel?.offers?.length ? channel.offers.map((o,i)=><div className="card-offer-pair" key={o.code||i}>
           {channel.offers.length>1 && <small>{o.code} · {f(o.visible===true?'listed':o.visible===false?'unlisted':'unknown')}</small>}
           <span>{f('current')} <b>{money(o.gross,o.currency)}</b></span><span>{f('original')} <b>{money(o.original,o.currency)}</b></span>
+          {o.gross==null && o.list_gross!=null && <small>{t('stockCard.sellingPriceGross')} ({t('catalog.pricelist')}) {money(o.list_gross,o.currency)}</small>}
           {margins && <small>{f('margin')} {percent(o.margin)} · {f('markup')} {percent(o.markup)}</small>}</div>) :
           <small>{summary?.failed?f('loadFailed'):!summary?f('loading'):f('pricesUnknown')}</small>}</div>
       </div>;})}

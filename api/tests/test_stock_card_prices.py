@@ -40,8 +40,10 @@ class CardTests(unittest.TestCase):
         ordinary=prices.upgates_price([group],settings,False)
         self.assertEqual((ordinary['gross'],ordinary['original']),(90,100))
         item.pop('product_discount_real')
-        self.assertIsNone(prices.upgates_price([group],settings,True)['original'])
-        self.assertIsNone(prices.upgates_price([group],settings,False)['gross'])
+        self.assertEqual(prices.upgates_price([group],settings,True)['original'],100)
+        ordinary = prices.upgates_price([group],settings,False)
+        self.assertIsNone(ordinary['gross'])
+        self.assertEqual(ordinary['list_gross'],100)
 
     def test_invoice_variant_identity_padded_gtin_and_ambiguous_code(self):
         original=Record(ean=None,product_name='Original document label')
