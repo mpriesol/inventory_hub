@@ -2,7 +2,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Request
+from fastapi import APIRouter, Body, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from inventory_hub.access import operator_access
@@ -23,6 +23,19 @@ async def history(db: AsyncSession = Depends(get_session)):
 @router.post('')
 async def create(body: service.Create, request: Request, db: AsyncSession = Depends(get_session)):
     return await service.create(db, body, actor(request))
+
+
+@router.get('/categories')
+async def categories(warehouse_id: Annotated[int, Query(gt=0)], db: AsyncSession = Depends(get_session)):
+    return await service.categories(db, warehouse_id)
+
+
+@router.get('/preview')
+async def preview(warehouse_id: Annotated[int, Query(gt=0)], q: Annotated[str, Query(max_length=200)] = '',
+                  category: Annotated[str | None, Query(max_length=255)] = None,
+                  offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 25,
+                  db: AsyncSession = Depends(get_session)):
+    return await service.preview(db, warehouse_id, q, category, offset, limit)
 
 
 @router.get('/{identifier}')
