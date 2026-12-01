@@ -1,19 +1,44 @@
 """Count against a frozen warehouse snapshot, independently of stock posting."""
 import json
+import unicodedata
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from sqlalchemy import text
 
 from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index, verified_barcodes
 
 
+class FullScope(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['full'] = 'full'
+
+
+class ItemScope(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['items']
+    product_ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1)
+
+    @field_validator('product_ids')
+    @classmethod
+    def normalize_selection(cls, values):
+        return sorted(set(values))
+
+
+class CategoryScope(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['category']
+    category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
+
 class Create(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     request_id: UUID
     warehouse_id: int = Field(gt=0)
+    scope: Annotated[FullScope | ItemScope | CategoryScope, Field(discriminator='kind')] = Field(default_factory=FullScope)
 
 
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)]
@@ -50,10 +75,42 @@ def fail(code, status=409):
     raise HTTPException(status, detail={'code': 'stocktake_' + code})
 
 
-HEADER = """SELECT s.id,s.warehouse_id,w.name AS warehouse,s.started_at,s.closed_at,s.revision
+HEADER = """SELECT s.id,s.warehouse_id,w.name AS warehouse,s.started_at,s.closed_at,s.revision,s.scope
             FROM stocktakes s JOIN warehouses w ON w.id=s.warehouse_id"""
 LINE = """SELECT line_key AS key,product_id,sku,name,brand,category,unit,ean,size_label,colour,note,
-                 expected::text,counted::text,version,movement_changed FROM stocktake_lines"""
+                 family_key,search_codes,expected::text,counted::text,version,movement_changed FROM stocktake_lines"""
+CARDS = """ FROM stocktake_catalog_cards c
+            LEFT JOIN stock_tracking t ON t.product_id=c.product_id AND t.warehouse_id=:wh
+            LEFT JOIN stock_balances b ON b.product_id=t.product_id AND b.warehouse_id=t.warehouse_id
+            WHERE (c.is_active OR t.product_id IS NOT NULL) """
+EXPECTED = "CASE WHEN t.product_id IS NOT NULL THEN coalesce(b.qty_on_hand,0) END"
+
+
+async def categories(db, warehouse_id):
+    rows = await db.execute(text("SELECT DISTINCT c.category" + CARDS +
+        " AND nullif(btrim(c.category),'') IS NOT NULL ORDER BY c.category"), {'wh': warehouse_id})
+    return rows.scalars().all()
+
+
+async def preview(db, warehouse_id, query, category, offset, limit):
+    tokens = ''.join(ch for ch in unicodedata.normalize('NFKD', query.lower())
+                     if not unicodedata.combining(ch)).split()
+    conditions = []
+    params = {'wh': warehouse_id, 'offset': offset, 'limit': limit + 1}
+    if category is not None:
+        conditions.append('c.category=:category')
+        params['category'] = category
+    if tokens:
+        conditions.append("""NOT EXISTS (SELECT 1 FROM unnest(CAST(:tokens AS text[])) word
+            WHERE strpos(translate(lower(concat_ws(' ',c.name,c.sku,array_to_string(c.search_codes,' '))),
+                'áäčďéěíĺľňóôŕřšťúůýž','aacdeeillnoorrstuuyz'),word)=0)""")
+        params['tokens'] = tokens
+    sql = "SELECT c.product_id,c.sku,c.name,c.ean,c.unit,(" + EXPECTED + ")::text AS expected" + CARDS
+    if conditions:
+        sql += ' AND ' + ' AND '.join(conditions)
+    rows = (await db.execute(text(sql + """ ORDER BY (coalesce(b.qty_on_hand,0)>0) DESC,
+        c.name,c.sku,c.product_id OFFSET :offset LIMIT :limit"""), params)).mappings().all()
+    return {'items': rows[:limit], 'has_more': len(rows) > limit}
 
 
 async def one(db, sql, **params):
@@ -69,39 +126,48 @@ async def detail(db, identifier):
     head = await one(db, HEADER + ' WHERE s.id=:id FOR SHARE OF s', id=identifier)
     if not head:
         fail('missing', 404)
-    result = await db.execute(text(LINE + """ WHERE stocktake_id=:id AND (expected>0 OR counted IS NOT NULL)
+    result = await db.execute(text(LINE + """ WHERE stocktake_id=:id
             ORDER BY name NULLS LAST,sku NULLS LAST,line_key"""), {'id': identifier})
-    return {**head, 'lines': result.mappings().all()}
+    last_key = await db.scalar(text("""SELECT line_key FROM stocktake_events
+        WHERE stocktake_id=:id AND payload->>'action'='scan' ORDER BY created_at DESC LIMIT 1"""), {'id': identifier})
+    return {**head, 'lines': result.mappings().all(), 'last_scan_key': last_key}
 
 
 async def create(db, body, actor):
-    # The UUID is the session's immutable creation identity. An identical retry
-    # returns the original snapshot, even after stock has subsequently moved.
-    inserted = await one(db, """INSERT INTO stocktakes(id,warehouse_id,started_by)
-        SELECT :id,id,:actor FROM warehouses WHERE id=:wh AND is_active
-        ON CONFLICT (id) DO NOTHING RETURNING id""", id=body.request_id, wh=body.warehouse_id, actor=actor)
+    scope = body.scope
+    params = {'id': body.request_id, 'wh': body.warehouse_id}
+    inserted = await one(db, """INSERT INTO stocktakes(id,warehouse_id,started_by,scope)
+        SELECT :id,id,:actor,CAST(:scope AS jsonb) FROM warehouses WHERE id=:wh AND is_active
+        ON CONFLICT (id) DO NOTHING RETURNING id""", **params, actor=actor, scope=scope.model_dump_json())
     if not inserted:
-        original = await one(db, 'SELECT warehouse_id,started_by FROM stocktakes WHERE id=:id', id=body.request_id)
+        original = await one(db, 'SELECT warehouse_id,started_by,scope FROM stocktakes WHERE id=:id', id=body.request_id)
         if not original:
             fail('warehouse', 422)
-        if original['warehouse_id'] != body.warehouse_id or original['started_by'] != actor:
+        if (original['warehouse_id'], original['started_by'], original['scope']) != (body.warehouse_id, actor, scope.model_dump()):
             fail('request_conflict')
         return await detail(db, body.request_id)
-    # A single SELECT establishes the census, including explicitly confirmed zeros.
-    await db.execute(text("""INSERT INTO stocktake_lines
-        (stocktake_id,line_key,product_id,sku,name,brand,category,unit,expected,opening_movement)
-        SELECT :id,'p:'||p.id,p.id,p.sku,p.name,coalesce(p.brand,g.brand),coalesce(p.category,g.category),
-               p.stock_unit,coalesce(b.qty_on_hand,0),b.last_movement_id
-        FROM stock_tracking t JOIN products p ON p.id=t.product_id
-        LEFT JOIN product_groups g ON g.id=p.group_id
-        LEFT JOIN stock_balances b ON b.product_id=t.product_id AND b.warehouse_id=t.warehouse_id
-        WHERE t.warehouse_id=:wh AND p.item_type='stock'
-        AND NOT EXISTS (SELECT 1 FROM product_canonical_aliases a WHERE a.retired_product_id=p.id)"""),
-        {'id': body.request_id, 'wh': body.warehouse_id})
+    if isinstance(scope, ItemScope):
+        where = 'c.product_id=ANY(CAST(:ids AS bigint[]))'
+        params['ids'] = scope.product_ids
+    elif isinstance(scope, CategoryScope):
+        where = 'c.category=:category'
+        params['category'] = scope.category
+    else:
+        where = 't.product_id IS NOT NULL'
+    # Freeze membership, identity and the confirmed physical balance in one snapshot.
+    inserted_count = await db.scalar(text("""WITH captured AS (
+        INSERT INTO stocktake_lines (stocktake_id,line_key,product_id,sku,name,brand,category,unit,
+            expected,opening_movement,ean,family_key,search_codes)
+        SELECT :id,'p:'||c.product_id,c.product_id,c.sku,c.name,c.brand,c.category,c.unit,""" +
+        EXPECTED + ",b.last_movement_id,c.ean,c.family_key,c.search_codes" + CARDS + ' AND ' + where +
+        " RETURNING 1) SELECT count(*) FROM captured"), params)
+    if ((isinstance(scope, ItemScope) and inserted_count != len(scope.product_ids))
+            or (isinstance(scope, CategoryScope) and not inserted_count)):
+        fail('scope_changed', 409)
     return await detail(db, body.request_id)
 
 
-async def scan(db, identifier, code):
+async def scan(db, identifier, code, scope_kind):
     # A code already counted as unknown keeps its original evidence, even if a
     # new card is created mid-count. Multiple known barcodes share a card row.
     unknown_key = 'e:' + code
@@ -115,15 +181,28 @@ async def scan(db, identifier, code):
         if product and product.item_type != 'stock':
             fail('nonstock', 422)
     key = f'p:{product.id}' if product else unknown_key
-    await db.execute(text("""INSERT INTO stocktake_lines
-        (stocktake_id,line_key,product_id,sku,name,brand,category,unit,ean,counted,version)
-        VALUES (:id,:key,:pid,:sku,:name,:brand,:category,:unit,:ean,1,1)
-        ON CONFLICT (stocktake_id,line_key) DO UPDATE SET counted=coalesce(stocktake_lines.counted,0)+1,
-            ean=coalesce(stocktake_lines.ean,excluded.ean), version=stocktake_lines.version+1"""),
-        {'id': identifier, 'key': key, 'pid': product.id if product else None,
-         'sku': product.sku if product else None, 'name': product.name if product else None,
-         'brand': product.brand if product else None, 'category': product.category if product else None,
-         'unit': product.stock_unit if product else 'pcs', 'ean': code})
+    # Resolve using the normal barcode identity rules. The locked session header
+    # serializes this membership check with every scan, edit and close.
+    updated = await one(db, """UPDATE stocktake_lines SET counted=coalesce(counted,0)+1,
+        ean=coalesce(ean,:code),
+        search_codes=CASE WHEN :code=ANY(search_codes) THEN search_codes ELSE array_append(search_codes,:code) END,
+        version=version+1 WHERE stocktake_id=:id AND line_key=:key
+        RETURNING line_key""", id=identifier, key=key, code=code)
+    if updated:
+        return key
+    if scope_kind != 'full':
+        fail('outside_scope', 422)
+    if product:
+        created = await one(db, """INSERT INTO stocktake_lines
+            (stocktake_id,line_key,product_id,sku,name,brand,category,unit,ean,family_key,search_codes,counted,version)
+            SELECT :id,:key,c.product_id,c.sku,c.name,c.brand,c.category,c.unit,:ean,c.family_key,c.search_codes,1,1
+            FROM stocktake_catalog_cards c WHERE c.product_id=:pid RETURNING line_key""",
+            id=identifier, key=key, ean=code, pid=product.id)
+        if not created:
+            fail('changed')
+    else:
+        await db.execute(text("""INSERT INTO stocktake_lines(stocktake_id,line_key,unit,ean,counted,version)
+            VALUES (:id,:key,'pcs',:ean,1,1)"""), {'id': identifier, 'key': key, 'ean': code})
     return key
 
 
@@ -171,7 +250,7 @@ async def apply(db, identifier, body, actor):
             await db.execute(text('UPDATE stocktakes SET closed_at=now(),closed_by=:actor WHERE id=:id'),
                              {'id':identifier, 'actor':actor})
         elif isinstance(body, Scan):
-            key = await scan(db, identifier, body.code)
+            key = await scan(db, identifier, body.code, head['scope']['kind'])
         else:
             key = await edit(db, identifier, body)
         await db.execute(text('UPDATE stocktakes SET revision=revision+1 WHERE id=:id'), {'id':identifier})
