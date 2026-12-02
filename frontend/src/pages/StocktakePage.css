@@ -84,3 +84,12 @@
   .st-outcomes thead { display:table-header-group; } .st-outcomes tr { break-inside:avoid; }
   .st-outcomes table { font-size:9pt; }
 }
+.st-find { width:min(30rem,94vw); overflow:auto; }
+.st-find h2 { margin:0; }
+.st-find label { margin:.6rem 0; }
+.st-find textarea { width:100%; resize:vertical; border:1px solid #81958e; border-radius:5px; padding:.45rem; color:#172f2a; background:white; }
+.st-find-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap:0 .6rem; }
+.st-find button { margin-top:.4rem; }
+.st-stock-warning { padding:.65rem .8rem; border-inline-start:4px solid #ae6015; background:#ffe5c4; color:#452b13; }
+.stocktake .st-item-link { display:inline; color:inherit; font:inherit; padding:0; border:0; background:transparent; text-align:start; text-decoration:underline; text-underline-offset:.18em; }
+.stocktake .st-item-link:focus-visible { outline:2px solid currentColor; outline-offset:3px; }

@@ -65,7 +65,9 @@ async def activate(db, balance, *, source_type, source_id, operator_name):
             "activated_at": state.activated_at.isoformat(), "cutover_id": state.cutover_id}
     if balance.qty_on_hand:
         # This closes historical evidence; it is neither a sale nor a new receipt.
-        closing = StockMovement(idempotency_key=f"stock-start:{balance.product_id}:{balance.warehouse_id}",
+        # A reviewed stocktake restore can return this card to its unconfirmed
+        # registry. A subsequent start closes a different ledger tail.
+        closing = StockMovement(idempotency_key=f"stock-start:{balance.product_id}:{balance.warehouse_id}:{last_movement}",
             product_id=balance.product_id, warehouse_id=balance.warehouse_id,
             movement_type=MovementType.ADJUSTMENT_OUT if balance.qty_on_hand > 0 else MovementType.ADJUSTMENT_IN,
             quantity=-balance.qty_on_hand, unit_cost=balance.avg_cost, total_cost=balance.total_value,

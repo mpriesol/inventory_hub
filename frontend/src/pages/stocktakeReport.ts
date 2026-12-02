@@ -7,10 +7,12 @@ export interface CountLine {
 }
 export type Scope = {kind: 'full'} | {kind: 'items'; product_ids: number[]} | {kind: 'category'; category: string};
 export interface CountHeader {
-  id: string; warehouse_id: number; warehouse: string; started_at: string; closed_at: string | null;
+  id: string; warehouse_id: number; warehouse: string; warehouse_code:string; started_at: string; closed_at: string | null;
+  report_saved_at:string|null; report_saved_by:string|null; accepted_at:string|null;
   revision: number; scope: Scope;
 }
-export interface CountSession extends CountHeader { lines: CountLine[]; last_scan_key: string | null }
+export interface PendingFind {scan_id:string; key:string; actor:string; ean:string}
+export interface CountSession extends CountHeader { lines: CountLine[]; last_scan_key: string | null; pending_finds:PendingFind[] }
 export const metricKeys = ['scanned', 'expected', 'missing', 'extraKnown', 'extraUnknown', 'unconfirmed'] as const;
 export type Metric = typeof metricKeys[number];
 export type Bucket = { products: number; variants: number; units: Record<string, number> };

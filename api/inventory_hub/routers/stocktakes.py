@@ -1,4 +1,4 @@
-"""Operator-only physical counts. No stock or shop publication from this route."""
+"""Operator counts, reviewed stock corrections and audited inventory recovery."""
 from typing import Annotated
 from uuid import UUID
 
@@ -9,7 +9,7 @@ from inventory_hub.access import operator_access
 from inventory_hub.database import get_session
 from inventory_hub.routers.product_editor import NoStoreRoute
 from inventory_hub.routers.mixed_receiving import actor
-from inventory_hub.services import stocktake_acceptance as acceptance, stocktakes as service
+from inventory_hub.services import stocktake_acceptance as acceptance, stocktake_recovery as recovery, stocktakes as service
 
 router = APIRouter(prefix='/stocktakes', tags=['stocktakes'], route_class=NoStoreRoute,
                    dependencies=[Depends(operator_access)])
@@ -50,7 +50,7 @@ async def journal(identifier: UUID, before: Annotated[int | None, Query(gt=0)] =
 
 
 @router.post('/{identifier}/events')
-async def event(identifier: UUID, body: Annotated[service.Scan | service.Edit | service.ExpectedNote | service.Close, Body(discriminator='action')],
+async def event(identifier: UUID, body: Annotated[service.Scan | service.Edit | service.DescribeFind | service.ExpectedNote | service.Close | service.Decision, Body(discriminator='action')],
                 request: Request, db: AsyncSession = Depends(get_session)):
     return await service.apply(db, identifier, body, actor(request))
 
@@ -68,3 +68,23 @@ async def review(identifier: UUID, body: acceptance.Review, request: Request, db
 @router.post('/{identifier}/acceptance/confirm')
 async def accept(identifier: UUID, body: acceptance.Accept, request: Request, db: AsyncSession = Depends(get_session)):
     return await acceptance.accept(db, identifier, body, actor(request))
+
+
+@router.post('/{identifier}/acceptance/approve')
+async def approve(identifier: UUID, body: acceptance.Accept, request: Request, db: AsyncSession = Depends(get_session)):
+    return await acceptance.accept(db, identifier, body, actor(request), first=True)
+
+
+@router.get('/{identifier}/backup')
+async def backup(identifier: UUID, db: AsyncSession = Depends(get_session)):
+    return await recovery.backup(db, identifier)
+
+
+@router.post('/{identifier}/restore/preview')
+async def restore_preview(identifier: UUID, body: service.Command, request: Request, db: AsyncSession = Depends(get_session)):
+    return await recovery.review_restore(db, identifier, body.request_id, actor(request))
+
+
+@router.post('/{identifier}/restore/confirm')
+async def restore(identifier: UUID, body: acceptance.Accept, request: Request, db: AsyncSession = Depends(get_session)):
+    return await recovery.confirm_restore(db, identifier, body, actor(request))
