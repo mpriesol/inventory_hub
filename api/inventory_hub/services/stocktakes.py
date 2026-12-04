@@ -54,6 +54,16 @@ class Scan(Command):
     code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100, pattern=r'^[0-9]+$')]
 
 
+class DescribeFind(Command):
+    action: Literal['describe_find']
+    scan_id: UUID
+    note: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    name: ShortText | None = None
+    brand: ShortText | None = None
+    size_label: ShortText | None = None
+    colour: ShortText | None = None
+
+
 class Edit(Command):
     action: Literal['edit']
     key: str = Field(min_length=1, max_length=120)
@@ -79,11 +89,18 @@ class Close(Command):
     revision: int = Field(ge=0)
 
 
+class Decision(Command):
+    action: Literal['save_report','resume']
+    revision: int = Field(ge=0)
+
+
 def fail(code, status=409):
     raise HTTPException(status, detail={'code': 'stocktake_' + code})
 
 
-HEADER = """SELECT s.id,s.warehouse_id,w.name AS warehouse,s.started_at,s.closed_at,s.revision,s.scope
+HEADER = """SELECT s.id,s.warehouse_id,w.name AS warehouse,w.code AS warehouse_code,s.started_at,s.closed_at,
+            s.report_saved_at,s.report_saved_by,s.revision,s.scope,
+            (SELECT a.accepted_at FROM stocktake_acceptances a WHERE a.stocktake_id=s.id AND a.accepted_at IS NOT NULL) AS accepted_at
             FROM stocktakes s JOIN warehouses w ON w.id=s.warehouse_id"""
 LINE = """SELECT line_key AS key,product_id,sku,name,brand,category,unit,ean,size_label,colour,note,
                  family_key,family_name,family_code,search_codes,expected_reference,expected::text,counted::text,version,movement_changed FROM stocktake_lines"""
@@ -141,7 +158,29 @@ async def detail(db, identifier):
             ORDER BY name NULLS LAST,sku NULLS LAST,line_key"""), {'id': identifier})
     last_key = await db.scalar(text("""SELECT line_key FROM stocktake_events
         WHERE stocktake_id=:id AND payload->>'action'='scan' ORDER BY event_no DESC NULLS LAST,created_at DESC LIMIT 1"""), {'id': identifier})
-    return {**head, 'lines': result.mappings().all(), 'last_scan_key': last_key}
+    return {**head, 'lines': result.mappings().all(), 'last_scan_key': last_key,
+            'pending_finds': await pending_finds(db, identifier)}
+
+
+async def pending_finds(db, identifier):
+    return (await db.execute(text("""SELECT f.scan_id,f.line_key AS key,f.actor,l.ean
+        FROM stocktake_pending_finds f JOIN stocktake_lines l USING(stocktake_id,line_key)
+        WHERE f.stocktake_id=:id AND f.resolved_at IS NULL ORDER BY f.line_key,f.scan_id"""),
+        {'id':identifier})).mappings().all()
+
+
+async def describe_find(db, identifier, body, actor):
+    find = await one(db, """UPDATE stocktake_pending_finds SET resolved_by=:actor,resolved_at=clock_timestamp()
+        WHERE stocktake_id=:id AND scan_id=:scan AND resolved_at IS NULL RETURNING line_key""",
+        id=identifier, scan=body.scan_id, actor=actor)
+    if not find:
+        fail('find_resolved')
+    params = body.model_dump(include={'name','brand','size_label','colour','note'})
+    line = await one(db, """UPDATE stocktake_lines SET note=:note,name=coalesce(:name,name),
+        brand=coalesce(:brand,brand),size_label=coalesce(:size_label,size_label),colour=coalesce(:colour,colour),
+        version=version+1 WHERE stocktake_id=:id AND line_key=:key RETURNING counted""",
+        id=identifier, key=find['line_key'], **{k:v or None for k,v in params.items()})
+    return find['line_key'], line['counted']
 
 
 async def create(db, body, actor):
@@ -202,7 +241,7 @@ async def scan(db, identifier, code, scope_kind):
     if updated:
         before = None if updated['version'] == 1 else updated['counted'] - 1
         return key, before
-    if scope_kind != 'full':
+    if product and scope_kind != 'full':
         fail('outside_scope', 422)
     if product:
         created = await one(db, """INSERT INTO stocktake_lines
@@ -271,9 +310,26 @@ async def apply(db, identifier, body, actor):
             fail('request_conflict')
         key = prior['line_key']
     else:
-        if head['closed_at']:
+        if isinstance(body, Decision):
+            # The subquery of the locking header read may predate a concurrent
+            # acceptance. Read the receipt again while holding the header lock.
+            posted = await db.scalar(text('SELECT 1 FROM stocktake_acceptances WHERE stocktake_id=:id AND accepted_at IS NOT NULL'), {'id':identifier})
+            if not head['closed_at'] or head['report_saved_at'] or posted:
+                fail('decision_final')
+            if body.revision != head['revision']:
+                fail('changed')
+            await db.execute(text("""UPDATE stocktake_acceptances SET invalidated_at=clock_timestamp()
+                WHERE stocktake_id=:id AND invalidated_at IS NULL AND accepted_at IS NULL"""), {'id':identifier})
+            if body.action=='resume':
+                await db.execute(text('UPDATE stocktakes SET closed_at=NULL,closed_by=NULL WHERE id=:id'),{'id':identifier})
+            else:
+                await db.execute(text("""UPDATE stocktakes SET report_saved_at=clock_timestamp(),report_saved_by=:actor
+                    WHERE id=:id"""),{'id':identifier,'actor':actor})
+        elif head['closed_at']:
             fail('closed')
-        if isinstance(body, Close):
+        elif isinstance(body, Close):
+            if await pending_finds(db, identifier):
+                fail('pending_find')
             if body.revision != head['revision']:
                 fail('changed')
             await db.execute(text("""UPDATE stocktake_lines l SET movement_changed=true
@@ -286,7 +342,15 @@ async def apply(db, identifier, body, actor):
         elif isinstance(body, ExpectedNote):
             key, before = await expected_note(db, identifier, body)
         elif isinstance(body, Scan):
+            if await one(db, """SELECT scan_id FROM stocktake_pending_finds
+                WHERE stocktake_id=:id AND actor=:actor AND resolved_at IS NULL""", id=identifier, actor=actor):
+                fail('pending_find')
             key, before = await scan(db, identifier, body.code, head['scope']['kind'])
+            if key.startswith('e:'):
+                await db.execute(text("""INSERT INTO stocktake_pending_finds(stocktake_id,scan_id,actor,line_key)
+                    VALUES (:id,:scan,:actor,:key)"""), {'id':identifier,'scan':body.request_id,'actor':actor,'key':key})
+        elif isinstance(body, DescribeFind):
+            key, before = await describe_find(db, identifier, body, actor)
         else:
             key, before = await edit(db, identifier, body)
         await db.execute(text('UPDATE stocktakes SET revision=revision+1 WHERE id=:id'), {'id':identifier})
@@ -296,7 +360,8 @@ async def apply(db, identifier, body, actor):
             {'id':identifier,'rid':body.request_id,'payload':json.dumps(payload),'actor':actor,'key':key,
              'seq':head['revision']+1,'before':before})
     line = await one(db, LINE + ' WHERE stocktake_id=:id AND line_key=:key', id=identifier, key=key) if key else None
-    return {'revision':head['revision'] + (0 if prior else 1), 'replayed':bool(prior), 'line':line}
+    return {'revision':head['revision'] + (0 if prior else 1), 'replayed':bool(prior), 'line':line,
+            'pending_finds':await pending_finds(db,identifier)}
 
 
 async def journal(db, identifier, before, limit):
@@ -304,6 +369,7 @@ async def journal(db, identifier, before, limit):
         fail('missing', 404)
     sql = """SELECT e.event_no,e.created_at,coalesce(nullif(u.display_name,''),u.username,e.actor) AS actor,e.payload->>'action' AS action,
              e.payload->>'code' AS scanned_code,e.payload->>'reference' AS expected_reference,
+             e.payload->>'note' AS note,
              CASE WHEN e.payload->>'action'='expected' THEN e.payload->>'quantity' END AS documented_quantity,e.line_key,l.sku,l.name,l.ean,l.unit,
              e.before_count::text,e.after_count::text
              FROM stocktake_events e LEFT JOIN stocktake_lines l

@@ -4,10 +4,11 @@ import { useTranslation } from 'react-i18next';
 import { hubRequest } from '../api/access';
 import { downloadCategoryCsv, spreadsheetCsv } from '../utils/categoryMappingCsv';
 import { outcome, type CountSession } from './stocktakeReport';
+import { StocktakeItemLink } from './StocktakeItemLink';
 
 interface Event {
   event_no:number; created_at:string; actor:string; action:string; scanned_code:string|null; name:string|null;
-  sku:string|null; ean:string|null; unit:string|null; before_count:string|null; after_count:string|null; expected_reference:string|null; documented_quantity:string|null;
+  sku:string|null; ean:string|null; unit:string|null; before_count:string|null; after_count:string|null; expected_reference:string|null; documented_quantity:string|null; note:string|null;
 }
 export function StocktakeJournal({session}:{session:CountSession}) {
   const {t,i18n}=useTranslation(), s=(key:string)=>t('stocktake.'+key);
@@ -38,6 +39,7 @@ export function StocktakeJournal({session}:{session:CountSession}) {
         <span>{e.name || e.ean || e.scanned_code} {[e.sku,e.scanned_code].filter(Boolean).join(' · ')}</span>
         {e.after_count!==null && <b>{e.before_count===null?'—':Number(e.before_count).toLocaleString(i18n.language)} → {Number(e.after_count).toLocaleString(i18n.language)} {t('stocktake.units.'+e.unit,{defaultValue:e.unit || ''})}</b>}
         {e.expected_reference && <span>{e.expected_reference} · {e.documented_quantity} {s('units.pcs')}</span>}
+        {e.note && <span>{e.note}</span>}
         <small>{new Date(e.created_at).toLocaleString(i18n.language)} · {e.actor}</small></li>)}</ol>}</>}
   </details>;
 }
@@ -70,7 +72,8 @@ export function StocktakeOutcome({session,scope}:{session:CountSession;scope:str
       <button onClick={()=>{flushSync(()=>setPrinting(true));window.print();}}>{s('print')}</button></div>
     <p>{s(filter||'all')} · {selected.length}</p>
     <div className="st-scroll"><table><thead><tr>{headings.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>
-      {(printing?selected:selected.slice(page*75,(page+1)*75)).map(row=><tr key={row.line.key}>{cells(row).map((cell,i)=><td key={i}>{cell}</td>)}</tr>)}
+      {(printing?selected:selected.slice(page*75,(page+1)*75)).map(row=><tr key={row.line.key}>{cells(row).map((cell,i)=><td key={i}>
+        {i===1 && !printing ? <StocktakeItemLink row={row.line} warehouse={session.warehouse_code}/> : cell}</td>)}</tr>)}
     </tbody></table></div>
     {selected.length>75 && <nav className="st-toolbar st-noprint"><button disabled={!page} onClick={()=>setPage(page-1)}>{s('previous')}</button>
       <span>{page+1} / {Math.ceil(selected.length/75)}</span><button disabled={(page+1)*75>=selected.length} onClick={()=>setPage(page+1)}>{s('next')}</button></nav>}

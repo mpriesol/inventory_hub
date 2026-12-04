@@ -20,7 +20,7 @@ Tento prehľad opisuje aktuálnu implementáciu v repozitári. Výsledok konkré
 | Dashboard `/` | Súhrny skladu, posledné pohyby a blok Vyžaduje pozornosť | [História skladu](docs/stock-history.md); neznámy alebo chybný údaj nie je nula. |
 | Sklad `/stock`, karta `/products/card/:id` a pôvodné `/products/:sku` | Jedna responzívna karta zo skladu, faktúr, príjmu a histórie; dodávateľ, stock/FIFO, lokálne úpravy a publikovanie ceny do jedného či oboch e-shopov | [Karta](docs/stock-card.md), [editor](docs/product-editor.md); `/products` presmeruje na `/stock`. Uloženie v Hube je samostatné od odoslania do e-shopu. |
 | Väzby a zlučovanie kariet | Náhľad, potvrdenie, konflikty a obnova podľa UUID | [E-shopy](docs/product-links.md), [dodávatelia](docs/supplier-card-links.md), [konsolidácia](docs/product-consolidation.md). Ďalšie podporované zlúčenie nevyžaduje nový PR. |
-| Inventúra `/stocktakes` | Celý sklad alebo kontrola vybraných kariet či kategórie. Vyhľadanie a započítanie EAN, varianty a rodičia, denník, tlač a CSV, kontrolované prijatie cez FIFO | [Inventúra](docs/stocktakes.md). Referenčný stav zachytáva fyzický sklad pri začatí. |
+| Inventúra `/stocktakes` | Celý sklad alebo kontrola vybraných kariet či kategórie. Vyhľadanie a započítanie EAN, varianty a rodičia, denník a povinné poznámky k nálezom. Pokračovanie v počítaní, uloženie reportu alebo prijatie dvoma účtami so zálohou a obnovou FIFO | [Inventúra](docs/stocktakes.md). Referenčný stav zachytáva fyzický sklad pri začatí. |
 | Príjem `/receiving` | Mobilné EAN skenovanie do jednej dávky cez viaceré faktúry a dodávateľov, zmena priradenia a spoločný súhrn; jedno potvrdenie zaúčtuje iba nové množstvá a uzavrie úplné faktúry | [Zmiešaný príjem](docs/mixed-receiving.md), [identita príjmu](docs/receiving-identity.md), [potvrdený začiatok skladu](docs/stock-tracking.md). Príprava karty ani samotný sken nevytvára zásobu. |
 | Detail príjemky `/receiving/:invoiceId` | Vo Faktúrach sú odkazy na súvisiace príjemky vrátane histórie. Detail poskytuje ručné množstvá, obnovenie pozastavenej príjemky a auditované opravy. | [Identita](docs/receiving-identity.md), [opravy príjemiek](docs/receiving-recovery.md). Starý zoznam `/receiving/invoices` presmeruje do Faktúr. |
 | História a množstvá `/stock/movements`, `/stock/opening` | Nemenné pohyby, potvrdený počiatočný stav a opravy fyzického počtu | [História](docs/stock-history.md), [opravné pohyby](docs/stock-adjustments.md), [jednotky](docs/stock-units.md). Širšia inventúrna agenda zostáva plánovaná. |
@@ -103,6 +103,9 @@ API `/settings/catalogs` spravuje DB číselník dostupností a existujúce skla
 Atomer náhľad rozlišuje zahrnutie do CSV od viditeľnosti, podporuje celý filtrovaný výber a jednorazové alebo trvalé ručné hodnoty. Trvalé hodnoty sa ukladajú na karty pri vytvorení CSV iba pre zahrnuté položky. Detail dodávateľskej faktúry dohľadáva súčasnú skladovú kartu každého tovarového riadka a umožňuje hromadnú prípravu chýbajúcich kariet. Dokončený príjem môže vytvoriť aj samostatné CSV s výsledným počtom voľných kusov po zosúladení objednávok a pozastavení predaja vybraných variantov. [Postup pre Atomer](docs/atomer-availability.md).
 
 ## Databázové migrácie
+
+Migrácia 076 dopĺňa rozpracované nálezy bez karty, rozhodnutie po počítaní, dve osobné schválenia, zálohy a obnovu inventúry. Záloha a skladový zápis sú jedna transakcia.
+
 
 Repozitár obsahuje 72 SQL súborov (`001`–`072`). Upgrade runner vykoná 61 modulov (`005`–`038` a `046`–`072`). Modul `atomer_review_migrate` vykoná SQL `038`–`045` spolu. API obraz obsahuje všetkých 68 upgrade SQL súborov `005`–`072`.
 

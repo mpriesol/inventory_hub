@@ -9,10 +9,12 @@ import { HubSection } from '../components/HubSection';
 import { StocktakeStart } from './StocktakeStart';
 import { StocktakeJournal, StocktakeOutcome } from './StocktakeEvidence';
 import { StocktakeAcceptance } from './StocktakeAcceptance';
-import { familiesOf, familyQuantity, lookupTokens, matchesLookup, metricKeys, status, summarize, type Scope, type Bucket, type CountHeader, type CountLine, type CountSession } from './stocktakeReport';
+import { StocktakeFindDialog, type FindDescription } from './StocktakeFindDialog';
+import { StocktakeItemLink } from './StocktakeItemLink';
+import { familiesOf, familyQuantity, lookupTokens, matchesLookup, metricKeys, status, summarize, type Scope, type Bucket, type CountHeader, type CountLine, type CountSession, type PendingFind } from './stocktakeReport';
 import './StocktakePage.css';
 
-type Input = { action: 'scan'; code: string } | { action:'expected'; name:string; reference:string; quantity:number; code?:string } | { action: 'close'; revision: number } |
+type Input = FindDescription | { action: 'scan'; code: string } | { action:'expected'; name:string; reference:string; quantity:number; code?:string } | { action: 'close'|'save_report'|'resume'; revision: number } |
   { action: 'edit'; key: string; version: number; quantity: string; name?: string; brand?: string; size_label?: string; colour?: string; note?: string };
 type Pending = Input & { request_id: string };
 const base = '/api/stocktakes';
@@ -26,13 +28,13 @@ export default function StocktakePage() {
     <main className="stocktake"><h1>{t('stocktake.title')}</h1><Link to="/login">{t('stocktake.login')}</Link></main>;
 }
 
-function CountRow({row, disabled, onEdit}: {row: CountLine; disabled: boolean; onEdit?: (row: CountLine) => void}) {
+function CountRow({row, warehouse,onCard, disabled, onEdit}: {row:CountLine;warehouse:string;onCard:(open:boolean)=>void;disabled:boolean;onEdit?:(row:CountLine)=>void}) {
   const { t, i18n } = useTranslation();
   const s = (key: string) => t('stocktake.' + key);
   const title = row.name || row.ean || row.sku;
   const amount = (quantity: string) => Number(quantity).toLocaleString(i18n.language);
   return <>
-    <div><strong>{title}</strong><small>{[row.sku, row.ean, row.size_label, row.colour, row.note, row.expected_reference].filter(Boolean).join(' · ')}</small></div>
+    <div><strong><StocktakeItemLink row={row} warehouse={warehouse} onOpenChange={onCard}/></strong><small>{[row.sku, row.ean, row.size_label, row.colour, row.note, row.expected_reference].filter(Boolean).join(' · ')}</small></div>
     <div><b title={s('pair')}>{row.counted === null ? '—' : amount(row.counted)} / {row.expected === null ? (row.product_id ? '?' : '—') : amount(row.expected)} {t('stocktake.units.' + row.unit, {defaultValue:row.unit})}</b>
       <small>{s(status(row))}{row.movement_changed && ' · ' + s('moved')}</small></div>
     {onEdit && <button type="button" aria-label={s('edit') + ' ' + title} disabled={disabled} onClick={() => onEdit(row)}>{s('edit')}</button>}
@@ -53,12 +55,19 @@ function StocktakeWorkspace() {
   const [page, setPage] = useState(0), [group, setGroup] = useState<'brand'|'category'>('brand');
   const [editing, setEditing] = useState<CountLine | null>(null);
   const [noteOpen,setNoteOpen]=useState(false);
+  const [selectedFind,setSelectedFind]=useState<string|null>(null);
+  const [cardOpen,setCardOpen]=useState(false),[showAcceptance,setShowAcceptance]=useState(false);
+  const acceptancePanel=useRef<HTMLDivElement>(null);
   const [quantity, setQuantity] = useState(''), [notes, setNotes] = useState<Record<string,string>>({});
   const report = useRef<HTMLDialogElement>(null), scanning = useRef<HTMLInputElement>(null);
   const switching = useRef(false);
   const active = useRef(true), sequence = useRef(0), current = useRef<CountSession|null>(null);
   const jobs = useRef<Pending[]>([]), sending = useRef(false), creation = useRef<{ request_id:string; warehouse_id:number; scope:Scope }|null>(null);
   const operator = hubUser()?.username;
+  const userId = hubUser()?.id;
+  const actor = userId == null ? 'operator-token' : 'user:'+userId;
+  const ownFind = (value:CountSession|null) => value?.pending_finds?.find(f=>f.actor===actor);
+  const find = ownFind(session) || session?.pending_finds?.find(f=>f.scan_id===selectedFind);
   function storageKey(id: string) { return 'hub-stocktake-pending:' + operator + ':' + id; }
   function remember(id: string) {
     if (!operator) return;
@@ -71,12 +80,13 @@ function StocktakeWorkspace() {
     if (!operator || jobs.current.length) return;
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey(id)) || '[]');
-      if (Array.isArray(saved) && saved.length && saved.every(job => job && typeof job.request_id === 'string' && ['scan','edit','expected','close'].includes(job.action))) {
+      if (Array.isArray(saved) && saved.length && saved.every(job => job && typeof job.request_id === 'string' && ['scan','edit','expected','close','describe_find','save_report','resume'].includes(job.action))) {
         jobs.current = saved; setRetry(true); setError(s('pending'));
       }
     } catch { /* No recoverable local queue. */ }
   }
   function accept(value: CountSession) {
+    if(current.current?.id!==value.id||!value.closed_at||value.report_saved_at)setShowAcceptance(false);
     if (current.current?.id !== value.id) {
       const url = new URL(window.location.href);
       url.searchParams.set('session', value.id);
@@ -99,8 +109,8 @@ function StocktakeWorkspace() {
     return () => { abort.abort(); active.current = false; sequence.current++; };
   }, []);
   useEffect(() => {
-    if (session && !session.closed_at && !preparing) scanning.current?.focus({preventScroll:true});
-  }, [session?.id, session?.closed_at, preparing]);
+    if (session && !session.closed_at && !preparing && !find) scanning.current?.focus({preventScroll:true});
+  }, [session?.id, session?.closed_at, preparing, find?.scan_id]);
   function resetView() { setBrand(''); setCategory(''); setPhase(''); setEditing(null); setNoteOpen(false); setFamilyFilter(''); setMode('variants'); setQuery(''); setLookupFocus(false); setCode(''); setPage(0); }
   async function openSession(id: string) {
     if (jobs.current.length || sending.current || creation.current) return;
@@ -108,7 +118,7 @@ function StocktakeWorkspace() {
     switching.current = true; setBusy(true); setError('');
     try {
       const result = await hubRequest<CountSession>(base + '/' + id);
-      if (active.current && sequence.current === ticket) { if (current.current?.id !== id) resetView(); setPreparing(false); accept(result); restore(id); }
+      if (active.current && sequence.current === ticket) { if (current.current?.id !== id) resetView(); setPreparing(false); accept(result); setHistory(prev=>prev.map(h=>h.id===id?result:h)); restore(id); }
     } catch (e) { if (active.current && sequence.current === ticket) setError(message(e)); }
     finally { if (active.current && sequence.current === ticket) { switching.current = false; setBusy(false); } }
   }
@@ -134,7 +144,8 @@ function StocktakeWorkspace() {
     try {
       while (active.current && jobs.current.length) {
         const job = jobs.current[0];
-        const result = await hubRequest<{revision:number;line:CountLine|null;replayed:boolean}>(base + '/' + id + '/events', job);
+        if (job.action==='scan' && ownFind(current.current)) break;
+        const result = await hubRequest<{revision:number;line:CountLine|null;replayed:boolean;pending_finds:PendingFind[]}>(base + '/' + id + '/events', job);
         if (!active.current) return;
         const before = current.current!;
         if (!result.line || result.replayed || before.revision + 1 !== result.revision) {
@@ -144,29 +155,45 @@ function StocktakeWorkspace() {
           setHistory(prev => prev.map(x => x.id === id ? fresh : x));
         } else {
           const line = result.line, exists = before.lines.some(x => x.key === line.key);
-          accept({...before, revision:result.revision, last_scan_key:job.action === 'scan' ? line.key : before.last_scan_key, lines:exists ? before.lines.map(x => x.key === line.key ? line : x) : [line,...before.lines]});
+          accept({...before, revision:result.revision, pending_finds:result.pending_finds, last_scan_key:job.action === 'scan' ? line.key : before.last_scan_key, lines:exists ? before.lines.map(x => x.key === line.key ? line : x) : [line,...before.lines]});
         }
         jobs.current.shift(); remember(id);
         if (job.action === 'edit') setEditing(null);
         if (job.action === 'expected') setNoteOpen(false);
+        if (job.action === 'describe_find') {
+          setSelectedFind(null);
+          try {sessionStorage.removeItem('hub-stocktake-find:'+job.scan_id);} catch { /* Storage is optional. */ }
+        }
       }
     } catch (err) {
       if (!active.current) return;
       setError(message(err));
       if ((err as any)?.status >= 400 && (err as any)?.status < 500) {
-        jobs.current.shift(); remember(id); setEditing(null);
+        if ((err as any)?.code!=='stocktake_pending_find' || jobs.current[0]?.action!=='scan') jobs.current.shift();
+        remember(id); setEditing(null);
         try { const fresh = await hubRequest<CountSession>(base + '/' + id); if (active.current) accept(fresh); } catch { /* Refresh is also available on the page. */ }
       }
-      if (active.current) setRetry(!!jobs.current.length);
+      if (active.current) setRetry(!!jobs.current.length && !(ownFind(current.current) && jobs.current[0]?.action==='scan'));
     } finally { sending.current = false; if (active.current) setBusy(false); }
   }
   function enqueue(input: Input) {
-    if (switching.current || creation.current || !current.current || current.current.closed_at || retry) return;
+    if (switching.current || creation.current || !current.current || retry || find || cardOpen) return;
+    const decision=input.action==='save_report'||input.action==='resume';
+    if (!!current.current.closed_at!==decision) return;
     jobs.current.push({...input,request_id:crypto.randomUUID()}); remember(current.current.id); void flush();
   }
   function scan(value: string) {
+    if (ownFind(current.current) || find || cardOpen) return;
     if (!/^\d{1,100}$/.test(value.trim())) { setError(s('invalidCode')); return; }
     enqueue({action:'scan',code:value.trim()}); setCode(''); scanning.current?.focus();
+  }
+  function saveFind(input:FindDescription) {
+    if (!current.current || sending.current) return;
+    if (jobs.current[0]?.action!=='describe_find') {
+      jobs.current.unshift({...input,request_id:crypto.randomUUID()});
+      remember(current.current.id);
+    }
+    void flush();
   }
   useEffect(() => {
     const warn = (event:BeforeUnloadEvent) => { if (jobs.current.length || creation.current) {event.preventDefault(); event.returnValue = '';} };
@@ -205,11 +232,12 @@ function StocktakeWorkspace() {
   const length = mode === 'parents' ? selections.length : filtered.length;
   const pageSize = 100, pageIndex = Math.min(page, Math.max(0,Math.ceil(length/pageSize)-1));
   const disabled = busy || retry || !!creation.current, locked = !session || !!session.closed_at;
+  const stage=(h:CountHeader)=>s(h.report_saved_at?'reportSaved':h.accepted_at?'acceptedResult':h.closed_at?'awaitingDecision':'active');
   return <main className="stocktake">
     <h1>{s('title')}</h1>
     <div className="st-toolbar">
-      {!!history.length && <label>{s('history')}<select value={session?.id || ''} disabled={disabled} onChange={e => void openSession(e.target.value)}>
-        {!session && <option value="">—</option>}{history.map(h => <option key={h.id} value={h.id}>{h.warehouse} · {scopeLabel(h.scope)} · {new Date(h.started_at).toLocaleString(i18n.language)} · {s(h.closed_at ? 'closed' : 'active')}</option>)}</select></label>}
+      {!!history.length && <label>{s('history')}<select value={session?.id || ''} disabled={disabled || !!find} onChange={e => void openSession(e.target.value)}>
+        {!session && <option value="">—</option>}{history.map(h => <option key={h.id} value={h.id}>{h.warehouse} · {scopeLabel(h.scope)} · {new Date(h.started_at).toLocaleString(i18n.language)} · {stage(h)}</option>)}</select></label>}
       {session && !preparing && <><button disabled={disabled} onClick={() => setPreparing(true)}>{s('newCount')}</button>
         <button disabled={disabled} title={s('refreshHelp')} onClick={() => openSession(session.id)}>{s('refresh')}</button></>}
     </div>
@@ -217,21 +245,31 @@ function StocktakeWorkspace() {
     {(!session || preparing) && !!warehouses.length && <StocktakeStart warehouses={warehouses} busy={busy || retry}
       pending={!!creation.current} onStart={start} onCancel={session ? () => setPreparing(false) : undefined}/>}
     {session && !preparing && <>
-      <div className="st-heading"><h2>{session.warehouse} · {scopeLabel(session.scope)} · {s(session.closed_at ? 'closed' : 'active')}</h2>
-        {!locked && <button disabled={disabled} onClick={() => { if (window.confirm(s('closeConfirm'))) enqueue({action:'close', revision:session.revision}); }}>{s('close')}</button>}</div>
+      <div className="st-heading"><h2>{session.warehouse} · {scopeLabel(session.scope)} · {stage(session)}</h2>
+        {!locked && <button disabled={disabled} onClick={() => enqueue({action:'close', revision:session.revision})}>{s('close')}</button>}</div>
+      {session.closed_at && !session.report_saved_at && !session.accepted_at && <section className="st-evidence st-decisions">
+        <h2>{s('countFinished')}</h2><p>{s('decisionHelp')}</p><div className="st-toolbar">
+          <button disabled={disabled} onClick={()=>{if(window.confirm(s('saveReportConfirm')))enqueue({action:'save_report',revision:session.revision});}}>{s('saveReport')}</button>
+          <button disabled={disabled} onClick={()=>{setShowAcceptance(true);window.requestAnimationFrame?.(()=>acceptancePanel.current?.scrollIntoView?.({block:'start'}));}}>{s('commitStock')}</button>
+          <button disabled={disabled} onClick={()=>enqueue({action:'resume',revision:session.revision})}>{s('resumeCount')}</button>
+        </div></section>}
       <div className="st-metrics" role="region" tabIndex={0} aria-label={s('report')}>{metricKeys.filter(key => key !== 'unconfirmed' || total[key].variants).map(key => <div key={key}>
         <small>{s(key)}</small><strong>{amount(total[key])}</strong>{hasFilter && <small>{s('filtered')} {amount(visible[key])}</small>}</div>)}</div>
       <div className="st-legend">{s('legend')} <button onClick={() => {setReportOpen(true); report.current?.showModal();}}>{s('more')}</button></div>
       {!locked && <section className={'st-station st-' + (last ? status(last) : 'ready')}>
         <form className="st-scan" onSubmit={e => { e.preventDefault(); if(code) scan(code); }}>
-          <label>{s('scanEan')}<input ref={scanning} value={code} disabled={retry || switching.current || !!creation.current}
+          <label>{s('scanEan')}<input ref={scanning} value={code} disabled={!!find || retry || switching.current || !!creation.current}
             inputMode="numeric" autoComplete="off" onChange={e => setCode(e.target.value)}/></label>
-          <button disabled={!code.trim() || retry}>{s('scan')}</button>
+          <button disabled={!code.trim() || !!find || retry}>{s('scan')}</button>
         </form>
-        <BarcodeCamera disabled={lookupFocus || retry || switching.current || !!creation.current} onScan={scan}/>
+        <BarcodeCamera disabled={cardOpen || !!find || lookupFocus || retry || switching.current || !!creation.current} onScan={scan}/>
         {last && <div role="status" className="st-last"><span>{s('lastScanned')}</span><div className={'st-row st-featured st-' + status(last)}>
-          <CountRow row={last} disabled={disabled} onEdit={beginEdit}/></div></div>}
+          <CountRow row={last} warehouse={session.warehouse_code} onCard={setCardOpen} disabled={disabled} onEdit={beginEdit}/></div></div>}
       </section>}
+      {!locked && !!session.pending_finds?.length && <div className="st-toolbar">{session.pending_finds.map(f=>
+        <button key={f.scan_id} disabled={disabled} onClick={()=>setSelectedFind(f.scan_id)}>{s('completeFind')} · {f.ean}</button>)}</div>}
+      {find && !locked && <StocktakeFindDialog key={find.scan_id} find={find} row={session.lines.find(r=>r.key===find.key)}
+        busy={busy} error={error} retry={retry && jobs.current[0]?.action==='describe_find'} onSave={saveFind}/>}
       {editing && !locked && <form className="st-editor" onSubmit={e=>{ e.preventDefault(); enqueue({action:'edit',key:editing.key,version:editing.version,quantity,...(!editing.product_id ? notes : {})}); }}>
         <strong>{editing.name || editing.ean || editing.sku}</strong><label>{s('actual')}<input autoFocus type="number" step={editing.unit === 'm' ? '0.001' : '1'} min="0" required value={quantity} onChange={e=>setQuantity(e.target.value)}/></label>
         {!editing.product_id && fields.map(k=><label key={k}>{s(k)}<input maxLength={k==='note'?500:160} value={notes[k]} onChange={e=>setNotes({...notes,[k]:e.target.value})}/></label>)}
@@ -249,14 +287,14 @@ function StocktakeWorkspace() {
           <option value="variants">{s('variantsView')}</option><option value="parents">{s('parentsView')}</option></select></label>
         <span>{s('pair')}</span></div>
         {mode==='variants' ? <ul className="st-list">{filtered.slice(pageIndex*pageSize,(pageIndex+1)*pageSize).map(row=><li key={row.key} className={'st-row st-'+status(row)}>
-          <CountRow row={row} disabled={disabled} onEdit={!locked ? beginEdit : undefined}/></li>)}</ul> :
+          <CountRow row={row} warehouse={session.warehouse_code} onCard={setCardOpen} disabled={disabled} onEdit={!locked ? beginEdit : undefined}/></li>)}</ul> :
           <div className="st-families">{selections.slice(pageIndex*pageSize,(pageIndex+1)*pageSize).map(({family,shown})=>{
             const quantity=(field:'counted'|'expected') => familyQuantity(family.rows,field,i18n.language,
               unit=>t('stocktake.units.'+unit,{defaultValue:unit}));
             return <details key={family.key}><summary className={'st-family st-'+family.state}><strong>{family.name}</strong>
               <span>{family.rows.filter(r=>r.product_id!==null).length} {s('variantsShort')} · {s('scanned')} {quantity('counted')} · {s('expected')} {quantity('expected')}</span>
               <b>{s(family.state)}</b>{shown.length!==family.rows.length && <small>{s('filtered')} {shown.length} / {family.rows.length}</small>}</summary>
-              <ul className="st-list">{family.rows.map(row=><li key={row.key} className={'st-row st-'+status(row)}><CountRow row={row} disabled={disabled} onEdit={!locked?beginEdit:undefined}/></li>)}</ul>
+              <ul className="st-list">{family.rows.map(row=><li key={row.key} className={'st-row st-'+status(row)}><CountRow row={row} warehouse={session.warehouse_code} onCard={setCardOpen} disabled={disabled} onEdit={!locked?beginEdit:undefined}/></li>)}</ul>
             </details>;
           })}</div>}
         {!length && <p>{s('noItems')}</p>}
@@ -272,7 +310,8 @@ function StocktakeWorkspace() {
           <button disabled={disabled}>{s('recordMissing')}</button></form>}</details>}
       <StocktakeJournal key={'journal'+session.id} session={session}/>
       {session.closed_at && <><StocktakeOutcome key={'outcome'+session.id} session={session} scope={scopeLabel(session.scope)}/>
-        <StocktakeAcceptance key={'accept'+session.id} session={session} onAccepted={()=>void openSession(session.id)}/></>}
+        {!session.report_saved_at && (showAcceptance || session.accepted_at) && <div ref={acceptancePanel}><StocktakeAcceptance key={'accept'+session.id}
+          session={session} onAccepted={()=>void openSession(session.id)}/></div>}</>}
       <dialog ref={report} className="st-dialog" aria-label={s('report')} onClose={()=>setReportOpen(false)}>
         <div className="st-heading"><h2>{s('report')}</h2><button onClick={()=>report.current?.close()}>{s('dismiss')}</button></div>
         <label className="st-group-by">{s('groupBy')}<span><select value={group} onChange={e=>setGroup(e.target.value as typeof group)}><option value="brand">{s('brand')}</option><option value="category">{s('category')}</option></select><ChevronDown size={16} aria-hidden="true"/></span></label>
