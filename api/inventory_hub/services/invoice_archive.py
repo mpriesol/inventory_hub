@@ -527,8 +527,17 @@ def _csv_content(raw, mapping=None):
     return result
 
 
+def _parsed_pdf(supplier, content):
+    return _archive_parsed_document(supplier, invoice_pdf.parse_invoice_pdf(supplier, content))
+
+
 def _parsed_document(supplier, suffix, content):
-    parsed = invoice_pdf.parse_document(supplier, suffix, content)
+    if suffix == '.pdf':
+        return _parsed_pdf(supplier, content)
+    return _archive_parsed_document(supplier, invoice_pdf.parse_document(supplier, suffix, content))
+
+
+def _archive_parsed_document(supplier, parsed):
     metadata = {'invoice_number': parsed.number, 'invoice_date': parsed.issue_date, 'due_date': parsed.due_date,
         'currency': 'EUR', 'total_amount': parsed.gross, 'total_without_vat': parsed.net,
         'vat_amount': parsed.vat, 'total_with_vat': parsed.gross}
