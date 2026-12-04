@@ -135,12 +135,19 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         return await invoice_extra_upload.save_service_invoice(db, filename=filename, content=content,
             issuer=service_issuer, invoice_number=invoice_number, invoice_date=invoice_date, due_date=due_date,
             total=service_total, currency=service_currency, actor=actor)
-    if suffix == '.isdoc':
-        if supplier_code not in (None, '', 'vavrys'):
-            raise archive.InvoiceArchiveError('invoice_vavrys_isdoc_invalid', 422)
-        return await invoice_extra_upload.attach_vavrys_isdoc(db, filename=filename, content=content)
     automatic = not supplier_code
-    if automatic:
+    if suffix == '.isdoc':
+        if automatic or supplier_code == 'lasting':
+            metadata, lines = await asyncio.to_thread(archive.parse_uploaded_document, 'lasting', filename, content)
+            if lines or supplier_code == 'lasting':
+                supplier_code = 'lasting'
+            else:
+                return await invoice_extra_upload.attach_vavrys_isdoc(db, filename=filename, content=content)
+        elif supplier_code == 'vavrys':
+            return await invoice_extra_upload.attach_vavrys_isdoc(db, filename=filename, content=content)
+        else:
+            raise archive.InvoiceArchiveError('invoice_vavrys_isdoc_invalid', 422)
+    elif automatic:
         if suffix != '.pdf':
             raise archive.InvoiceArchiveError('invoice_supplier_required', 422)
         if not content.startswith(b'%PDF-'):
@@ -159,11 +166,14 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
     parsed_csv = None
     if code == 'northfinder' and suffix in ('.xlsx', '.xls'):
         metadata, lines, parsed_csv = await asyncio.to_thread(_spreadsheet, code, filename, content)
-    elif not automatic:
+    elif not automatic and suffix != '.isdoc':
         metadata, lines = await asyncio.to_thread(archive.parse_uploaded_document, code, filename, content)
     issuer = metadata.pop('issuer_name', None)
     issuer_document_key = metadata.pop('issuer_document_key', None)
-    verified_pdf = bool(lines and suffix == '.pdf' and code in invoice_pdf.PARSERS)
+    verified_original = bool(lines and invoice_pdf.supports_document(code, suffix))
+    verified_pdf = verified_original and suffix == '.pdf'
+    if code == 'lasting' and not verified_original:
+        raise archive.InvoiceArchiveError('invoice_lasting_original_invalid', 422)
     if code == 'vavrys' and suffix == '.pdf' and not verified_pdf:
         raise archive.InvoiceArchiveError('invoice_vavrys_pdf_unrecognized', 422)
     if expected_id is not None and not verified_pdf:
@@ -180,7 +190,7 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
     if await archive.source_is_archived(db, supplier_id, issuer_document_key or metadata.get('invoice_number')):
         raise archive.InvoiceArchiveError('invoice_source_archived')
     alternate = None
-    if verified_pdf and metadata.get('document_facts') and expected_id is None:
+    if verified_pdf and code != 'lasting' and metadata.get('document_facts') and expected_id is None:
         from inventory_hub.services.invoice_print_versions import attach_print
         alternate = await attach_print(db, supplier_id, code, filename, content, metadata, lines, actor=actor)
     result = alternate or await archive.ingest_invoice(db, direction='purchase', source_kind='upload',
@@ -189,7 +199,7 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         source_data={'kind': 'manual-upload'}, actor=actor, expected_id=expected_id,
         complete_unparsed_pdf=verified_pdf and code == 'northfinder')
     if not result['replayed']:
-        proven_net = verified_pdf or parsed_csv is not None
+        proven_net = verified_original or parsed_csv is not None
         await db.execute(text('UPDATE uploaded_invoices SET vat_included=:included, payment_assumed_unpaid=:assume_unpaid WHERE id=:id'),
                          {'id': result['id'], 'included': False if proven_net else vat_included,
                           'assume_unpaid': not historical_import})
@@ -213,10 +223,14 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
                 issues.append('invoice_source_archived')
             elif state and (state['archived_at'] is not None or state['processing_status'] != 'unprocessed'):
                 issues.append('invoice_not_available_for_receiving')
-            elif code in invoice_pdf.PARSERS and suffix == '.pdf':
+            elif verified_original:
+                def parse_original(extension, data):
+                    return invoice_pdf.parse_document(code, extension, data)
+
                 prepared = await asyncio.to_thread(save_receiving_invoice, content,
                     Path(settings.INVENTORY_DATA_ROOT), code, metadata.get('invoice_number'),
-                    parser=lambda data: invoice_pdf.parse_invoice_pdf(code, data))
+                    parser=lambda data: parse_original(suffix, data), source_suffix=suffix,
+                    parse_original=parse_original if code in invoice_pdf.ISDOC_PARSERS else None)
             elif parsed_csv is not None:
                 prepared = await asyncio.to_thread(_prepare_spreadsheet, Path(settings.INVENTORY_DATA_ROOT),
                     code, filename, content, parsed_csv, metadata)

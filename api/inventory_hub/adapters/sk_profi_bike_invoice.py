@@ -273,7 +273,7 @@ def _write_atomic(path: Path, content: bytes) -> None:
         temp.unlink(missing_ok=True)
 
 
-def save_receiving_invoice(content: bytes, data_root: Path, supplier: str, override: str | None = None, *, parser=None) -> dict:
+def save_receiving_invoice(content: bytes, data_root: Path, supplier: str, override: str | None = None, *, parser=None, source_suffix=".pdf", parse_original=None) -> dict:
     """Upload only: canonical CSV/index, never a receiving session or stock movement."""
     parse = parser or parse_invoice_pdf
     invoice = parse(content)
@@ -283,7 +283,9 @@ def save_receiving_invoice(content: bytes, data_root: Path, supplier: str, overr
         raise InvoiceParseError("Zadané číslo faktúry nesúhlasí s číslom v PDF.")
     root = data_root / "suppliers" / supplier / "invoices"
     root.mkdir(parents=True, exist_ok=True)
-    raw = root / "pdf" / f"{invoice.key}.pdf"
+    pdf_path = root / "pdf" / f"{invoice.key}.pdf"
+    isdoc_path = root / "raw" / f"{invoice.key}.isdoc"
+    raw = isdoc_path if source_suffix == ".isdoc" else pdf_path
     csv_path = root / "csv" / f"{invoice.key}.csv"
     index_path = root / "index.latest.json"
     invoice_id = f"{supplier}:{invoice.key}"
@@ -307,9 +309,19 @@ def save_receiving_invoice(content: bytes, data_root: Path, supplier: str, overr
             raise InvoiceConflictError("Faktúra s týmto číslom už existuje s inými alebo neoverenými údajmi.")
         if csv_path.exists() and csv_path.read_bytes() != csv_content:
             raise InvoiceConflictError("Položky existujúcej faktúry sa líšia; opakovaný príjem nebol vytvorený.")
-        if raw.exists() and raw.read_bytes() != content:
+        if parse_original is not None:
+            candidates = (pdf_path, isdoc_path)
+            if existing is not None:
+                saved_path = existing.get("raw_path")
+                raw = next((path for path in candidates if path.relative_to(data_root).as_posix() == saved_path), None)
+                if raw is None or not raw.is_file():
+                    raise InvoiceConflictError("Originál existujúcej faktúry sa nepodarilo overiť.")
+            else:
+                raw = next((path for path in candidates if path.is_file()), raw)
+        if raw.exists() and (raw.suffix != source_suffix or raw.read_bytes() != content):
             try:
-                same_invoice = parse(raw.read_bytes()).fingerprint() == fingerprint
+                original = parse_original(raw.suffix, raw.read_bytes()) if parse_original else parse(raw.read_bytes())
+                same_invoice = original.fingerprint() == fingerprint
             except InvoiceParseError:
                 same_invoice = False
             if not same_invoice:

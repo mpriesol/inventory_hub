@@ -113,7 +113,7 @@ function UploadDialog({ initialSupplier = '', context, onClose, onUploaded, allo
       for (const item of pending) {
         if (!current()) break;
         const body = new FormData(); body.append('file', item.file);
-        if (historical && !item.service && !item.isdoc) body.set('historical_import', 'true');
+        if (historical && !item.service) body.set('historical_import', 'true');
         Object.entries(item.fields).forEach(([key, value]) => {
           if (value !== '' && (item.service || !key.startsWith('service_')) && (!item.isdoc || key === 'supplier_code')) {
             body.append(key, String(value));
@@ -156,7 +156,7 @@ function UploadDialog({ initialSupplier = '', context, onClose, onUploaded, allo
           <button type="button" onClick={() => fileInput.current?.click()}>{t('invoiceUpload.chooseFiles')}</button>
           <input ref={fileInput} hidden multiple type="file" accept={accept} data-testid="invoice-upload-file" onChange={event => choose(event.target.files)} />
         </section>
-        {(!files.length || files.some(item => !item.result && !item.service && !item.isdoc)) && <label className="check">
+        {(!files.length || files.some(item => !item.result && !item.service)) && <label className="check">
           <input type="checkbox" checked={historical} onChange={event => setHistorical(event.target.checked)} data-testid="invoice-upload-historical" />
           {t('invoiceUpload.historicalImport')}
         </label>}
@@ -235,7 +235,7 @@ function FileEntry({ item, single, suppliers, working, allowService, onService, 
       {alternate ? <>
         {dateConflict && <p>{t('invoiceUpload.reviewDueDate')}</p>}
         {result.archive?.id && <p><Link to={`/invoices/${result.archive.id}`} target="_blank" rel="noreferrer">{t('invoiceArchive.detailTitle')}</Link></p>}
-      </> : <p>{t(item.service ? 'invoiceArchive.serviceDocument' : item.isdoc ? 'invoiceArchive.isdocAccepted' : result.document_type === 'credit_note' ? 'invoiceUpload.creditRecorded' : result.processing?.receiving_ready ? 'invoiceUpload.ready' : 'invoiceUpload.notReady')}</p>}
+      </> : <p>{t(item.service ? 'invoiceArchive.serviceDocument' : item.isdoc && result.supplier_code === 'vavrys' ? 'invoiceArchive.isdocAccepted' : result.document_type === 'credit_note' ? 'invoiceUpload.creditRecorded' : result.processing?.receiving_ready ? 'invoiceUpload.ready' : 'invoiceUpload.notReady')}</p>}
       {!!result.processing?.missing_fields?.length && <p>{t('invoiceUpload.missingFields', { fields: result.processing.missing_fields.map(field => t('invoiceUpload.fields.' + field, { defaultValue: field })).join(', ') })}</p>}
       {!!result.processing?.issues?.length && <ul>{result.processing.issues.map((issue, index) => <li key={index}>{t('invoiceUpload.issues.' + issue, { defaultValue: issue })}</li>)}</ul>}
       {result.processing?.status !== 'complete' && <p><Link to="/settings/logs" target="_blank" rel="noreferrer">{t('invoiceUpload.analyze')}</Link></p>}

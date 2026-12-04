@@ -1,31 +1,17 @@
 """Zookee PDF invoices: validate embedded ISDOC, retain EUR net costs and EANs."""
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-import io
 import re
 
 from lxml import etree
-from pypdf import PdfReader
 
+from inventory_hub.adapters.invoice_isdoc import NS, extract_pdf, field as text, read_invoice
 from inventory_hub.adapters.sk_profi_bike_invoice import Invoice, InvoiceLine, InvoiceParseError
-
-NS = {"i": "http://isdoc.cz/namespace/2013"}
 
 
 def parse_isdoc(content):
     try:
-        tree = etree.parse(io.BytesIO(content), etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
-        root = tree.getroot()
-        if tree.docinfo.doctype or root.tag != "{" + NS["i"] + "}Invoice":
-            raise ValueError("Unsupported ISDOC")
-
-        def text(node, path, *, optional=False):
-            nodes = node.findall("/".join("i:" + part for part in path.split("/")), NS)
-            if not nodes and optional:
-                return ""
-            if len(nodes) != 1 or not (nodes[0].text or "").strip():
-                raise ValueError("Missing or ambiguous field: " + path)
-            return nodes[0].text.strip()
+        root = read_invoice(content)
 
         def number(node, path):
             value = Decimal(text(node, path))
@@ -82,16 +68,4 @@ def parse_isdoc(content):
 
 
 def parse_invoice_pdf(content):
-    if not content.startswith(b"%PDF-") or len(content) > 20 * 1024 * 1024:
-        raise InvoiceParseError("Očakáva sa pôvodné PDF Zookee s vloženým ISDOC do 20 MB.")
-    try:
-        reader = PdfReader(io.BytesIO(content))
-        if reader.is_encrypted or not 1 <= len(reader.pages) <= 50:
-            raise ValueError("Unsupported PDF")
-        attachments = [data for name, values in reader.attachments.items()
-                       if name.lower().endswith(".isdoc") for data in values]
-        if len(attachments) != 1 or len(attachments[0]) > 10 * 1024 * 1024:
-            raise ValueError("One ISDOC required")
-    except Exception:
-        raise InvoiceParseError("PDF Zookee neobsahuje jeden čitateľný ISDOC. Nahrajte pôvodnú faktúru; obrazový sken nie je podporovaný.") from None
-    return parse_isdoc(attachments[0])
+    return parse_isdoc(extract_pdf(content, "Zookee"))

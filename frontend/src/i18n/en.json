@@ -6075,7 +6075,7 @@
   "invoiceArchive": {
     "serviceDocument": "Service invoice",
     "issuer": "Issuer",
-    "isdocHelp": "The Vavrys ISDOC is linked to its PDF after matching the lines and totals.",
+    "isdocHelp": "Upload a Lasting ISDOC on its own. The Vavrys ISDOC is linked to its PDF after matching the lines and totals.",
     "isdocAccepted": "ISDOC attached to the invoice.",
     "completeness": {
       "title": "Invoice completeness check",
@@ -6399,6 +6399,7 @@
       "invoice_service_fields_required": "Fill in the missing issuer, number, dates, total or currency.",
       "invoice_service_already_exists": "An invoice with this issuer and number already exists.",
       "invoice_vavrys_pdf_required": "Upload the matching Vavrys PDF invoice first.",
+      "invoice_lasting_original_invalid": "Lasting: upload the original EUR invoice as ISDOC or a PDF containing ISDOC.",
       "invoice_vavrys_isdoc_invalid": "The ISDOC file could not be verified.",
       "invoice_vavrys_isdoc_mismatch": "The ISDOC and PDF differ in lines or totals.",
       "invoice_vavrys_pdf_unrecognized": "The PDF does not match a recognised Vavrys invoice.",

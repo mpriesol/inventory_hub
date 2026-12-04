@@ -150,7 +150,8 @@ async def _resolved_lines(db, lines, supplier_id):
     return result
 
 
-async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=None, *, verified_pdf_hash=None):
+async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=None, *,
+                            verified_document_hash=None, verified_original_types=('pdf',)):
     if supplier_id is None:
         return None
     paths = [path for item in files for path in (item['original_path'], item['file_path']) if path]
@@ -170,7 +171,8 @@ async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=
         try:
             path = stored_document_path(settings.INVENTORY_DATA_ROOT, row['file_path'])
             original_hash = hashlib.sha256(_bytes(path)).hexdigest()
-            same_facts = (verified_pdf_hash and verified_pdf_hash == row['source_hash'] and row['file_type'] == 'pdf'
+            same_facts = (verified_document_hash and verified_document_hash == row['source_hash']
+                          and row['file_type'] in verified_original_types
                           and row['invoice_number'] == header.invoice_number and row['document_type'] == header.document_type)
             if original_hash in incoming or same_facts and await db.scalar(text('''SELECT EXISTS(
                 SELECT 1 FROM invoice_files WHERE invoice_id=:id AND role='original' AND sha256=:hash)'''),
@@ -332,10 +334,13 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
     stored.sort(key=lambda row: (row['role'] != 'original', row['file_type'] != 'pdf'))
     # A shop may regenerate the PDF after a payment stamp. The commercial hash
     # must still match; keep both observed originals and retain the first primary.
-    verified_facts = bool(direction == 'purchase' and header.document_facts and parsed and
-                          any(item['role'] == 'original' and item['file_type'] == 'pdf' for item in stored))
+    lasting = owner is not None and owner.code == 'lasting'
+    verified_original_types = ('pdf', 'isdoc') if lasting else ('pdf',)
+    verified_facts = bool(direction == 'purchase' and (header.document_facts or lasting) and parsed and
+                          any(item['role'] == 'original' and item['file_type'] in verified_original_types for item in stored))
     adopted = await _legacy_candidate(db, supplier_id, header, stored, source_kind, issuer,
-                                      verified_pdf_hash=fingerprint if verified_facts else None) if existing is None else None
+                                      verified_document_hash=fingerprint if verified_facts else None,
+                                      verified_original_types=verified_original_types) if existing is None else None
     # A regenerated attachment with the same validated document belongs to the
     # first upload even before the supplier-index worker adopts its source key.
     preserve_source = bool(adopted and source_kind == 'upload' and adopted['source_key'] is not None
@@ -523,7 +528,16 @@ def _csv_content(raw, mapping=None):
 
 
 def _parsed_pdf(supplier, content):
-    parsed = invoice_pdf.parse_invoice_pdf(supplier, content)
+    return _archive_parsed_document(supplier, invoice_pdf.parse_invoice_pdf(supplier, content))
+
+
+def _parsed_document(supplier, suffix, content):
+    if suffix == '.pdf':
+        return _parsed_pdf(supplier, content)
+    return _archive_parsed_document(supplier, invoice_pdf.parse_document(supplier, suffix, content))
+
+
+def _archive_parsed_document(supplier, parsed):
     metadata = {'invoice_number': parsed.number, 'invoice_date': parsed.issue_date, 'due_date': parsed.due_date,
         'currency': 'EUR', 'total_amount': parsed.gross, 'total_without_vat': parsed.net,
         'vat_amount': parsed.vat, 'total_with_vat': parsed.gross}
@@ -542,6 +556,10 @@ def _parsed_pdf(supplier, content):
             values['source_facts'] = {**values.get('source_facts', {}), 'line_type': line_type}
     if supplier == 'vavrys':
         metadata.update(issuer_name=parsed.issuer, issuer_document_key=parsed.key)
+    if supplier == 'lasting':
+        metadata['issuer_document_key'] = parsed.key
+        if parsed.paid_deposits:
+            metadata['source_paid_amount'] = parsed.paid_deposits
     return metadata, lines
 
 
@@ -549,8 +567,8 @@ def parse_uploaded_document(supplier, filename, content):
     """Reuse validated supplier/CSV parsers; unsupported originals stay unparsed."""
     suffix = Path(filename).suffix.lower()
     try:
-        if suffix == '.pdf' and supplier in invoice_pdf.PARSERS:
-            metadata, lines = _parsed_pdf(supplier, content)
+        if invoice_pdf.supports_document(supplier, suffix):
+            metadata, lines = _parsed_document(supplier, suffix, content)
         elif suffix in ('.csv', '.tsv'):
             config_path = confined_path(settings.INVENTORY_DATA_ROOT,
                 f'suppliers/{code_component(supplier)}/config.json')
@@ -608,16 +626,17 @@ def _indexed_document(root, supplier, key, entry):
         raise InvoiceArchiveError('invoice_document_missing', 404)
     # Validated PDF parsers carry source tax amounts; normalized CSV intentionally
     # carries acquisition values only and must not be used to invent invoice VAT.
-    original_pdf = next((file['path'] for file in files if file['path'].suffix.lower() == '.pdf'), None)
+    original = next((file['path'] for file in files
+                     if file['role'] == 'original' and invoice_pdf.supports_document(supplier, file['path'].suffix.lower())), None)
     # Older Northfinder B2B entries used spreadsheet rows for the archive and
     # carry PDF as an additional original. Keep that document's existing facts.
     nf_spreadsheet = supplier == 'northfinder' and 'raw_path' in paths and paths['raw_path'].suffix.lower() in ('.xls', '.xlsx')
-    if supplier in invoice_pdf.PARSERS and original_pdf and not nf_spreadsheet:
-        metadata, lines = _parsed_pdf(supplier, _bytes(original_pdf))
-        if supplier == 'vavrys':
+    if original and not nf_spreadsheet:
+        metadata, lines = _parsed_document(supplier, original.suffix.lower(), _bytes(original))
+        if supplier in ('vavrys', 'lasting'):
             if metadata.pop('issuer_document_key') != key:
                 raise InvoiceArchiveError('invoice_source_changed')
-            metadata.pop('issuer_name')
+            metadata.pop('issuer_name', None)
         if supplier == 'northfinder' and metadata['invoice_number'] != key:
             raise InvoiceArchiveError('invoice_source_changed')
         return metadata, lines, files
