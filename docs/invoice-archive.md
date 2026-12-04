@@ -52,6 +52,7 @@ The modal accepts several files and submits them in order through the same uploa
 | ARIGA | Validated text PDF via the existing supplier parser. |
 | SK Profi Bike | Validated text PDF via the existing supplier parser. |
 | Zookee | Original PDF with embedded ISDOC; arbitrary scanned/text PDFs are not equivalent. |
+| Lasting | Original ISDOC or PDF with embedded ISDOC. Both formats resolve to the same verified invoice. See [Lasting](lasting.md). |
 | Northfinder | Text PDF in the verified Money S5 layouts, including multi-page invoices, or the supported XLS/XLSX export with explicit EUR/net columns. If a spreadsheet omits the invoice number, enter it in the modal. |
 | Paul Lange | Supplier CSV obtained through the existing verified download adapter. Generic manual CSV can be archived but does not manufacture the trusted currency/tax/source contract required for receiving. |
 

@@ -1,12 +1,25 @@
-"""One dispatch for validated supplier PDF originals across upload and receiving."""
-from inventory_hub.adapters import ariga_invoice, northfinder_invoice, sk_profi_bike_invoice, vavrys_invoice, zookee_invoice
+"""Dispatch validated supplier originals across upload and receiving."""
+from inventory_hub.adapters import ariga_invoice, lasting_invoice, northfinder_invoice, sk_profi_bike_invoice, vavrys_invoice, zookee_invoice
 
 
 PARSERS = {
-    "ariga": ariga_invoice, "northfinder": northfinder_invoice,
+    "ariga": ariga_invoice, "lasting": lasting_invoice, "northfinder": northfinder_invoice,
     "sk-profi-bike": sk_profi_bike_invoice, "zookee": zookee_invoice, "vavrys": vavrys_invoice,
 }
 
 
 def parse_invoice_pdf(supplier, content):
     return PARSERS[supplier].parse_invoice_pdf(content)
+
+
+ISDOC_PARSERS = {"lasting": lasting_invoice}
+
+
+def supports_document(supplier, suffix):
+    return (suffix == ".pdf" and supplier in PARSERS) or (suffix == ".isdoc" and supplier in ISDOC_PARSERS)
+
+
+def parse_document(supplier, suffix, content):
+    if suffix == ".isdoc":
+        return ISDOC_PARSERS[supplier].parse_isdoc(content)
+    return parse_invoice_pdf(supplier, content)

@@ -6076,7 +6076,7 @@
   "invoiceArchive": {
     "serviceDocument": "Faktúra za služby",
     "issuer": "Vystaviteľ",
-    "isdocHelp": "ISDOC Vavrys sa pripojí k už nahratému PDF po kontrole položiek a súm.",
+    "isdocHelp": "ISDOC Lasting možno nahrať samostatne. ISDOC Vavrys sa pripojí k už nahratému PDF po kontrole položiek a súm.",
     "isdocAccepted": "ISDOC pripojený k faktúre.",
     "completeness": {
       "title": "Kontrola úplnosti faktúr",
@@ -6400,6 +6400,7 @@
       "invoice_service_fields_required": "Doplňte vystaviteľa, číslo, dátumy, celkovú sumu a menu, ktoré chýbajú na doklade.",
       "invoice_service_already_exists": "Faktúra s týmto vystaviteľom a číslom už existuje.",
       "invoice_vavrys_pdf_required": "Najprv nahrajte zodpovedajúcu faktúru Vavrys vo formáte PDF.",
+      "invoice_lasting_original_invalid": "Lasting: nahrajte pôvodnú faktúru v EUR vo formáte ISDOC alebo PDF s vloženým ISDOC.",
       "invoice_vavrys_isdoc_invalid": "Súbor ISDOC sa nepodarilo overiť.",
       "invoice_vavrys_isdoc_mismatch": "ISDOC a PDF majú rozdielne položky alebo sumy.",
       "invoice_vavrys_pdf_unrecognized": "PDF nezodpovedá overenému formátu faktúry Vavrys.",
