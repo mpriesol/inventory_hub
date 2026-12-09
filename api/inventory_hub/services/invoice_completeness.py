@@ -143,6 +143,42 @@ def clean_date(value):
     return date.fromisoformat(str(value))
 
 
+def align_ocr_columns(tsv, fallback):
+    """Use word positions when OCR collapses the gaps between table cells."""
+    lines = defaultdict(list)
+    for word in csv.DictReader(StringIO(tsv), delimiter="\t"):
+        if word.get("level") == "5" and (word.get("text") or "").strip():
+            lines[tuple(word[k] for k in ("page_num", "block_num", "par_num", "line_num"))].append(word)
+    aliases = {alias: key for key, values in HEADERS.items() for alias in values}
+    columns, output = [], []
+    for words in lines.values():
+        words.sort(key=lambda word: int(word["left"]))
+        if not columns:
+            headings, index = [], 0
+            while index < len(words):
+                for end in range(min(len(words), index + 4), index, -1):
+                    title = " ".join(w["text"] for w in words[index:end])
+                    key = aliases.get(issuer_key(title))
+                    if key:
+                        headings.append((int(words[index]["left"]), title, key))
+                        index = end
+                        break
+                else:
+                    break
+            if index != len(words) or not {"number", "amount"} <= {h[2] for h in headings}:
+                continue
+            columns = headings
+            output.append("\t".join(h[1] for h in columns))
+            continue
+        cells = [[] for _ in columns]
+        for word in words:
+            centre = int(word["left"]) + int(word["width"]) / 2
+            column = max((i for i, head in enumerate(columns) if centre >= head[0] - 3), default=0)
+            cells[column].append(word["text"])
+        output.append("\t".join(" ".join(cell) for cell in cells))
+    return "\n".join(output) if len(output) > 1 else fallback
+
+
 def image_text(content):
     from PIL import Image
     with Image.open(BytesIO(content)) as image:
@@ -151,9 +187,12 @@ def image_text(content):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "checklist.png"
             image.convert("RGB").save(path)
-            run = subprocess.run(["tesseract", str(path), "stdout", "-l", "slk+eng", "--psm", "6",
-                                  "-c", "preserve_interword_spaces=1"], capture_output=True, timeout=30, check=True)
-    return run.stdout.decode("utf-8").strip()
+            output = Path(directory) / "recognised"
+            subprocess.run(["tesseract", str(path), str(output), "-l", "slk+eng", "--psm", "6",
+                            "-c", "preserve_interword_spaces=1", "txt", "tsv"],
+                           capture_output=True, timeout=30, check=True)
+            return align_ocr_columns(output.with_suffix(".tsv").read_text(),
+                                     output.with_suffix(".txt").read_text().strip())
 
 
 def parse(filename, content, supplier=""):
@@ -165,7 +204,13 @@ def parse(filename, content, supplier=""):
             extracted = image_text(content)
             if not extracted:
                 raise InvoiceArchiveError("invoice_checklist_no_rows", 422)
-            return {"rows": [], "text": extracted}
+            try:
+                preview = parse("recognised.txt", extracted.encode(), supplier)
+            except InvoiceArchiveError as error:
+                if error.code != "invoice_checklist_no_rows":
+                    raise
+                preview = {"rows": []}
+            return {**preview, "text": extracted}
         for index, raw in enumerate(worksheet_rows(filename, content), 1):
             if index > 100_000:
                 raise InvoiceArchiveError("invoice_checklist_too_many_rows", 422)

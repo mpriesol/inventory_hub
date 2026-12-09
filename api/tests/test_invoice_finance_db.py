@@ -19,6 +19,19 @@ from inventory_hub.services import invoice_finance as finance
 from inventory_hub.services import invoice_batch_payments, invoice_completeness, invoice_processing, invoice_upload, receiving_source
 
 
+class StatementOcrTests(unittest.TestCase):
+    def test_column_positions_preserve_cells_when_plain_text_gaps_collapse(self):
+        heading = ("level", "page_num", "block_num", "par_num", "line_num", "left", "width", "text")
+        lines = ["\t".join(heading)]
+        for n, words in enumerate((
+                [(0, "Number"), (160, "Due"), (199, "date"), (360, "Total")],
+                [(0, "TEST-1"), (160, "2026-01-03"), (360, "19.50")]), 1):
+            for left, word in words:
+                lines.append(f"5\t1\t1\t1\t{n}\t{left}\t{len(word) * 10}\t{word}")
+        result = invoice_completeness.align_ocr_columns("\n".join(lines), "unstructured")
+        self.assertEqual(result.splitlines(), ["Number\tDue date\tTotal", "TEST-1\t2026-01-03\t19.50"])
+
+
 @unittest.skipUnless(TEST_URL, DATABASE_REQUIRED)
 class InvoiceFinanceDatabaseTests(InvoiceDatabaseCase):
     async def invoice(self, *, gross="100.00", paid="0.00", currency="EUR", source_kind="supplier", **metadata):
