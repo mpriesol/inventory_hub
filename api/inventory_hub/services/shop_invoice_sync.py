@@ -36,6 +36,9 @@ def _amount(row, key):
         raise source.SourceError('invoice_source_amount_invalid') from None
     if not value.is_finite() or abs(value) > Decimal('999999999999999') or abs(value.as_tuple().exponent) > 12:
         raise source.SourceError('invoice_source_amount_invalid')
+    scale = 3 if key == 'quantity' else 4 if key.startswith('price_per_unit_') else 2
+    if value != value.quantize(Decimal(1).scaleb(-scale)):
+        raise source.SourceError('invoice_source_amount_invalid')
     return format(value, 'f')
 
 
@@ -91,10 +94,39 @@ def normalize(document):
             'unit_price_with_vat': _amount(row, 'price_per_unit_with_vat'),
             'total_price_with_vat': _amount(row, 'price_with_vat'),
             'ean': None, 'barcodes': [], 'matched_product_id': None})
+    return metadata, lines, source_fingerprint(document)
+
+
+def source_fingerprint(document):
     financial = {key: value for key, value in document.items() if key not in PAYMENT_FIELDS}
-    fingerprint = hashlib.sha256(json.dumps(financial, sort_keys=True, separators=(',', ':'),
+    return hashlib.sha256(json.dumps(financial, sort_keys=True, separators=(',', ':'),
         ensure_ascii=False, allow_nan=False).encode()).hexdigest()
-    return metadata, lines, fingerprint
+
+
+def normalize_printed(document, pdf):
+    from inventory_hub.adapters import upgates_issued_invoice as printed
+    from pypdf.errors import PdfReadError
+
+    if document.get('currency_id') != 'EUR' or document.get('type') != 'invoice':
+        raise source.SourceError('invoice_source_amount_invalid')
+    try:
+        facts = printed.printed_facts(printed.extract_text(pdf), document['invoice_number'])
+        # The PDF identifies the issued document. Never attach a different version or another shop's rows.
+        if (any(document.get(key) != facts[key] for key in ('date_of_issuance', 'date_of_expiration'))
+                or len(facts['items']) != len(document['items'])):
+            raise printed.PrintedInvoiceError()
+        for key in ('total_with_vat', 'total_without_vat'):
+            raw = document.get(key)
+            if raw is not None and abs(Decimal(str(raw)) - Decimal(facts[key])) > Decimal('0.005'):
+                raise printed.PrintedInvoiceError()
+        for item, original in zip(facts['items'], document['items']):
+            if item['name'] == original.get('name'):
+                item['code'] = original.get('code')
+        header, lines, _ = normalize({**document, **facts})
+    except (ValueError, ArithmeticError, KeyError, TypeError, PdfReadError, OSError):
+        raise source.SourceError('invoice_source_amount_invalid') from None
+    header['document_facts'] = {'amounts_source':'issued_pdf'}
+    return header, lines, source_fingerprint(document)
 
 
 async def bind_lines(db, shop_id, lines, source_rows):
@@ -164,12 +196,16 @@ async def refresh(db, shop_code, request, *, actor='operator'):
     for offset in range(request.offset, end):
         document = rows[offset]
         number = document['invoice_number']
+        use_printed = False
         try:
             metadata, lines, financial_hash = normalize(document)
         except source.SourceError as error:
-            result['failed'] += 1
-            result['items'].append({'invoice_number': number, 'status': 'failed', 'error': error.code})
-            continue
+            if error.code == 'invoice_source_amount_invalid':
+                use_printed = True
+            else:
+                result['failed'] += 1
+                result['items'].append({'invoice_number': number, 'status': 'failed', 'error': error.code})
+                continue
         try:
             result['remote_requests'] += 1
             pdf = await source.read_pdf(shop_code, number, page['fingerprint'])
@@ -179,6 +215,8 @@ async def refresh(db, shop_code, request, *, actor='operator'):
             result['next'] = {'page': request.page, 'offset': offset, 'page_token': page['page_token']}
             return result
         try:
+            if use_printed:
+                metadata, lines, financial_hash = normalize_printed(document, pdf)
             lines = await bind_lines(db, shop_id, lines, document['items'])
             saved = await ingest_invoice(db, direction='sale', source_kind='shop', source_key=number,
                 shop_id=shop_id, metadata=metadata, lines=lines,
@@ -186,7 +224,7 @@ async def refresh(db, shop_code, request, *, actor='operator'):
                         'content': pdf, 'role': 'original', 'file_type': 'pdf'}],
                 source_data=document, source_fingerprint=financial_hash, actor=actor)
             await db.commit()
-        except InvoiceArchiveError as error:
+        except (InvoiceArchiveError, source.SourceError) as error:
             await db.rollback()
             result['failed'] += 1
             result['items'].append({'invoice_number': number, 'status': 'failed', 'error': error.code})
