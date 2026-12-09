@@ -9,6 +9,7 @@ class ShopInvoiceSyncRequest(BaseModel):
 
     date_from: date
     date_to: date
+    invoice_number: str | None = Field(default=None, min_length=1, max_length=100)
     page: StrictInt = Field(default=1, ge=1, le=100_000)
     offset: StrictInt = Field(default=0, ge=0, le=99)
     page_token: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')

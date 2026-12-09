@@ -56,3 +56,7 @@ Spôsob úhrady sa ukladá ku konkrétnemu záznamu v histórii. Podporuje Hotov
 ## Overenie
 
 `test_invoice_finance.py` pokrýva centové zaokrúhlenie, nulové hodnoty, neznámu sadzbu/úhradu, viaceré meny, čiastočné úhrady a oba zdrojové zápisy dobropisu. `test_invoice_finance_db.py` overuje PostgreSQL transakcie, súbeh, UUID, revízie, zmrazenie počiatočného stavu, opravy a zákaz úprav histórie. `test_invoice_routes.py` overuje prístup obsluhy, bezpečné chybové odpovede a rozhrania. Databázové prípady vyžadujú izolovanú lokálnu databázu `*_catalog_test`; ich preskočenie nie je potvrdením funkčnosti migrácie.
+
+## Zápočet dobropisu
+
+Pri zápise úhrady nákupnej faktúry vyber dobropis rovnakého dodávateľa, vystaviteľa a meny. Zadaj dátum a sumu celého alebo čiastočného zápočtu. Hub uzamkne oba doklady, overí revízie a disponibilné zostatky a zapíše obidve strany v jednej transakcii. História obsahuje odkaz na druhý doklad. Oprava ktorejkoľvek strany vráti obe cez prepojené opravné zápisy. Pôvodný identifikátor operácie umožňuje načítať výsledok po strate odpovede.

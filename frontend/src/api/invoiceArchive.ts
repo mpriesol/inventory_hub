@@ -9,6 +9,7 @@ export const invoicePaymentMethods = ['cash', 'card_slsp', 'card_tb', 'transfer_
 export type InvoicePaymentMethod = typeof invoicePaymentMethods[number];
 export type InvoicePaymentStatus = 'unknown' | 'unpaid' | 'partial' | 'paid';
 export interface InvoicePayment {
+  offset_invoice_id?: number | null;
   method?: InvoicePaymentMethod | null;
   id: number; kind: 'opening' | 'payment' | 'refund' | 'reversal'; amount: string; currency: string;
   paid_at: string; note: string | null; actor: string | null;
@@ -159,6 +160,7 @@ async function archiveMutation(path: string, method: string, body?: unknown) {
 export const updateArchivedInvoice = (id: number, body: InvoiceMetadataChange) => archiveMutation(`${base}/${id}`, 'PATCH', body);
 export const deleteArchivedInvoice = (id: number) => archiveMutation(`${base}/${id}?delete_file=true`, 'DELETE');
 export interface InvoicePaymentRequest {
+  credit_id?: number; credit_revision?: number;
   request_id: string; expected_revision: number; kind: 'payment' | 'refund'; amount: string;
   paid_at: string; note: string; method?: InvoicePaymentMethod; opening_paid_amount?: string;
 }
@@ -209,22 +211,32 @@ export const addInvoiceBatchPayment = async (request: InvoiceBatchPaymentRequest
 export const getInvoiceBatchPayment = async (request: InvoiceBatchPaymentRequest) =>
   batchPaymentResult(await hubRequest<InvoiceBatchPaymentResult>(`${base}/payments/batch/${encodeURIComponent(request.request_id)}`), request);
 
+export interface CreditCandidate { id: number; number: string; revision: number; available: string }
+export const getCreditCandidates = (id: number, signal?: AbortSignal) =>
+  hubRequest<CreditCandidate[]>(`${base}/${id}/offset-candidates`, undefined, signal);
+
 export interface InvoiceChecklistRow {
+  due_date?: string | null; document_type?: 'invoice' | 'credit_note'; paid?: string | null; outstanding?: string | null;
   row: number; issuer: string; number: string; invoice_date: string | null; amount: string | null; currency: string | null;
   issue: string | null; raw?: string; invoice_id?: number | null;
 }
 export type InvoiceChecklistResult = Record<'found' | 'missing' | 'review', InvoiceChecklistRow[]>;
-export const previewInvoiceChecklist = async (file: File) => {
+export const previewInvoiceChecklist = async (file: File, supplier = '') => {
   const path = `${base}/completeness/preview`;
   const body = new FormData();
   body.set('file', file);
+  body.set('supplier_code', supplier);
   const response = await fetch(path, hubFetchInit(path, { method: 'POST', body }, hubAccessToken()));
   const value = await response.json();
   if (!response.ok) throw new CatalogApiError(value?.detail?.code || 'request_failed', String(response.status));
-  return value as { rows: InvoiceChecklistRow[] };
+  return value as { rows: InvoiceChecklistRow[]; text?: string };
 };
-export const compareInvoiceChecklist = (date_from: string, date_to: string, rows: InvoiceChecklistRow[]) =>
-  hubRequest<InvoiceChecklistResult>(`${base}/completeness/compare`, { date_from, date_to, rows });
+export const compareInvoiceChecklist = (date_from: string, date_to: string, rows: InvoiceChecklistRow[], supplier_code?: string) =>
+  hubRequest<InvoiceChecklistResult>(`${base}/completeness/compare`, { date_from, date_to, rows, supplier_code });
+
+export const registerChecklist = (date_from: string, date_to: string, rows: InvoiceChecklistRow[], supplier_code: string) =>
+  hubRequest<InvoiceChecklistResult & {created: InvoiceChecklistRow[]}>(`${base}/completeness/register`,
+    {date_from, date_to, rows, supplier_code});
 
 export type InvoiceProcessingAction = 'process_without_stock' | 'reopen' | 'archive' | 'restore';
 export interface InvoiceProcessingSnapshot {
@@ -315,7 +327,7 @@ export async function downloadInvoiceArchive(ids: number[] | number): Promise<vo
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export interface ShopInvoiceSyncRequest { date_from: string; date_to: string; page: number; offset: number; page_token?: string | null }
+export interface ShopInvoiceSyncRequest { invoice_number?: string; date_from: string; date_to: string; page: number; offset: number; page_token?: string | null }
 export type ShopInvoiceListParameter = 'creation_time_from' | 'creation_time_to' | 'page';
 export interface ShopInvoiceSourceDiagnostic {
   upstream_status?: number | null; operation?: 'list' | 'pdf' | null;

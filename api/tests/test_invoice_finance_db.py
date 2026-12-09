@@ -19,6 +19,19 @@ from inventory_hub.services import invoice_finance as finance
 from inventory_hub.services import invoice_batch_payments, invoice_completeness, invoice_processing, invoice_upload, receiving_source
 
 
+class StatementOcrTests(unittest.TestCase):
+    def test_column_positions_preserve_cells_when_plain_text_gaps_collapse(self):
+        heading = ("level", "page_num", "block_num", "par_num", "line_num", "left", "width", "text")
+        lines = ["\t".join(heading)]
+        for n, words in enumerate((
+                [(0, "Number"), (160, "Due"), (199, "date"), (360, "Total")],
+                [(0, "TEST-1"), (160, "2026-01-03"), (360, "19.50")]), 1):
+            for left, word in words:
+                lines.append(f"5\t1\t1\t1\t{n}\t{left}\t{len(word) * 10}\t{word}")
+        result = invoice_completeness.align_ocr_columns("\n".join(lines), "unstructured")
+        self.assertEqual(result.splitlines(), ["Number\tDue date\tTotal", "TEST-1\t2026-01-03\t19.50"])
+
+
 @unittest.skipUnless(TEST_URL, DATABASE_REQUIRED)
 class InvoiceFinanceDatabaseTests(InvoiceDatabaseCase):
     async def invoice(self, *, gross="100.00", paid="0.00", currency="EUR", source_kind="supplier", **metadata):
@@ -44,6 +57,51 @@ class InvoiceFinanceDatabaseTests(InvoiceDatabaseCase):
                                                  reverses_payment_id=reverse)
             await db.commit()
             return result
+
+    async def test_paired_offset_replay_reverse_and_atomic_overallocation(self):
+        inv, _ = await self.invoice()
+        credit, _ = await self.invoice(gross="-40", document_type="credit_note")
+        request = finance.OffsetRequest(**self.request(amount="30.00").model_dump(),credit_id=credit,credit_revision=0)
+        first = await self.apply(inv, request)
+        self.assertEqual(await self.apply(inv, request), first)
+        self.assertEqual(first["finance"]["outstanding_amount"], "70.00")
+        self.assertEqual((await self.current(credit))["outstanding_amount"], "-10.00")
+        too_much = request.model_copy(update={"request_id":uuid4(), "expected_revision":1,"credit_revision":1})
+        with self.assertRaises(finance.FinanceError):
+            await self.apply(inv, too_much)
+        credit_leg = (await self.current(credit))["payments"][-1]
+        self.assertEqual(credit_leg["offset_invoice_id"], inv)
+        correction = finance.ReversalRequest(request_id=uuid4(),expected_revision=1,note="Correction")
+        corrected = await self.apply(credit, correction, reverse=credit_leg["id"])
+        self.assertEqual(await self.apply(credit, correction, reverse=credit_leg["id"]), corrected)
+        self.assertEqual((await self.current(inv))["outstanding_amount"], "100.00")
+        self.assertEqual(corrected["finance"]["outstanding_amount"], "-40.00")
+        await self.assert_no_inventory_effects()
+
+    async def test_missing_header_ingest_promotes_same_record_with_ledger(self):
+        rows = invoice_completeness.parse("table.txt",
+            b"Number;Issue date;Due date;Amount;Currency;Paid\nT-1;2026-01-01;2026-01-15;100.00;EUR;20.00", "archive-fixture")
+        request = invoice_completeness.ChecklistRequest(date_from=date(2026,1,1),date_to=date(2026,1,31),
+                                                        supplier_code="archive-fixture",rows=rows["rows"])
+        async with self.sessions() as db:
+            registered = await invoice_completeness.register_missing(db,request,"fixture")
+            await db.commit()
+            iid = registered["created"][0]["invoice_id"]
+            replay = await invoice_completeness.register_missing(db,request,"fixture")
+            self.assertEqual([r["invoice_id"] for r in replay["found"]], [iid])
+            self.assertEqual(replay["created"], [])
+        await self.apply(iid,self.request(amount="10"))
+        async with self.sessions() as db:
+            promoted = await archive.ingest_invoice(db,direction="purchase",supplier_id=self.supplier_id,source_kind="upload",
+                source_key="source-1",metadata={"invoice_number":"T-1","invoice_date":"2026-01-01","due_date":"2026-01-15",
+                "total_with_vat":"100","total_without_vat":"80","currency":"EUR"},
+                files=[{"filename":"fixture.pdf","content":b"%PDF-example"}],
+                lines=[{"line_number":1,"quantity":"1","product_name":"Fixture"}])
+            await db.commit()
+            self.assertEqual((promoted["id"],promoted["lines_count"],promoted["files_count"]), (iid,1,1))
+            self.assertEqual(await db.scalar(text("SELECT original_filename FROM uploaded_invoices WHERE id=:id"),{"id":iid}),"fixture.pdf")
+        self.assertEqual((await self.current(iid))["outstanding_amount"],"70.00")
+        await self.assert_no_inventory_effects()
 
     async def current(self, invoice_id):
         async with self.sessions() as db:

@@ -48,6 +48,7 @@ class InvoiceDatabaseCase(unittest.IsolatedAsyncioTestCase):
             await connection.execute((root / "051_invoice_processing.sql").read_text(encoding="utf-8"))
             await connection.execute((root / "060_invoice_workflows.sql").read_text(encoding="utf-8"))
             await connection.execute((root / "062_invoice_document_facts.sql").read_text(encoding="utf-8"))
+            await connection.execute((root / "077_invoice_offsets.sql").read_text(encoding="utf-8"))
         finally:
             await connection.close()
         self.engine = create_async_engine(

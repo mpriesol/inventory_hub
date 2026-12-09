@@ -89,3 +89,6 @@
 .invoice-archive .invoice-processing-preview .facts > div { display: contents; }
 
 .supplier-preorder-line { margin: 1rem 0; padding: .8rem; border: 1px solid var(--color-border-subtle); }
+
+.invoice-archive .badge.credit-note { color:var(--color-accent); border:1px solid currentColor; }
+.invoice-archive .badge.header-only { color:var(--color-warning); background:var(--color-warning-subtle); }

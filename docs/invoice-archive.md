@@ -216,3 +216,11 @@ Restore the source through the same preview/apply endpoints using `action:"resto
 ## Identifikácia v riadku faktúry
 
 Tabuľka zobrazuje pôvodný EAN z dokladu. Pri chýbajúcom EAN využije jednoznačný variant v katalógu daného dodávateľa alebo overenú väzbu na kartu. Konflikt alebo viac neekvivalentných EAN sa zobrazí pomlčkou. Krátky názov pochádza z feedu či karty a zachováva rozlišujúce variantové hodnoty. Pôvodný názov zostáva dostupný nad riadkom. Doplnenie slúži na zobrazenie a zachováva pôvodné údaje dokladu.
+
+## Register documents without an original
+
+In **Faktúry → Kontrola a doplnenie faktúr**, choose the supplier and review CSV, TSV, text, XLS, XLSX or a text PDF. A screenshot is transcribed locally with Tesseract. Check the editable transcription and preview before comparing. Northfinder's gross, currency, dates, document type, paid and outstanding columns are supported. The buyer column does not identify the supplier. Use the same panel for manual entry. A blank historical payment stays unknown.
+
+The register endpoint rechecks all submitted identities while holding the supplier archive lock and only creates missing purchase documents. Conflicts and archived matches are reported separately. A header has no original or lines and creates no stock. The normal upload/reconciliation path can enrich the same ID when the original's supplier, number, dates, currency, type and gross amount agree. Any existing manual payment history remains on that ID. The list identifies headers, originals without parsed lines and originals with lines.
+
+The existing shop archive sync can also select an exact invoice number within the chosen period. Only its original is downloaded and archived.

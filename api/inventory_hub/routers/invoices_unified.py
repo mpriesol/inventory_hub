@@ -192,11 +192,11 @@ async def upload_invoice(
 
 
 @router.post("/completeness/preview")
-async def preview_checklist(file: UploadFile = File(...)):
+async def preview_checklist(file: UploadFile = File(...), supplier_code: str = Form("", max_length=50)):
     from inventory_hub.services.invoice_archive import InvoiceArchiveError
     content = await file.read(invoice_completeness.MAX_CHECKLIST_BYTES + 1)
     try:
-        return await asyncio.to_thread(invoice_completeness.parse, file.filename or "", content)
+        return await asyncio.to_thread(invoice_completeness.parse, file.filename or "", content, supplier_code)
     except InvoiceArchiveError as error:
         raise HTTPException(error.status, detail={"code": error.code}) from None
 
@@ -204,6 +204,19 @@ async def preview_checklist(file: UploadFile = File(...)):
 @router.post("/completeness/compare")
 async def compare_checklist(payload: invoice_completeness.ChecklistRequest, db: AsyncSession = Depends(get_session)):
     return await invoice_completeness.compare(db, payload)
+
+
+@router.post("/completeness/register")
+async def register_checklist(payload: invoice_completeness.ChecklistRequest, request: Request,
+                             db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.invoice_archive import InvoiceArchiveError
+    try:
+        result = await invoice_completeness.register_missing(db, payload, _actor(request))
+        await db.commit()
+        return result
+    except InvoiceArchiveError as error:
+        await db.rollback()
+        raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
 
 
 @router.post("/{invoice_id}/reparse-northfinder-pdf")
@@ -733,8 +746,13 @@ async def batch_payment_result(request_id: UUID, db: AsyncSession = Depends(get_
     return await _finance_call(db, batch_payments.result(db, request_id))
 
 
+@router.get("/{invoice_id}/offset-candidates")
+async def offset_candidates(invoice_id: int, db: AsyncSession = Depends(get_session)):
+    return await finance.offset_candidates(db, invoice_id)
+
+
 @router.post("/{invoice_id}/payments")
-async def record_invoice_payment(invoice_id: int, payload: finance.PaymentRequest, request: Request,
+async def record_invoice_payment(invoice_id: int, payload: finance.OffsetRequest | finance.PaymentRequest, request: Request,
                                  db: AsyncSession = Depends(get_session)):
     return await _finance_call(db, finance.apply_payment(db, invoice_id, payload, actor=_actor(request)), commit=True)
 

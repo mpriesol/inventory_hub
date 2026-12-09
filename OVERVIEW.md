@@ -152,3 +152,5 @@ The xTrek workspace lives at `/xtrek` (availability, warehouse stock, orders and
 Outbound Atomer worker owns the durable `xtrek_deliveries` queue. Administrator-approved Northfinder catalogue updates and internal references to issued documents use native Atomer forms and fresh read-back. The catalogue schedule is opt-in.
 
 V xTrek → Fakturácia sa k objednávke dohľadá aktuálny doklad. Po úplnom dobropisovaní môže správca vystaviť náhradu s vlastným číslom, dôvodom a odkazom na pôvodnú faktúru. Migrácia 072 zachováva všetky vydané originály.
+
+Supplier invoice completeness also registers reviewed headers without original files or stock. Manual headers and statements use the same archive identity and can be completed through the normal upload. Credit offsets and their reversals use both documents' existing settlement ledgers. Migration 077 links the paired entries. See [invoice archive](docs/invoice-archive.md) and [invoice finance](docs/invoice-finance.md).

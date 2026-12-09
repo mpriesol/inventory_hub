@@ -89,7 +89,7 @@ There are two data stores. PostgreSQL holds relational business data; the filesy
 9. Review the final diff for secrets, unrelated changes, unsafe migrations, duplicated logic, and backward compatibility.
 10. Finish with a short report: what changed, files changed, checks run, remaining risks, and any manual steps.
 
-Prefer the smallest coherent extension of the current stack. Keep business rules reusable in services; avoid parallel import/sync implementations, unnecessary dependencies and broad rewrites. Simplicity does not justify retaining a known stock or financial correctness defect.
+Before each change, check the current workflow end to end for an existing equivalent and extend its existing UI entry point where possible. Prefer the smallest coherent extension of the current stack. Keep business rules reusable in services; avoid parallel import/sync implementations, unnecessary dependencies and broad rewrites. Simplicity does not justify retaining a known stock or financial correctness defect.
 
 ## Keep documentation current
 
