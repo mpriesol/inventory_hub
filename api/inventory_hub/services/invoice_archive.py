@@ -159,12 +159,25 @@ async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=
     rows = (await db.execute(text('''SELECT * FROM uploaded_invoices
         WHERE supplier_id=:supplier AND (CAST(:issuer AS text) IS NULL OR issuer_key IS NULL OR issuer_key=:issuer)
           AND (source_key IS NULL OR source_kind='upload' OR :kind='upload')
-          AND (invoice_number=:number OR file_path=ANY(CAST(:paths AS text[]))
+          AND (invoice_number=:number OR
+            (source_data->>'register_only'='true' AND lower(btrim(invoice_number))=lower(btrim(:number))) OR
+            file_path=ANY(CAST(:paths AS text[]))
             OR id IN (SELECT invoice_id FROM invoice_files WHERE sha256=ANY(CAST(:hashes AS text[])))) FOR UPDATE'''),
         {'supplier': supplier_id, 'number': header.invoice_number, 'paths': paths,
          'hashes': hashes, 'kind': source_kind, 'issuer': issuer})).mappings().all()
     if not rows:
         return None
+    if len(rows) == 1 and (rows[0]['source_data'] or {}).get('register_only'):
+        row = rows[0]
+        if (row['archived_at'] or not any(f['role'] == 'original' for f in files)
+                or row['invoice_number'].casefold() != (header.invoice_number or '').casefold()
+                or row['document_type'] != header.document_type
+                or row['currency'] != header.currency or row['invoice_date'] != header.invoice_date
+                or header.total_with_vat is None or row['total_with_vat'] != (
+                    -abs(header.total_with_vat) if header.document_type == 'credit_note' else header.total_with_vat)
+                or (header.due_date and row['due_date'] != header.due_date)):
+            raise InvoiceArchiveError('invoice_source_changed')
+        return row
     incoming = {item['sha256'] for item in files}
     proven = []
     for row in rows:
@@ -284,6 +297,11 @@ async def _complete_unparsed_pdf(db, row, header, stored, fingerprint, source_ke
     return archive_key
 
 
+async def lock_archive_owner(db, direction, owner_id):
+    await db.execute(text('SELECT pg_advisory_xact_lock(:key)'),
+        {'key': int(_digest(['invoice-archive', direction, owner_id])[:15], 16)})
+
+
 async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, lines=(), files=(),
                          supplier_id=None, shop_id=None, source_data=None, source_fingerprint=None, actor='operator',
                          complete_unparsed_pdf=False, expected_id=None, issuer_name=None, service_invoice=False):
@@ -318,8 +336,7 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
     fingerprint = source_fingerprint or source_hash(header, parsed)
     if not isinstance(fingerprint, str) or not re.fullmatch(r'[0-9a-f]{64}', fingerprint):
         raise InvoiceArchiveError('invoice_source_invalid', 422)
-    await db.execute(text('SELECT pg_advisory_xact_lock(:key)'),
-        {'key': int(_digest(['invoice-archive', direction, owner_id])[:15], 16)})
+    await lock_archive_owner(db, direction, owner_id)
     existing = (await db.execute(text(f'''SELECT * FROM uploaded_invoices WHERE direction=:direction
         AND source_kind=:kind AND {column}=:owner AND source_key=:key FOR UPDATE'''),
         {'direction': direction, 'kind': source_kind, 'owner': owner_id, 'key': source_key})).mappings().first()
@@ -343,12 +360,13 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
                                       verified_original_types=verified_original_types) if existing is None else None
     # A regenerated attachment with the same validated document belongs to the
     # first upload even before the supplier-index worker adopts its source key.
-    preserve_source = bool(adopted and source_kind == 'upload' and adopted['source_key'] is not None
+    from_register = bool(adopted and (adopted['source_data'] or {}).get('register_only'))
+    preserve_source = bool(adopted and not from_register and source_kind == 'upload' and adopted['source_key'] is not None
                            and (adopted['source_kind'] != 'upload' or verified_facts and adopted['is_parsed']))
     identity = existing or adopted
     if expected_id is not None and (identity is None or identity['id'] != expected_id):
         raise InvoiceArchiveError('invoice_reparse_conflict')
-    completing = bool(identity and not identity['is_parsed'] and complete_unparsed_pdf)
+    completing = bool(identity and not from_register and not identity['is_parsed'] and complete_unparsed_pdf)
     enriched = False
     if identity and identity['source_hash'] != fingerprint and not completing:
         if identity['is_parsed'] and verified_facts:
@@ -386,10 +404,19 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
     else:
         identifier = identity['id']
         if adopted and not preserve_source and not completing:
-            if adopted['payment_revision'] and any(adopted[key] != getattr(header, key) for key in
+            if not from_register and adopted['payment_revision'] and any(adopted[key] != getattr(header, key) for key in
                     ('currency', 'total_amount', 'total_without_vat', 'vat_amount', 'total_with_vat')):
                 raise InvoiceArchiveError('invoice_source_changed')
             data = dict(source_data or {})
+            if (adopted['source_data'] or {}).get('register_evidence'):
+                data['register_evidence'] = adopted['source_data']['register_evidence']
+            if from_register:
+                data['register_evidence'] = {key: adopted[key] for key in ('source_data','source_paid_amount','source_payment_status','source_key')}
+                primary = stored[0]
+                await db.execute(text("""UPDATE uploaded_invoices SET original_filename=:filename,
+                    file_path=:file_path,file_type=:file_type,file_size_bytes=:size_bytes,issuer_name=:issuer_name,
+                    issuer_key=:issuer_key,updated_at=NOW()
+                    WHERE id=:id"""), {**primary, 'id':identifier, 'issuer_name':issuer_name, 'issuer_key':issuer})
             completion = (adopted['source_data'] or {}).get('pdf_parse_completion')
             if completion:
                 data['pdf_parse_completion'] = completion
@@ -409,6 +436,13 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
                  'parsed': bool(parsed), 'count': len(parsed)})
     # Refresh observations independently of document facts and the manual ledger.
     if not preserve_source and not completing:
+        paid_observation = header.source_paid_amount
+        status_observation = header.source_payment_status
+        evidence = (identity['source_data'] or {}).get('register_evidence') if identity else None
+        if (from_register or evidence) and identity['source_paid_amount'] is not None and (
+                source_kind == 'upload' or paid_observation is None):
+            paid_observation = identity['source_paid_amount']
+            status_observation = status_observation or identity['source_payment_status']
         await db.execute(text('''UPDATE uploaded_invoices SET source_seen_at=NOW(),
         payment_revision=payment_revision + CASE WHEN
           (source_payment_status IS DISTINCT FROM :status OR source_paid_amount IS DISTINCT FROM :amount
@@ -416,7 +450,7 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
           AND NOT EXISTS(SELECT 1 FROM invoice_payments WHERE invoice_id=uploaded_invoices.id)
           THEN 1 ELSE 0 END,
         source_payment_status=:status,source_paid_amount=:amount,source_paid_at=:paid_at,source_paid_date=:paid_date WHERE id=:id'''),
-        {'id': identifier, 'status': header.source_payment_status, 'amount': header.source_paid_amount,
+        {'id': identifier, 'status': status_observation, 'amount': paid_observation,
          'paid_at': header.source_paid_at, 'paid_date': header.source_paid_date})
     for file in stored:
         await db.execute(text('''INSERT INTO invoice_files(invoice_id,role,filename,file_path,file_type,sha256,size_bytes)

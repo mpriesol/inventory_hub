@@ -58,3 +58,5 @@ Pri každom novom prijatí je v histórii inventúry dostupná **Záloha pred pr
 Obnova zapisuje kompenzačné pohyby. Pri pôvodnom úbytku vráti do pôvodných vrstiev rovnaké množstvá s pôvodnými cenami a poradím FIFO. Pri pôvodnom prebytku odoberie vrstvu vytvorenú danou inventúrou. Karta, ktorej evidencia sa začala až prijatím, sa vráti do predchádzajúceho neovereného stavu, vrátane starého neovereného zostatku, ak existoval. Pôvodný report, záloha, prijatie aj obnova zostávajú dohľadateľné. Záloha sa vzťahuje na sklad v Hube a položky tejto inventúry. Pri starších prijatiach pred zavedením záloh sú v reporte dostupné pôvodné evidované množstvá; rozhranie jasne označí chýbajúcu úplnú zálohu.
 
 Migrácia 075 dopĺňa názov rodiny, doklad očakávania, poradie a množstvá udalostí a náhľady prijatia. Migrácia 076 dopĺňa povinné poznámky, uzavretie bez zápisu, schválenia, zálohy a záznamy obnovy. Nasadenie samo nezapisuje do zásob. [Skladové opravy a FIFO](stock-adjustments.md).
+
+Inventúra používa tmavé plochy a typografiu Hubu. Zhoda zostáva zelená, rozdiely a neznámy nález oranžové. Textový stav zostáva pri každom výsledku a report má samostatný tlačový štýl.

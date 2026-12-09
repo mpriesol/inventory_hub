@@ -109,6 +109,14 @@ class ShopInvoiceSyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs['source_data'], self.page['invoices'][0])
         self.assertEqual(kwargs['actor'], 'operator-1')
 
+    async def test_exact_number_downloads_only_the_selected_original(self):
+        self.page.update(invoices=[document('A'), document('B')], total=2)
+        request = self.request.model_copy(update={'invoice_number': 'B'})
+        result = await service.refresh(self.db, 'biketrek', request)
+        self.download.assert_awaited_once_with('biketrek', 'B', 'f' * 64)
+        self.assertEqual((result['imported'], result['next']), (1, None))
+        self.assertEqual(self.ingest.await_args.kwargs['source_key'], 'B')
+
     async def test_repeat_uses_existing_archive_result(self):
         self.ingest.return_value = {'id': 12, 'replayed': True}
         result = await service.refresh(self.db, 'biketrek', self.request)

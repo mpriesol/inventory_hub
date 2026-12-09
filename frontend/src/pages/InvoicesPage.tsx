@@ -103,7 +103,7 @@ export function InvoicesPage() {
   const [supplierResult, setSupplierResult] = useState<SupplierInvoiceDownloadResult | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
   const [shops, setShops] = useState<{ code: string; name: string }[]>([]);
-  const [sync, setSync] = useState({ shop: '', date_from: '', date_to: '' });
+  const [sync, setSync] = useState({ shop: '', date_from: '', date_to: '', invoice_number: '' });
   const [syncResult, setSyncResult] = useState<ShopInvoiceSyncResult | null>(null);
   const [syncUncertain, setSyncUncertain] = useState(false);
   const [retryAt, setRetryAt] = useState(0);
@@ -178,7 +178,7 @@ export function InvoicesPage() {
     if (working || !sync.shop || !sync.date_from || !sync.date_to) return;
     setWorking(true); setError(''); setSyncUncertain(false);
     try {
-      const value = await syncShopInvoiceArchive(sync.shop, { date_from: sync.date_from, date_to: sync.date_to, ...(continuation && syncResult?.next ? syncResult.next : { page: 1, offset: 0 }) });
+      const value = await syncShopInvoiceArchive(sync.shop, { date_from: sync.date_from, date_to: sync.date_to, ...(sync.invoice_number.trim() ? { invoice_number: sync.invoice_number.trim() } : {}), ...(continuation && syncResult?.next ? syncResult.next : { page: 1, offset: 0 }) });
       setSyncResult(value); setRetryAt(value.retry_after ? Date.now() + value.retry_after * 1000 : 0); setNow(Date.now()); setRefresh(value => value + 1);
     } catch (reason) {
       setSyncUncertain(true);
@@ -232,7 +232,7 @@ export function InvoicesPage() {
     </button>{applied.direction === 'purchase' && <button type="button" className="quiet" data-testid="invoice-calendar-toggle" aria-expanded={showCalendar} aria-controls="invoice-due-planning" onClick={() => setShowCalendar(value => !value)}>
       {t(showCalendar ? 'invoiceCalendar.hide' : 'invoiceCalendar.show')}{showCalendar ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
     </button>}{applied.direction === 'purchase' && <button type="button" aria-expanded={showCompleteness} onClick={() => setShowCompleteness(value => !value)}>{t('invoiceArchive.completeness.title')}</button>}</div>
-    {applied.direction === 'purchase' && showCompleteness && <InvoiceCompleteness key={access} from={applied.date_from} to={applied.date_to} />}
+    {applied.direction === 'purchase' && showCompleteness && <InvoiceCompleteness key={access} suppliers={suppliers} initialSupplier={applied.supplier_code} onSaved={() => setRefresh(v => v + 1)} from={applied.date_from} to={applied.date_to} />}
     {applied.direction === 'sale' && (!hubUser() || hubUser()?.role === 'admin') &&
       <Link className="primary" data-testid="atomer-billing-open" to="/xtrek/billing">{t('salesBilling.title')}</Link>}
     {error && <div role="alert" className="notice error" data-testid="invoice-error">{error}</div>}
@@ -262,6 +262,7 @@ export function InvoicesPage() {
     {syncOpen && <section className="panel"><h2>{t('invoiceArchive.syncShop')}</h2><p className="muted small">{t('invoiceArchive.syncHelp')}</p>
       <fieldset disabled={working}><div className="fields" style={{ marginTop: '.9rem' }}>
         <label>{t('invoiceArchive.shop')}<select data-testid="sync-shop" value={sync.shop} onChange={event => { setSync({ ...sync, shop: event.target.value }); setSyncResult(null); }}><option value="">{t('invoiceArchive.chooseShop')}</option>{shops.map(shop => <option key={shop.code} value={shop.code}>{shop.name}</option>)}</select></label>
+        <label>{t('invoiceArchive.optionalSyncNumber')}<input maxLength={100} value={sync.invoice_number} onChange={event => { setSync({ ...sync, invoice_number: event.target.value }); setSyncResult(null); }} /></label>
         {(['date_from', 'date_to'] as const).map(key => <label key={key}>{t(`invoiceArchive.${key}`)}<input data-testid={`sync-${key}`} type="date" value={sync[key]} onChange={event => { setSync({ ...sync, [key]: event.target.value }); setSyncResult(null); }} /></label>)}
       </div><footer><button onClick={() => setSyncOpen(false)}>{t('common.close')}</button><button className="primary" data-testid="invoice-sync-start" disabled={!sync.shop || !sync.date_from || !sync.date_to || sync.date_to < sync.date_from} onClick={() => syncBatch()}>{t('invoiceArchive.syncStart')}</button></footer></fieldset>
       {syncUncertain && <p className="notice warning">{t('invoiceArchive.syncUncertain')}</p>}
@@ -318,13 +319,14 @@ export function InvoicesPage() {
       </tr></thead><tbody>
         {loading ? <tr><td colSpan={10} className="empty" role="status">{t('common.loading')}</td></tr> : !rows.length ? <tr><td colSpan={10} className="empty"><FileText size={22} style={{ display: 'inline', marginRight: '.5rem' }} />{t('invoiceArchive.empty')}</td></tr> : rows.map(invoice => <tr key={invoice.id} data-testid={`invoice-row-${invoice.id}`}>
           <td><input type="checkbox" disabled={working} aria-label={t('invoiceArchive.selectInvoice', { number: invoiceTitle(invoice) })} checked={selected.has(invoice.id)} onChange={event => setSelected(old => { const next = new Set(old); event.target.checked ? next.add(invoice.id) : next.delete(invoice.id); return next; })} /></td>
-          <td><Link to={`/invoices/${invoice.id}`}>{invoiceTitle(invoice)}</Link><span className="secondary file-name">{invoice.original_filename}</span>{invoice.document_type && invoice.document_type !== 'invoice' && <span className="badge">{t(`invoiceArchive.documentType.${invoice.document_type}`, { defaultValue: invoice.document_type })}</span>}{invoice.archived_at && <span className="badge">{t('invoiceArchive.processing.archived')}</span>}</td>
+          <td><Link to={`/invoices/${invoice.id}`}>{invoiceTitle(invoice)}</Link><span className="secondary file-name">{invoice.original_filename}</span>{invoice.document_type && invoice.document_type !== 'invoice' && <span className={invoice.document_type === 'credit_note' ? 'badge credit-note' : 'badge'}>{t(`invoiceArchive.documentType.${invoice.document_type}`, { defaultValue: invoice.document_type })}</span>}{invoice.archived_at && <span className="badge">{t('invoiceArchive.processing.archived')}</span>}</td>
           <td>{invoice.supplier_name || invoice.shop_name || invoice.shop_code || '—'}{invoice.customer_name && <span className="secondary">{invoice.customer_name}</span>}</td>
           <td>{invoiceDate(invoice.invoice_date, i18n.language)}</td><td>{invoiceDate(invoice.due_date, i18n.language)}</td>
           <td className="amount">{invoiceMoney(invoice.finance ? invoice.finance.gross_amount : invoice.total_with_vat ?? invoice.total_amount, invoice.currency, i18n.language)}</td>
           <td className="amount">{invoiceMoney(invoice.finance?.outstanding_amount, invoice.currency, i18n.language)}</td>
           <td><InvoicePaymentBadge invoice={invoice} /></td>{applied.direction === 'purchase' && <td><span className="badge">{t(`invoiceArchive.receivingStatus.${invoice.processing_status === 'processed_without_stock' ? 'processed_without_stock' : invoice.receiving_status}`, { defaultValue: invoice.receiving_status })}</span></td>}
-          <td><button className="quiet" disabled={working} data-testid={`invoice-download-${invoice.id}`} aria-label={t('invoiceArchive.downloadInvoice', { number: invoiceTitle(invoice) })} onClick={() => download(invoice.id)}><Download size={15} /></button></td>
+          <td>{invoice.direction === 'purchase' && <span className={`badge ${!invoice.original_filename ? 'header-only' : ''}`}>{t(`invoiceArchive.completeness.${!invoice.original_filename ? 'headerOnly' : invoice.is_parsed && invoice.items_count > 0 ? 'withLines' : 'originalOnly'}`)}</span>}
+          <button className="quiet" disabled={working || !invoice.original_filename} data-testid={`invoice-download-${invoice.id}`} aria-label={t('invoiceArchive.downloadInvoice', { number: invoiceTitle(invoice) })} onClick={() => download(invoice.id)}><Download size={15} /></button></td>
         </tr>)}
       </tbody></table></div>
       <footer><span className="muted small">{t('invoiceArchive.pagination', { page, pages: Math.max(1, data?.total_pages || 1) })}</span><div className="actions"><button data-testid="invoice-prev" aria-label={t('invoiceArchive.previousPage')} disabled={loading || working || page <= 1} onClick={() => apply(applied, page - 1)}><ChevronLeft size={17} /></button><button data-testid="invoice-next" aria-label={t('invoiceArchive.nextPage')} disabled={loading || working || page >= (data?.total_pages || 1)} onClick={() => apply(applied, page + 1)}><ChevronRight size={17} /></button></div></footer>

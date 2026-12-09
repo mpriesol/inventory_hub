@@ -152,6 +152,8 @@ async def refresh(db, shop_code, request, *, actor='operator'):
     if request.page_token is not None and request.page_token != page['page_token']:
         raise source.SourceError('invoice_source_page_changed', 409)
     rows = page['invoices']
+    if request.invoice_number is not None:
+        rows = [row for row in rows if row['invoice_number'] == request.invoice_number]
     if request.offset > len(rows) or request.offset and request.offset == len(rows):
         raise source.SourceError('invoice_sync_offset_invalid', 422)
     result = {'imported': 0, 'unchanged': 0, 'failed': 0, 'items': [], 'next': None,
@@ -194,6 +196,6 @@ async def refresh(db, shop_code, request, *, actor='operator'):
         result['items'].append({'invoice_number': number, 'status': status, 'id': saved['id']})
     if end < len(rows):
         result['next'] = {'page': request.page, 'offset': end, 'page_token': page['page_token']}
-    elif request.page < page['pages']:
+    elif request.page < page['pages'] and (request.invoice_number is None or not rows):
         result['next'] = {'page': request.page + 1, 'offset': 0, 'page_token': None}
     return result

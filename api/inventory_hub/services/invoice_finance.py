@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
 import json
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 from sqlalchemy import text
@@ -70,6 +70,13 @@ class PaymentRequest(BaseModel):
         if value.tzinfo is None:
             raise ValueError("Supply the payment time with its timezone")
         return value
+
+
+class OffsetRequest(PaymentRequest):
+    credit_id: StrictInt = Field(gt=0)
+    credit_revision: StrictInt = Field(ge=0)
+    kind: Literal["payment"] = "payment"
+    method: None = None
 
 
 class ReversalRequest(BaseModel):
@@ -170,6 +177,7 @@ def snapshot(row, payments=(), *, today=None):
         "issues": issues,
         "payments": [{"id": item["id"], "kind": item["kind"], "amount": money(item["amount"]),
             "currency": item["currency"], "paid_at": item["paid_at"].isoformat() if item["paid_at"] else None,
+            "offset_invoice_id": item.get("offset_invoice_id"),
             "note": item["note"], "method": item.get("method"), "actor": item["actor"], "reverses_payment_id": item["reverses_payment_id"],
             "reversed_by_id": reversed_by.get(item["id"]), "created_at": item["created_at"].isoformat()}
             for item in payments],
@@ -232,10 +240,60 @@ async def operation_result(db, invoice_id, request_id):
     return operation["result"]
 
 
-async def apply_payment(db, invoice_id, request, *, actor, reverses_payment_id=None):
-    """Serialize with metadata/source edits; replay is checked before revision."""
-    payload_hash = sha256(json.dumps({"invoice_id": invoice_id, "reverses_payment_id": reverses_payment_id,
+def payment_hash(invoice_id, request, reverses_payment_id):
+    return sha256(json.dumps({"invoice_id": invoice_id, "reverses_payment_id": reverses_payment_id,
         "request": request.model_dump(mode="json", exclude={"method"} if getattr(request, "method", None) is None else None)}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+async def apply_payment(db, invoice_id, request, *, actor, reverses_payment_id=None):
+    """Both legs of a credit offset, including a correction, share one transaction."""
+    counterpart_id = request.credit_id if isinstance(request, OffsetRequest) else None
+    counterpart_payment = None
+    if reverses_payment_id:
+        other = (await db.execute(text("""SELECT b.invoice_id,b.id FROM invoice_payments a
+            JOIN invoice_payments b ON b.offset_key=a.offset_key AND b.invoice_id=a.offset_invoice_id
+            WHERE a.invoice_id=:invoice AND a.id=:payment AND a.kind='payment'"""),
+            {"invoice":invoice_id, "payment":reverses_payment_id})).first()
+        if other:
+            counterpart_id, counterpart_payment = other
+    if counterpart_id is None:
+        return await _post_payment(db, invoice_id, request, actor=actor, reverses_payment_id=reverses_payment_id)
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"),
+                     {"key": int.from_bytes(request.request_id.bytes[:8], "big", signed=True)})
+    saved = (await db.execute(text("SELECT payload_hash,result FROM invoice_payment_operations WHERE request_id=:id"),
+                              {"id":request.request_id})).mappings().first()
+    if saved:
+        if saved["payload_hash"] != payment_hash(invoice_id, request, reverses_payment_id):
+            raise FinanceError("invoice_payment_request_conflict")
+        return saved["result"]
+    documents = (await db.execute(text("""SELECT * FROM uploaded_invoices
+        WHERE id=ANY(CAST(:ids AS bigint[])) ORDER BY id FOR UPDATE"""),
+        {"ids":[invoice_id,counterpart_id]})).mappings().all()
+    by_id = {row["id"]:row for row in documents}
+    if len(by_id) != 2:
+        raise FinanceError("invoice_offset_invalid")
+    current, other = by_id[invoice_id], by_id[counterpart_id]
+    if (current["direction"] != "purchase" or other["direction"] != "purchase"
+            or not current["supplier_id"] or current["supplier_id"] != other["supplier_id"]
+            or current["issuer_key"] != other["issuer_key"] or current["currency"] != other["currency"]
+            or {current["document_type"],other["document_type"]} != {"invoice","credit_note"}):
+        raise FinanceError("invoice_offset_invalid")
+    other_id = uuid5(request.request_id, "counterpart")
+    if counterpart_payment is None:
+        if current["document_type"] != "invoice" or any(row["payment_needs_review"] for row in documents):
+            raise FinanceError("invoice_offset_invalid")
+        other_request = PaymentRequest(request_id=other_id, expected_revision=request.credit_revision,
+            kind="payment", amount=request.amount, paid_at=request.paid_at, note=request.note)
+    else:
+        other_request = ReversalRequest(request_id=other_id, expected_revision=other["payment_revision"], note=request.note)
+    await _post_payment(db, counterpart_id, other_request, actor=actor, reverses_payment_id=counterpart_payment,
+                        offset_key=request.request_id, offset_invoice_id=invoice_id)
+    return await _post_payment(db, invoice_id, request, actor=actor, reverses_payment_id=reverses_payment_id,
+                               offset_key=request.request_id, offset_invoice_id=counterpart_id)
+
+
+async def _post_payment(db, invoice_id, request, *, actor, reverses_payment_id=None, offset_key=None, offset_invoice_id=None):
+    payload_hash = payment_hash(invoice_id, request, reverses_payment_id)
     # The UUID lock also serializes accidental reuse against another invoice.
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"),
                      {"key": int.from_bytes(request.request_id.bytes[:8], "big", signed=True)})
@@ -296,7 +354,11 @@ async def apply_payment(db, invoice_id, request, *, actor, reverses_payment_id=N
         await db.execute(insert_sql, {"id": invoice_id, "kind": "opening", "amount": opening, "currency": currency,
             "paid_at": row.get("source_paid_at") or row.get("paid_at"), "note": "Opening paid balance confirmed before first manual settlement",
             "actor": actor, "reverses_payment_id": None, "method": None})
-    await db.execute(insert_sql, {"id": invoice_id, "kind": kind, "amount": delta, "currency": currency,
+    if offset_key is not None:
+        insert_sql = text("""INSERT INTO invoice_payments(invoice_id,kind,amount,currency,paid_at,note,actor,
+            reverses_payment_id,method,offset_key,offset_invoice_id)
+            VALUES(:id,:kind,:amount,:currency,:paid_at,:note,:actor,:reverses_payment_id,:method,:offset_key,:other)""")
+    await db.execute(insert_sql, {"offset_key":offset_key, "other":offset_invoice_id, "id": invoice_id, "kind": kind, "amount": delta, "currency": currency,
         "paid_at": paid_at, "note": request.note, "actor": actor, "reverses_payment_id": reverses_payment_id,
         "method": getattr(request, "method", None)})
     row["payment_revision"] += 1
@@ -413,3 +475,18 @@ def summarize(rows, *, today=None):
         "totals_by_currency": groups,
         "monthly": sorted(by_month.values(), key=lambda item: (item["month"], item["currency"] or "")),
         "aging": sorted(by_age.values(), key=lambda item: (item["bucket"], item["currency"] or ""))}
+
+async def offset_candidates(db, invoice_id):
+    rows = (await db.execute(text("""SELECT cr.* FROM uploaded_invoices inv JOIN uploaded_invoices cr ON
+        cr.direction='purchase' AND cr.document_type='credit_note' AND cr.archived_at IS NULL
+        AND cr.supplier_id=inv.supplier_id AND cr.currency=inv.currency
+        AND cr.issuer_key IS NOT DISTINCT FROM inv.issuer_key
+        WHERE inv.id=:id AND inv.direction='purchase' AND inv.document_type='invoice'
+        AND inv.archived_at IS NULL ORDER BY cr.invoice_date DESC NULLS LAST, cr.id"""), {"id":invoice_id})).mappings()
+    result = []
+    for row in rows:
+        state = await detail(db,row)
+        if state["status"] in ("partial","unpaid") and Decimal(state["outstanding_amount"] or 0) < 0:
+            result.append({"id":row["id"], "number":row["invoice_number"], "revision":row["payment_revision"],
+                           "available":money(-Decimal(state["outstanding_amount"]))})
+    return result
