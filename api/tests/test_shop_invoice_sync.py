@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 from pydantic import ValidationError
 
+from inventory_hub.adapters import upgates_issued_invoice as printed
 from inventory_hub.invoice_archive_types import ArchiveMetadata, ArchiveLine
 from inventory_hub.services import invoice_archive, shop_invoice_sync as service
 from inventory_hub.shop_invoice_types import ShopInvoiceSyncRequest
@@ -116,6 +117,37 @@ class ShopInvoiceSyncTests(unittest.IsolatedAsyncioTestCase):
         self.download.assert_awaited_once_with('biketrek', 'B', 'f' * 64)
         self.assertEqual((result['imported'], result['next']), (1, None))
         self.assertEqual(self.ingest.await_args.kwargs['source_key'], 'B')
+
+    async def test_unrepresentable_price_uses_same_issued_pdf_and_preserves_exact_source(self):
+        item = document()['items'][0]
+        item.update(name='Test item', unit='ks', quantity='1', price_per_unit_without_vat='1.6260162601626016')
+        raw = document(currency_id='EUR', total_without_vat='1.6260162601626016',
+                       total_with_vat='2.00', total_rest='0.00', paid_yn=True, items=[item])
+        body = """Faktúra INV-1
+Dátum vystavenia: 22.10.2026
+Dátum splatnosti: 05.11.2026
+Položka  Množstvo  Jedn. cena  DPH  Cena (bez DPH)  Cena s DPH
+Test item  1 ks  1,63 €  23 %  1,63 €  2,00 €
+Celková cena:  2,00 €
+Celkom  1,63 €  0,37 €  2,00 €
+generované spoločnosťou Upgates®"""
+        self.page.update(invoices=[raw])
+        with patch.object(printed, 'extract_text', return_value=body):
+            result = await service.refresh(self.db, 'biketrek', self.request)
+            self.assertEqual((result['imported'], result['failed']), (1, 0))
+            with self.assertRaises(service.source.SourceError):
+                service.normalize_printed({**raw, 'total_with_vat':'3.00'}, self.pdf)
+            with self.assertRaises(service.source.SourceError):
+                service.normalize_printed({**raw, 'invoice_number':'WRONG'}, self.pdf)
+        kwargs = self.ingest.await_args.kwargs
+        self.assertEqual(kwargs['source_data'], raw)
+        self.assertEqual(kwargs['files'][0]['content'], self.pdf)
+        self.assertEqual(kwargs['source_fingerprint'], service.source_fingerprint(raw))
+        self.assertEqual(kwargs['metadata']['source_paid_amount'], '2.00')
+        self.assertEqual(kwargs['lines'][0]['unit_price'], '1.63')
+        self.assertEqual(kwargs['lines'][0]['supplier_sku'], item['code'])
+        ArchiveMetadata.model_validate(kwargs['metadata'])
+        ArchiveLine.model_validate(kwargs['lines'][0])
 
     async def test_repeat_uses_existing_archive_result(self):
         self.ingest.return_value = {'id': 12, 'replayed': True}
