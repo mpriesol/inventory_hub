@@ -6123,7 +6123,7 @@
     "isdocAccepted": "ISDOC attached to the invoice.",
     "completeness": {
       "title": "Check and add invoices",
-      "help": "Select a supplier and compare the list with the archive. Review text extracted from screenshots first. Registration requires a document number, issue and due dates, gross amount and currency.",
+      "help": "Select a supplier and compare the list with the archive. Review text extracted from screenshots first. A document number and issue date are enough to register. You can add the due date and gross amount later. Include the currency with an amount.",
       "file": "Checklist",
       "preview": "Preview rows",
       "compare": "Compare with Hub",

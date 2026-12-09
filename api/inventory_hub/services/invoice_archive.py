@@ -169,13 +169,16 @@ async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=
         return None
     if len(rows) == 1 and (rows[0]['source_data'] or {}).get('register_only'):
         row = rows[0]
+        original_gross = header.total_with_vat
+        if original_gross is not None and header.document_type == 'credit_note':
+            original_gross = -abs(original_gross)
         if (row['archived_at'] or not any(f['role'] == 'original' for f in files)
                 or row['invoice_number'].casefold() != (header.invoice_number or '').casefold()
                 or row['document_type'] != header.document_type
-                or row['currency'] != header.currency or row['invoice_date'] != header.invoice_date
-                or header.total_with_vat is None or row['total_with_vat'] != (
-                    -abs(header.total_with_vat) if header.document_type == 'credit_note' else header.total_with_vat)
-                or (header.due_date and row['due_date'] != header.due_date)):
+                or row['invoice_date'] != header.invoice_date
+                or (row['currency'] is not None and row['currency'] != header.currency)
+                or (row['total_with_vat'] is not None and row['total_with_vat'] != original_gross)
+                or (header.due_date and row['due_date'] and row['due_date'] != header.due_date)):
             raise InvoiceArchiveError('invoice_source_changed')
         return row
     incoming = {item['sha256'] for item in files}

@@ -103,6 +103,31 @@ class InvoiceFinanceDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual((await self.current(iid))["outstanding_amount"],"70.00")
         await self.assert_no_inventory_effects()
 
+    async def test_date_only_register_preserves_unknowns_and_adopts_original(self):
+        rows = invoice_completeness.parse("table.csv", b"Number;Issue date;Type\nD-1;2026-01-03;dobropis", "archive-fixture")
+        request = invoice_completeness.ChecklistRequest(date_from=date(2026,1,1), date_to=date(2026,1,31),
+                                                       supplier_code="archive-fixture", rows=rows["rows"])
+        row = request.rows[0]
+        self.assertEqual(invoice_completeness.header_issue(row.model_copy(update={"paid":"0"})), "incomplete")
+        self.assertEqual(invoice_completeness.header_issue(row.model_copy(update={"amount":"15"})), "incomplete")
+        async with self.sessions() as db:
+            report = await invoice_completeness.register_missing(db, request, "fixture")
+            iid = report["created"][0]["invoice_id"]
+            await db.commit()
+            replay = await invoice_completeness.register_missing(db, request, "fixture")
+            self.assertEqual([r["invoice_id"] for r in replay["found"]], [iid])
+            initial = (await db.execute(text("SELECT currency,due_date,total_with_vat,source_paid_amount FROM uploaded_invoices WHERE id=:id"), {"id":iid})).one()
+            self.assertEqual(tuple(initial), (None, None, None, None))
+            promoted = await archive.ingest_invoice(db, direction="purchase", supplier_id=self.supplier_id,
+                source_kind="upload", source_key="dated-original", metadata={"invoice_number":"D-1",
+                "invoice_date":"2026-01-03", "due_date":"2026-01-20", "currency":"EUR",
+                "document_type":"credit_note", "total_with_vat":"-15"},
+                files=[{"filename":"fixture.pdf","content":b"%PDF-example"}])
+            self.assertEqual(promoted["id"], iid)
+            await db.commit()
+        self.assertEqual((await self.current(iid))["gross_amount"], "-15.00")
+        await self.assert_no_inventory_effects()
+
     async def current(self, invoice_id):
         async with self.sessions() as db:
             row = (await db.execute(text("SELECT * FROM uploaded_invoices WHERE id=:id"),
