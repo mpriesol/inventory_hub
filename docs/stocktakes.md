@@ -8,19 +8,25 @@ V hlavnom menu otvorte **Inventúra**. Hub otvorí prebiehajúce počítanie. Ak
 - **Kontrolná – kategória** zobrazí karty kategórie. Začatie zahrnie celú zvolenú kategóriu vrátane kariet na ďalších stranách náhľadu.
 - **Celý sklad** zachytí všetky fyzické karty so začatou evidenciou v zvolenom sklade. Pri počítaní možno pridať aj neočakávaný nález. Riadky s potvrdenou nulou sa zobrazia pri vyhľadaní alebo po započítaní.
 
-Náhľad je určený na čítanie. Tlačidlom **Začať** sa uloží rozsah a východiskové fyzické množstvá vrátane rezervovanej a karanténnej zásoby. Pri cielenej kontrole sa ihneď zobrazia aj vybrané karty s nulou alebo s nepotvrdeným stavom (**?**). Sken mimo tohto výberu Hub odmietne. Report porovnáva výlučne zaradené položky.
+Náhľad je určený na čítanie. Tlačidlom **Začať** sa uloží rozsah a východiskové fyzické množstvá vrátane rezervovanej a karanténnej zásoby. Pri cielenej kontrole sa ihneď zobrazia aj vybrané karty s nulou alebo s nepotvrdeným stavom (**?**). Známu kartu mimo výberu Hub odmietne. Neznámy EAN umožní zdokumentovať ako samostatný nález bez karty. Report porovnáva výlučne zaradené položky.
 
 ## Vyhľadanie a sken
 
 Pole **Vyhľadať položku** filtruje podľa slov v názve, SKU, ďalších evidovaných kódov a EAN vrátane alternatívnych EAN. Čítačka s klávesom Enter v ňom iba vyhľadáva. Pri zameraní tohto poľa sa zastaví aktívna kamera. V poli **EAN na započítanie** potvrďte kód klávesom Enter alebo tlačidlom **Pridať sken**. Každý nový sken cez toto pole alebo kameru pridá jednu skladovú jednotku. Viaceré jednoznačne spárované EAN tej istej karty sa sčítajú.
 
-Panel poslednej napípanej položky aj riadok v zozname zobrazujú spočítané a očakávané množstvo a stav. Zelená označuje zhodu, oranžová rozdiel alebo nález na posúdenie. **Upraviť** nastavuje konečné množstvo. Pri neznámom EAN v celkovom počítaní možno doplniť názov, výrobcu, veľkosť, farbu a poznámku.
+Panel poslednej napípanej položky aj riadok v zozname zobrazujú spočítané a očakávané množstvo a stav. Zelená označuje zhodu, oranžová rozdiel alebo nález na posúdenie. **Upraviť** nastavuje konečné množstvo. Kliknutie na názov otvorí spoločnú skladovú kartu s detailom pre správny sklad. Po jej zatvorení zostáva rozpracované počítanie, filter a miesto v zozname. Pri položke bez karty sa otvorí detail zaznamenaného nálezu.
+
+Pri každom neznámom EAN Hub započíta jeden kus a hneď otvorí formulár. Povinná je poznámka, voliteľné sú názov, výrobca, veľkosť a farba. **Uložiť nález a pokračovať** odblokuje ďalší sken obsluhy. Nevybavený nález prežije obnovenie stránky a opakovanie požiadavky zachová pôvodný počet. Ďalší operátor môže počítať súčasne alebo dokončiť opustený nález. Počítanie možno ukončiť po uložení všetkých poznámok. Každý sken a uložený popis zostávajú v denníku. Záznam nevytvorí novú skladovú kartu.
 
 ## Súhrn a rozpis
 
 Pripnutá horná lišta, filtrované výsledky a rozpis podľa značky či kategórie používajú napríklad **1 prod / 3 var / 8 ks**. Každá metrika ráta rôzne lokálne materské produkty, príslušné skladové varianty a množstvo. Karta bez rodiny predstavuje jeden produkt s jedným predajným variantom. Viaceré predajné kanály tej istej karty počet nezvyšujú. Pokladňové zoskupenie v e-shope neurčuje lokálnu rodinu. Neidentifikovaný nález má iba množstvo. Metre, páry a balenia majú vlastné jednotky. Na menšej obrazovke možno lištu posúvať vodorovne.
 
-**Obnoviť** znovu načíta uložený stav tej istej inventúry vrátane skenov kolegov. Zachová filtre a pôvodný referenčný stav. **Ukončiť inventúru** po potvrdení uzamkne počítanie a ponechá report dostupný na čítanie. Hub označí karty s pohybom od začiatku. Sklad sa upraví až samostatným prijatím schváleného náhľadu.
+**Obnoviť** znovu načíta uložený stav tej istej inventúry vrátane skenov kolegov. Zachová filtre a pôvodný referenčný stav. **Ukončiť počítanie** zastaví skenovanie a otvorí report. Hub označí karty s pohybom od začiatku. Obsluha má tri možnosti.
+
+- **Uložiť výsledky bez zmeny skladu** definitívne uzavrie inventúru ako report. Výsledky, denník, tlač a export sú dostupné z histórie.
+- **Pokračovať v počítaní** znovu otvorí tú istú inventúru. Zachová pôvodný referenčný stav a všetky zaznamenané počty. Predchádzajúce návrhy a schválenia tým stratia platnosť.
+- **Ukončiť a prijať rozdiely** otvorí náhľad skladových opráv. Zápis nastane až po druhom schválení.
 
 ## Uloženie a súbeh
 
@@ -40,7 +46,15 @@ Po ukončení možno vybrať zhody, chýbajúce množstvá, prebytky s kartou, n
 
 1. Ukončite počítanie a skontrolujte záverečný report. V kroku **Pripraviť náhľad zmien** rozhodnite, či výslovne potvrdzujete nulu aj pri nenapípaných položkách s kladnou evidenciou. Bez tohto výberu zostanú na riešenie. Karta bez potvrdenej zásoby môže dostať nulu iba na základe výslovného fyzického počtu.
 2. Náhľad uvádza každý zápis, východiskové a cieľové množstvo, rozdiel, jednotku, začiatok evidencie a výnimky. Zmena skladu po začatí, chýbajúca identita, prekročené rezervácie a karanténa alebo nevyriešený prechod na FIFO sa uvedú medzi výnimkami. Pri prírastku bez doloženej ceny ostane nákupná cena neznáma.
-3. Po kontrole zaškrtnite potvrdenie a zvoľte **Definitívne prijať inventúru**. Náhľad platí 30 minút. Predvolenú dvojkrokovú kontrolu môže vykonať tá istá obsluha. Ak pri príprave zvolíte druhého používateľa, prijatie musí potvrdiť iný osobný účet a ďalší náhľad túto požiadavku zachová.
-4. Existujúci mechanizmus skladových opráv zaúčtuje uvedené rozdiely jednou transakciou prostredníctvom nemenných pohybov a FIFO. Zmena dotknutého skladu od náhľadu zruší celý pokus a vyžiada nový náhľad. Potvrdenie toho istého prijatia sa dá bezpečne zopakovať. Výsledok určí, kto inventúru prijal, ktoré pohyby vznikli a čo zostalo bez zápisu. Výnimky možno po preverení riešiť samostatnou kontrolou.
+3. Prvý prihlásený používateľ skontroluje údaje, zaškrtne potvrdenie a zvolí **Schváliť zobrazené rozdiely**. Náhľad platí 30 minút. Druhý používateľ pod vlastným účtom otvorí rovnaký výsledok, skontroluje zmeny a potvrdí **Ukončiť a prijať rozdiely** aj upozornenie o prepísaní skladových množstiev. Príprava náhľadu sama nie je schválením.
+4. Hub v jednej transakcii zachytí zálohu, zaúčtuje rozdiely ako nemenné pohyby cez FIFO a uloží výsledok. Súbežná zmena dotknutého stavu zastaví celý zápis. Opakovanie už vykonaného potvrdenia vráti pôvodný výsledok. Obaja schvaľovatelia sú uvedení pri reporte.
 
-Migrácia 075 dopĺňa názov rodiny, doklad očakávania, poradie a množstvá udalostí a náhľady prijatia. Poradie predchádzajúcich skenov a ručných počtov sa doplní z uložených udalostí. Samotné nasadenie nezapisuje do zásob. [Skladové opravy a FIFO](stock-adjustments.md).
+## Záloha a obnova
+
+Pri každom novom prijatí je v histórii inventúry dostupná **Záloha pred prijatím**. Pre každú položku obsahuje množstvo pri začatí inventúry, evidované množstvo tesne pred zápisom a napočítaný výsledok. Zoznam možno stiahnuť ako CSV. Pri neoverenej zásobe zostáva hodnota neznáma. Ku každej menenej karte sa navyše uchováva stav evidencie, ocenenia, vrstiev FIFO a odkaz na pôvodný opravný pohyb.
+
+**Obnoviť stav pred prijatím inventúry** zobrazí dotknuté karty, množstvá po prijatí a cieľ obnovy. Prvý osobný účet schváli tento návrh. Druhý účet ho do 30 minút skontroluje a potvrdí. Hub skontroluje pohyby, zásobu, rezervácie a stav vrstiev pred celým zápisom aj pod zámkom každej karty. Pri následnom predaji, príjme alebo zmene ocenenia dotknutej karty zobrazí konflikt a ponechá všetky položky bez zmeny. Pohyb na inej karte obnovu neblokuje.
+
+Obnova zapisuje kompenzačné pohyby. Pri pôvodnom úbytku vráti do pôvodných vrstiev rovnaké množstvá s pôvodnými cenami a poradím FIFO. Pri pôvodnom prebytku odoberie vrstvu vytvorenú danou inventúrou. Karta, ktorej evidencia sa začala až prijatím, sa vráti do predchádzajúceho neovereného stavu, vrátane starého neovereného zostatku, ak existoval. Pôvodný report, záloha, prijatie aj obnova zostávajú dohľadateľné. Záloha sa vzťahuje na sklad v Hube a položky tejto inventúry. Pri starších prijatiach pred zavedením záloh sú v reporte dostupné pôvodné evidované množstvá; rozhranie jasne označí chýbajúcu úplnú zálohu.
+
+Migrácia 075 dopĺňa názov rodiny, doklad očakávania, poradie a množstvá udalostí a náhľady prijatia. Migrácia 076 dopĺňa povinné poznámky, uzavretie bez zápisu, schválenia, zálohy a záznamy obnovy. Nasadenie samo nezapisuje do zásob. [Skladové opravy a FIFO](stock-adjustments.md).

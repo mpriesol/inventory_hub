@@ -40,6 +40,10 @@ labelled as an inactive source without changing its mapping. The source can be
 inactive because of its supplier, supplier product, or link; the label does not
 claim which of those caused the state.
 
+The stocktake list, last scan and final report open this same card by Hub product ID
+with the stocktake warehouse selected. Closing it returns to the current count.
+An unidentified item instead opens its recorded find details.
+
 ### Desktop layout refinement (2026-11-11)
 
 The owner requested a larger desktop card with smaller stock totals and a

@@ -95,6 +95,7 @@ COPY infra/db-init/072_sales_invoice_replacements.sql /app/inventory_hub/migrati
 COPY infra/db-init/073_stocktakes.sql /app/inventory_hub/migrations/073_stocktakes.sql
 COPY infra/db-init/074_stocktake_scopes.sql /app/inventory_hub/migrations/074_stocktake_scopes.sql
 COPY infra/db-init/075_stocktake_review.sql /app/inventory_hub/migrations/075_stocktake_review.sql
+COPY infra/db-init/076_stocktake_recovery.sql /app/inventory_hub/migrations/076_stocktake_recovery.sql
 COPY api/pl_pdf_invoice_extractor.py /app/pl_pdf_invoice_extractor.py
 
 EXPOSE 8000
