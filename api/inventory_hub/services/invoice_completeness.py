@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pypdf import PdfReader
 from sqlalchemy import text
 
-from inventory_hub.services.invoice_archive import InvoiceArchiveError, ingest_invoice, lock_archive_owner
+from inventory_hub.services.invoice_archive import InvoiceArchiveError, ingest_invoice, lock_archive_owner, resolve_supplier
 from inventory_hub.services.invoice_finance import amount_value, gross_amount, money
 from inventory_hub.services.invoice_issuers import issuer_key
 
@@ -224,7 +224,7 @@ def parse(filename, content, supplier=""):
             candidate = columns_for(raw)
             if len(result) >= MAX_ROWS:
                 raise InvoiceArchiveError("invoice_checklist_too_many_rows", 422)
-            if "number" in candidate and ("issuer" in candidate or supplier and "amount" in candidate):
+            if "number" in candidate and ("issuer" in candidate or supplier and ("amount" in candidate or "invoice_date" in candidate)):
                 columns = candidate
                 continue
             # Northfinder PDF and OCR exports wrap the buyer name and column headings.
@@ -342,7 +342,11 @@ async def compare(db, request: ChecklistRequest):
 
 
 def header_issue(row):
-    if not (row.number.strip() and row.invoice_date and row.due_date and row.currency and row.amount is not None):
+    if not row.number.strip() or not row.invoice_date:
+        return "incomplete"
+    if row.amount is None:
+        return "incomplete" if row.paid is not None or row.outstanding is not None else None
+    if not row.currency:
         return "incomplete"
     total = amount_value(row.amount)
     if row.document_type == "invoice" and total < 0:
@@ -360,11 +364,10 @@ def header_issue(row):
 
 
 async def register_missing(db, request, actor):
-    supplier = (await db.execute(text("SELECT id,code,name FROM suppliers WHERE code=:code"),
-                                 {"code": request.supplier_code})).mappings().first()
-    if not supplier:
+    if not request.supplier_code:
         raise InvoiceArchiveError("invoice_owner_missing", 422)
-    await lock_archive_owner(db, "purchase", supplier["id"])
+    supplier = await resolve_supplier(db, request.supplier_code)
+    await lock_archive_owner(db, "purchase", supplier.id)
     report = await compare(db, request)
     report["created"] = []
     pending = report["missing"]
@@ -372,20 +375,20 @@ async def register_missing(db, request, actor):
     for raw in pending:
         row = ChecklistRow.model_validate({k:v for k,v in raw.items() if k != "invoice_id"})
         issue = header_issue(row)
-        if issuer_key(row.issuer) not in {issuer_key(supplier[k]) for k in ("name","code")}:
+        if issuer_key(row.issuer) not in {issuer_key(supplier.name), issuer_key(supplier.code)}:
             issue = "issuer"
         if issue:
             report["review"].append({**raw, "issue":issue})
             continue
-        total = amount_value(row.amount)
-        if row.document_type == "credit_note":
+        total = amount_value(row.amount) if row.amount is not None else None
+        if total is not None and row.document_type == "credit_note":
             total = -abs(total)
         paid = row.paid
         if paid is None and row.outstanding is not None:
             paid = money(total - amount_value(row.outstanding))
         header = dict(invoice_number=row.number.strip(), invoice_date=row.invoice_date, due_date=row.due_date,
                       document_type=row.document_type, currency=row.currency, total_with_vat=total, source_paid_amount=paid)
-        saved = await ingest_invoice(db, direction="purchase", supplier_id=supplier["id"], source_kind="upload",
+        saved = await ingest_invoice(db, direction="purchase", supplier_id=supplier.id, source_kind="upload",
             source_key="register:" + invoice_number_key(row.number), metadata=header, actor=actor,
             source_data={"register_only":True, "entered_by":actor})
         report["created"].append({**raw, "invoice_id": saved["id"]})

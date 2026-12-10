@@ -6124,7 +6124,7 @@
     "isdocAccepted": "ISDOC pripojený k faktúre.",
     "completeness": {
       "title": "Kontrola a doplnenie faktúr",
-      "help": "Vyber dodávateľa a porovnaj zoznam s evidenciou. Pri snímke najprv skontroluj rozpoznaný text. Na zápis treba číslo dokladu, dátumy, sumu s DPH a menu.",
+      "help": "Vyber dodávateľa a porovnaj zoznam s evidenciou. Pri snímke najprv skontroluj rozpoznaný text. Na zápis stačí číslo dokladu a dátum vystavenia. Splatnosť a sumu môžeš doplniť neskôr. Pri sume uveď aj menu.",
       "file": "Kontrolný zoznam",
       "preview": "Náhľad riadkov",
       "compare": "Porovnať s Hubom",
