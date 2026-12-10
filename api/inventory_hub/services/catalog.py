@@ -32,6 +32,7 @@ from inventory_hub.adapters.bike_brothers_catalog import parse_catalog as parse_
 from inventory_hub.adapters.zookee_catalog import parse_catalog as parse_zookee
 from inventory_hub.adapters.husky_catalog import parse_catalog as parse_husky
 from inventory_hub.adapters.ariga_catalog import parse_catalog as parse_ariga
+from inventory_hub.adapters.gramino_catalog import parse_catalog as parse_gramino
 from inventory_hub.adapters.lasting_catalog import parse_catalog as parse_lasting
 from inventory_hub.catalog_types import CatalogDisplayProduct, CatalogPage, CatalogProduct, CatalogRow, CatalogSelection
 from inventory_hub.db_models import FeedRunStatus, Product, Shop, Supplier, SupplierFeed, SupplierFeedItemRaw, SupplierFeedRun, SupplierProduct
@@ -49,7 +50,7 @@ class CatalogError(Exception):
 PARSERS = {"paul-lange": parse_catalog, "northfinder": parse_northfinder, "sloger": parse_sloger,
            "sk-profi-bike": parse_sk_profi_bike, "schindler": parse_schindler, "cyklo-zitny": parse_cyklo_zitny,
            "silvini": parse_silvini, "bike-brothers": parse_bike_brothers, "zookee": parse_zookee,
-           "husky": parse_husky, "ariga": parse_ariga, "lasting": parse_lasting}
+           "husky": parse_husky, "ariga": parse_ariga, "lasting": parse_lasting, "gramino": parse_gramino}
 
 
 def folded(value: str) -> str:

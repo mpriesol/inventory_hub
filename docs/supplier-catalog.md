@@ -24,6 +24,12 @@ Catalog rows and detail show **SKU Hubu** only when current database evidence un
 
 Husky uses a combined catalog/stock XML and optional B2B snapshot through the existing supplier worker. Product content and images come from the feed; public XML stock flags are retained as raw evidence only and never count as wholesale availability. Without verified B2B evidence, supplier stock remains unknown, including for legacy public-only snapshots. Its refresh button queues the same job used by the configurable daily schedule; see [Husky](husky.md).
 
+## Gramino (DexShell)
+
+Use **Stiahnuť feed** on the Gramino catalog to refresh the configured private `products` source. The native `data/post` parser also supports the saved feed mapping. Variable-product headers identify families. Only child SKUs and standalone SKUs become catalog items. Parent IDs, colour, size, gallery, EAN and supplier quantities are preserved. Missing quantities remain unknown. A duplicate SKU or a broken parent reference in the supplier XML fails the refresh and preserves the previous catalog. The original sellable-row XML is retained with the interpreted fields.
+
+The partner XML is priced in CZK. Leave all amount bindings empty. EUR recommended retail and purchase prices come from the Slovak B2B or the active EUR price list. Refreshing this catalog does not enable a schedule, create physical inventory or publish to a shop.
+
 ## API
 
 Shop settings use a per-shop, connection-scoped filesystem cache for up to 15 minutes. `GET /api/shops/{shop}/import/options?refresh=true` bypasses it; responses include `cache.checked_at`, `expires_at`, `from_cache` and `max_age_seconds`. The catalog shows these times and provides a refresh action. Execution always revalidates settings directly before writes, including VAT mode and the validation field.

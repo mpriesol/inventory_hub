@@ -556,6 +556,8 @@ def parse_mapped(path, supplier, cfg, feed_key, definition, revision, native_par
 
 
 def native_record_paths(parser):
+    if parser.__module__.endswith("gramino_catalog"):
+        return ["data/post"]
     if parser.__module__.endswith("cyklo_zitny_catalog"):
         return ["export/items/item"]
     if parser.__module__.endswith("paul_lange_catalog"):
