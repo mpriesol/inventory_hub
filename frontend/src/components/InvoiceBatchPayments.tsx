@@ -61,6 +61,7 @@ export function InvoiceBatchPayments({ selected, disabled, onApplied }: {
     } finally { sending.current = false; setBusy(false); }
   }
 
+  if (!selected.length && !scope.length && !pending && !result && !error) return null;
   return <div className="invoice-batch-payments">
     <button type="button" data-testid="invoice-batch-payment-open" disabled={disabled || !!pending || !!scope.length || !selected.length}
       onClick={() => { setScope([...selected]); setPaidDate(todayDate()); setMethod(''); setError(''); setResult(null); }}>{t('invoiceArchive.batchPayment.action')}</button>

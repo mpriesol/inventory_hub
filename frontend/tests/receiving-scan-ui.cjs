@@ -104,8 +104,8 @@ global.fetch = async (path, options = {}) => {
   if (path.endsWith('/finalize')) {
     const body = JSON.parse(options.body); finalizations.push({ ...body, received });
     if (received < 20) assert.equal(body.force, true, 'Incomplete receipt requires explicit forced closure');
-    sessionStatus = 'completed';
-    return response({ success: true, invoice_no: 'test-invoice', session_id: 'session-A', completed_at: '2026-09-24T10:00:00Z',
+    sessionStatus = body.open_remainder && Object.keys(body.open_remainder).length ? 'in_progress' : 'completed';
+    return response({ open_remainder: sessionStatus === 'in_progress' ? body.open_remainder : undefined, success: true, invoice_no: 'test-invoice', session_id: 'session-A', completed_at: '2026-09-24T10:00:00Z',
       stats: { total_lines: 1, received_complete: received >= 20 ? 1 : 0, received_partial: received > 0 && received < 20 ? 1 : 0, received_overage: 0, not_received: received === 0 ? 1 : 0, total_scans: received, unexpected_scans: 0 },
       total_ordered: 20, total_received: received, received_items_count: received > 0 ? 1 : 0, message: 'Completed' });
   }
@@ -422,6 +422,20 @@ async function mountReceipt(status = 'in_progress') {
   beforeExit = calls.length;
   await act(async () => { find('receiving-back').click(); await tick(); });
   assert(find('receiving-list')); assert.equal(calls.length, beforeExit, 'Reopening after finalization does not require another finalize or pause call');
+
+  received = 2;
+  await mountReceipt();
+  await act(async () => { find('receiving-finalize').click(); await tick(); });
+  await act(async () => { find('receiving-split').click(); await tick(); });
+  await act(async () => {
+    const field = find('receiving-direct-41');
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(field, '3');
+    field.dispatchEvent(new dom.window.Event('input', { bubbles: true })); await tick();
+  });
+  await act(async () => { find('receiving-finalize-incomplete').click(); await tick(); });
+  assert.deepEqual(finalizations.at(-1), { force: true, expected_posting_revision: 0, received: 2,
+    direct_to_orders: {'41': '3'}, open_remainder: {'41': '15'} });
+  assert(!find('receiving-finalize'), 'Later partial deliveries use the batch workflow');
 
   // Historical invoices can close with fewer or zero received pieces. Merely
   // opening/cancelling confirmation must not accept the missing quantities.

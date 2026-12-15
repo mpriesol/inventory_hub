@@ -187,6 +187,7 @@ class AcceptAllRequest(BaseModel):
 class FinalizeRequest(BaseModel):
     # Explicit, reviewed outstanding quantities delivered straight to orders.
     direct_to_orders: dict[int, Decimal] = Field(default_factory=dict)
+    open_remainder: dict[int, Decimal] = Field(default_factory=dict)
     force: bool = False
     expected_posting_revision: Optional[int] = Field(default=None, ge=0)
 
@@ -813,7 +814,8 @@ async def get_session_summary(
         "posting_revision": receiving_operations.posting_revision(session),
         "archived": receiving_operations.archived(session),
         "reversed": bool((session.session_data or {}).get("receiving_reversed")),
-        "direct_to_orders": ((session.session_data or {}).get("finalize_result") or {}).get("direct_to_orders", {}),
+        "direct_to_orders": receiving_operations.direct_quantities(session),
+        "mixed_continuation": bool((session.session_data or {}).get("mixed_receiving")) and session.status != ReceivingStatus.completed,
         "last_operation": (session.session_data or {}).get("receiving_last_operation"),
         "lines": await _line_dicts(db, session.supplier_id, _lines_sorted(session), prefix),
         "summary": _summary_counts(session, unexpected),
@@ -988,7 +990,15 @@ async def finalize_session(
         raise HTTPException(409, detail={"code": "receiving_posting_revision_changed"})
     if receiving_operations.archived(session):
         raise HTTPException(409, detail={"code": "receiving_archived"})
+    split = (session.session_data or {}).get("receipt_split")
+    if split and (request.open_remainder or request.direct_to_orders):
+        for name in ("open_remainder", "direct_to_orders"):
+            if getattr(request, name) != {int(k): Decimal(v) for k, v in split[name].items()}:
+                raise HTTPException(409, detail={"code": "receiving_direct_changed"})
+        return split["result"]
     if session.status == ReceivingStatus.completed:
+        if request.open_remainder:
+            raise HTTPException(409, detail={"code": "receiving_direct_changed"})
         result = (session.session_data or {}).get("finalize_result")
         if request.direct_to_orders and request.direct_to_orders != {
                 int(key): Decimal(value) for key, value in (result or {}).get("direct_to_orders", {}).items()}:
@@ -1014,11 +1024,15 @@ async def finalize_session(
 
     _require_mutable_session(session)
     lines = _lines_sorted(session)
-    if request.direct_to_orders:
+    if request.direct_to_orders or request.open_remainder:
         expected = {line.id: line.ordered_qty - line.received_qty for line in lines
                     if line.ordered_qty > line.received_qty and
                     not (line.__dict__.get('product') and line.product.item_type == 'service')}
-        if expected != request.direct_to_orders:
+        quantities = list(request.direct_to_orders.values()) + list(request.open_remainder.values())
+        if (any(not q.is_finite() or q <= 0 or q >= Decimal("1e12") or q != q.quantize(Decimal("0.001")) for q in quantities)
+                or set(expected) != request.direct_to_orders.keys() | request.open_remainder.keys()
+                or any(total != request.direct_to_orders.get(key, 0) + request.open_remainder.get(key, 0)
+                       for key, total in expected.items())):
             raise HTTPException(409, detail={"code": "receiving_direct_changed"})
     incomplete = sum(1 for ln in lines if ln.status in ("pending", "partial"))
     if incomplete and not request.force:
@@ -1094,19 +1108,27 @@ async def finalize_session(
         await _write_stock_for_line(db, session, line, product, supplier_code, balances[product.id],
                                     operator_name=_request_actor(http_request, "receiving"))
 
-    session.status = ReceivingStatus.completed
-    session.finished_at = datetime.now(timezone.utc)
+    session.status = ReceivingStatus.in_progress if request.open_remainder else ReceivingStatus.completed
+    session.finished_at = None if request.open_remainder else datetime.now(timezone.utc)
     result = await _finalize_result(db, session, len(resolved), products_created, skipped)
     if request.direct_to_orders:
         result["direct_to_orders"] = {str(key): str(value) for key, value in request.direct_to_orders.items()}
         result["direct_confirmed_by"] = _request_actor(http_request, "receiving")
-    session.session_data = {**{key: value for key, value in (session.session_data or {}).items()
-                              if key != "receiving_reversed"}, "finalize_result": result}
+    data = {key: value for key, value in (session.session_data or {}).items() if key != "receiving_reversed"}
+    if request.open_remainder:
+        result["open_remainder"] = {str(key): str(value) for key, value in request.open_remainder.items()}
+        data["receipt_split"] = {"open_remainder": result["open_remainder"],
+                                 "direct_to_orders": result.get("direct_to_orders", {}), "result": result}
+        data["mixed_receiving"] = True
+    else:
+        data["finalize_result"] = result
+    session.session_data = data
 
     # The index is outside the DB transaction. Commit first, so a failed
     # ledger write never marks the invoice processed in the filesystem.
     await db.commit()
-    _sync_finalized_invoice(supplier_code, result)
+    if not request.open_remainder:
+        _sync_finalized_invoice(supplier_code, result)
     return result
 
 

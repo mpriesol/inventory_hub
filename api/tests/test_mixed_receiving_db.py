@@ -212,6 +212,24 @@ class MixedReceivingDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.balance(), (D(3), D(15)))
         self.assertEqual(len(await self.movements()), 3)
 
+    async def test_followup_receives_only_units_still_due_after_direct_order_split(self):
+        receipt_id, _ = await self.invoice(ordered="5", received="2")
+        async with self.sessions() as db:
+            key = await db.scalar(select(ReceivingLine.id).where(ReceivingLine.session_id == receipt_id))
+            plan = receiving.FinalizeRequest(force=True, direct_to_orders={key: "1"}, open_remainder={key: "2"})
+            await receiving.finalize_session("receipt-test", receipt_id, plan, db)
+        batch = await self.batch()
+        await self.scan(batch["id"], qty="3", expected=409)
+        await self.scan(batch["id"], qty="2")
+        await self.confirm(batch["id"])
+        self.assertEqual(await self.receipt(receipt_id), (ReceivingStatus.completed, [D(4)]))
+        self.assertEqual(await self.balance(), (D(4), D(20)))
+        async with self.sessions() as db:
+            summary = await receiving.get_session_summary("receipt-test", receipt_id, db)
+            self.assertEqual(D(summary["direct_to_orders"][str(key)]), 1)
+        further = await self.batch()
+        await self.scan(further["id"], expected=409)
+
     async def test_completed_partial_legacy_invoice_receives_only_the_remainder(self):
         receipt_id, _ = await self.invoice(received="1")
         await self.legacy_finalize(receipt_id, force=True)

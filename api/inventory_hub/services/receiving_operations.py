@@ -19,6 +19,11 @@ from inventory_hub.services.stock_balances import lock_stock_balances
 from inventory_hub.services.stock_publication_gate import StockPublicationHoldError
 
 
+def direct_quantities(session):
+    data = session.session_data or {}
+    return (data.get("receipt_split") or data.get("finalize_result") or {}).get("direct_to_orders", {})
+
+
 class ReceivingOperationError(Exception):
     def __init__(self, code, status=409):
         self.code, self.status = code, status
@@ -339,6 +344,7 @@ async def apply(db, supplier_code, session_id, identifier, payload, actor):
         data["posting_revision"] = posting_revision(session) + 1
         data["receiving_reversed"] = {"operation_id": row.id, "at": stamp.isoformat()}
         data.pop("finalize_result", None)
+        data.pop("receipt_split", None)
         data.pop("mixed_receiving", None)
         data.pop("mixed_receiving_pending", None)
         data.pop("mixed_receiving_previous_status", None)

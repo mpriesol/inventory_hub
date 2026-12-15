@@ -1,13 +1,18 @@
 {
   "workflow": {
+    "splitChanged": "Množstvá sa zmenili. Obnov príjem a znova skontroluj rozdelenie.",
+    "remainingAction": "Otvoriť príjem",
+    "remainingHelp": "Fyzicky prijaté kusy sú zaevidované. Chýbajúce kusy doplň cez ďalší príjem podľa tejto faktúry.",
+    "openQty": "Zostane na príjem: {{qty}}",
+    "directField": "Do objednávok (z {{qty}})",
     "startReceipt": "Otvoriť príjem a rozdeliť množstvá",
     "pendingDetail": "Otvoriť detail a overiť rozpracovanú zmenu",
     "preset": "Dôvod vybavenia",
     "allDirect": "Všetok tovar išiel priamo do objednávok",
     "manualDone": "Ručne vybavené bez skladového pohybu",
-    "directRemainder": "Všetky nižšie uvedené zvyšné kusy išli priamo do objednávok",
+    "directRemainder": "Rozdeliť zvyšok medzi objednávky a ďalšiu dodávku",
     "directQuantity": "Priamo do objednávok: {{qty}}",
-    "keepOpen": "Ak časť dodávky ešte chýba, vráťte sa k skenovaniu a príjem pozastavte.",
+    "keepOpen": "Ak ďalšie kusy čakáš, zapni rozdelenie. Zadaj iba množstvo pre objednávky. Zvyšok zostane otvorený.",
     "receiptFailed": "Príjem sa nepodarilo otvoriť. Skontrolujte podklad a existujúce príjemky."
   },
   "invoiceProgress": {

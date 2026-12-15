@@ -1,13 +1,18 @@
 {
   "workflow": {
+    "splitChanged": "Quantities changed. Reload the receipt and review the split again.",
+    "remainingAction": "Open receiving",
+    "remainingHelp": "The physical receipt has been recorded. Receive the missing units in a later batch against this invoice.",
+    "openQty": "Still to receive: {{qty}}",
+    "directField": "Direct to orders (out of {{qty}})",
     "startReceipt": "Open receipt and allocate quantities",
     "pendingDetail": "Open invoice and resolve the pending operation",
     "preset": "Handling reason",
     "allDirect": "All goods went directly to orders",
     "manualDone": "Manually handled without a stock movement",
-    "directRemainder": "All remaining units listed below went directly to orders",
+    "directRemainder": "Split the remainder between orders and a later delivery",
     "directQuantity": "Direct to orders: {{qty}}",
-    "keepOpen": "If goods have yet to arrive, return to scanning and pause the receipt.",
+    "keepOpen": "If more goods are expected, enable the split and enter only the units sent to orders. The remainder stays open.",
     "receiptFailed": "Could not open this receipt. Check the source and existing receipts."
   },
   "invoiceProgress": {

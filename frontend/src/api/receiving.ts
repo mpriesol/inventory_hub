@@ -64,6 +64,7 @@ export const lookupReceivingInvoice = (code: string) => hubRequest<{
 
 export interface ReceivingSessionSummary {
   direct_to_orders?: Record<string, string>;
+  mixed_continuation?: boolean;
   posting_revision?: number;
   archived?: boolean;
   reversed?: boolean;
@@ -112,6 +113,7 @@ export const prepareReceivingProducts = (supplier: string, sessionId: string, li
   hubRequest<{ draft_id: string; created: boolean }>(`${API_BASE}/suppliers/${encodeURIComponent(supplier)}/receiving/sessions/${encodeURIComponent(sessionId)}/products/prepare`, { line_ids: lineIds });
 
 export interface FinalizeResult {
+  open_remainder?: Record<string, string>;
   success: boolean;
   invoice_no: string;
   session_id: string;
@@ -191,12 +193,13 @@ export async function finalizeReceiving(
   session_id: string,
   force: boolean = false,
   expectedPostingRevision: number = 0,
-  directToOrders?: Record<string, string>
+  directToOrders?: Record<string, string>,
+  openRemainder?: Record<string, string>
 ): Promise<FinalizeResult> {
   return fetchJSON<FinalizeResult>(`${API_BASE}/suppliers/${supplier}/receiving/sessions/${session_id}/finalize`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ force, expected_posting_revision: expectedPostingRevision, direct_to_orders: directToOrders })
+    body: JSON.stringify({ force, expected_posting_revision: expectedPostingRevision, direct_to_orders: directToOrders, open_remainder: openRemainder })
   });
 }
 
