@@ -93,3 +93,8 @@
 .st-stock-warning { padding:.65rem .8rem; border-inline-start:4px solid var(--color-accent); background:var(--color-accent-muted); color:var(--color-text-primary); }
 .stocktake .st-item-link { display:inline; color:inherit; font:inherit; padding:0; border:0; background:transparent; text-align:start; text-decoration:underline; text-underline-offset:.18em; }
 .stocktake .st-item-link:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+
+.stocktake .st-intent, .stocktake .st-resume { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
+.stocktake .st-resume h2 { margin:0; font-size:1rem; }
+.stocktake .st-intent button[aria-pressed=true], .stocktake .st-primary { background:var(--color-accent-subtle); border-color:var(--color-border-accent); color:var(--color-accent); }
+.stocktake .st-choice, .stocktake .st-row { padding-block:.3rem; }

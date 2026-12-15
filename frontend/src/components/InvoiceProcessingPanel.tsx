@@ -11,23 +11,25 @@ import { invoiceDate } from '../pages/invoiceArchiveUi';
 type Pending = { invoice_id: number; actor: string; body: InvoiceProcessingApplyRequest };
 const actor = () => String(hubUser()?.id ?? hubUser()?.username ?? 'operator-token');
 const key = (id: number) => `hub.invoice-processing.${id}`;
-function readPending(id: number): Pending | null {
+export function readPendingProcessing(id: number): Pending | null {
   try {
     const value = JSON.parse(sessionStorage.getItem(key(id)) || 'null');
     return value?.invoice_id === id && value.actor === actor() && /^[0-9a-f-]{36}$/i.test(value.body?.request_id || '') ? value : null;
   } catch { return null; }
 }
 
-export function InvoiceProcessingPanel({ invoice, disabled, onChange, onLockChange }: {
+export function InvoiceProcessingPanel({ invoice, disabled, onChange, onLockChange, receivingOnly = false }: {
+  receivingOnly?: boolean;
   invoice: ArchivedInvoiceDetail; disabled: boolean;
   onChange: (result: InvoiceProcessingResult) => Promise<void>; onLockChange: (locked: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
   const state = invoice.processing;
-  const [action, setAction] = useState<InvoiceProcessingAction>(() => state?.allowed_actions[0] || 'archive');
+  const allowed = (state?.allowed_actions || []).filter(value => !receivingOnly || value === 'process_without_stock' || value === 'reopen');
+  const [action, setAction] = useState<InvoiceProcessingAction>(() => allowed[0] || 'archive');
   const [note, setNote] = useState('');
   const [preview, setPreview] = useState<InvoiceProcessingPreview | null>(null);
-  const [pending, setPending] = useState<Pending | null>(() => readPending(invoice.id));
+  const [pending, setPending] = useState<Pending | null>(() => readPendingProcessing(invoice.id));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -37,8 +39,8 @@ export function InvoiceProcessingPanel({ invoice, disabled, onChange, onLockChan
   useEffect(() => { onLockChange(busy || !!pending); }, [busy, pending, onLockChange]);
   useEffect(() => {
     setPreview(null);
-    if (state?.allowed_actions.length && !state.allowed_actions.includes(action)) setAction(state.allowed_actions[0]);
-  }, [state?.revision, state?.allowed_actions.join('|')]);
+    if (allowed.length && !allowed.includes(action)) setAction(allowed[0]);
+  }, [state?.revision, allowed.join('|')]);
   const retain = (value: Pending | null) => {
     if (value) {
       const serialized = JSON.stringify(value);
@@ -129,19 +131,22 @@ export function InvoiceProcessingPanel({ invoice, disabled, onChange, onLockChan
         <button disabled={busy || disabled} data-testid="invoice-processing-recover" onClick={recover}>{t('invoiceArchive.processing.recover')}</button>
         <button disabled={busy || disabled} data-testid="invoice-processing-retry" onClick={() => send(pending)}>{t('invoiceArchive.processing.retry')}</button>
       </div></div>}
-    {state.allowed_actions.length > 0 && <form onSubmit={loadPreview}>
+    {allowed.length > 0 && <form onSubmit={loadPreview}>
       <fieldset disabled={locked}><div className="fields">
         <label>{t('invoiceArchive.processing.action')}<select data-testid="invoice-processing-action" value={action}
           onChange={event => { setAction(event.target.value as InvoiceProcessingAction); setPreview(null); setMessage(''); }}>
-          {state.allowed_actions.map(value => <option key={value} value={value}>{t(`invoiceArchive.processing.actions.${value}`)}</option>)}
+          {allowed.map(value => <option key={value} value={value}>{t(`invoiceArchive.processing.actions.${value}`)}</option>)}
         </select></label>
+        {action === 'process_without_stock' && <label>{t('workflow.preset')}<select defaultValue="" onChange={event => {
+          if (event.target.value) { setNote(t('workflow.' + event.target.value)); setPreview(null); }
+        }}><option value="">—</option>{['allDirect','manualDone'].map(key => <option key={key} value={key}>{t('workflow.' + key)}</option>)}</select></label>}
         <label className="wide">{t('invoiceArchive.reason')}<textarea required maxLength={2000} data-testid="invoice-processing-note" value={note}
           onChange={event => { setNote(event.target.value); setPreview(null); setMessage(''); }} /></label>
       </div><p className="muted small">{t(`invoiceArchive.processing.help.${action}`)}</p>
         <footer><button data-testid="invoice-processing-preview" disabled={!note.trim()}>{t('invoiceArchive.processing.preview')}</button></footer>
       </fieldset>
     </form>}
-    {!state.allowed_actions.length && <p className="notice warning">{t('invoiceArchive.processing.receiptFirst')}</p>}
+    {!allowed.length && <p className="notice warning">{t('invoiceArchive.processing.receiptFirst')}</p>}
     {preview && <div className="invoice-processing-preview" data-testid="invoice-processing-preview-result">
       <h3>{t('invoiceArchive.processing.previewTitle')}</h3>
       <dl className="facts"><div><dt>{t('invoiceArchive.processing.action')}</dt><dd>{t(`invoiceArchive.processing.actions.${preview.action}`)}</dd></div>

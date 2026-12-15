@@ -1,4 +1,15 @@
 {
+  "workflow": {
+    "startReceipt": "Otvoriť príjem a rozdeliť množstvá",
+    "pendingDetail": "Otvoriť detail a overiť rozpracovanú zmenu",
+    "preset": "Dôvod vybavenia",
+    "allDirect": "Všetok tovar išiel priamo do objednávok",
+    "manualDone": "Ručne vybavené bez skladového pohybu",
+    "directRemainder": "Všetky nižšie uvedené zvyšné kusy išli priamo do objednávok",
+    "directQuantity": "Priamo do objednávok: {{qty}}",
+    "keepOpen": "Ak časť dodávky ešte chýba, vráťte sa k skenovaniu a príjem pozastavte.",
+    "receiptFailed": "Príjem sa nepodarilo otvoriť. Skontrolujte podklad a existujúce príjemky."
+  },
   "invoiceProgress": {
     "title": "Kontrola podľa dodávateľov",
     "year": "Rok vystavenia",
@@ -154,6 +165,7 @@
     },
     "errors": {
       "stocktake_changed": "Počet sa medzitým zmenil. Skontrolujte aktuálny riadok a zopakujte úpravu.",
+      "stocktake_report_only": "Výsledkom je kontrolný report bez zmeny skladových množstiev.",
       "stocktake_closed": "Inventúra už bola ukončená.",
       "stocktake_whole_units": "Pre túto jednotku zadajte celé množstvo.",
       "stocktake_nonstock": "Táto karta neeviduje fyzický tovar.",
@@ -177,9 +189,17 @@
     },
     "newCount": "Nová inventúra",
     "scope": "Rozsah inventúry",
+    "purpose": "Účel inventúry",
+    "checkOnly": "Iba preveriť stav",
+    "adjustCount": "Počítať s možnosťou opravy",
+    "checkOnlyHelp": "Výsledkom je kontrolný report bez zmeny skladových množstiev.",
+    "adjustCountHelp": "Po počítaní môžete uložiť report alebo predložiť rozdiely vo zvolenom rozsahu na schválenie.",
+    "startPartial": "Začať čiastočnú inventúru",
+    "moreCounts": "Ďalšie rozpracované inventúry",
+    "unfinished": "Rozpracované inventúry",
     "scope_full": "Celý sklad",
-    "scope_items": "Kontrolná – vybrané položky",
-    "scope_category": "Kontrolná – kategória",
+    "scope_items": "Vybrané položky",
+    "scope_category": "Vybraná kategória",
     "chooseCategory": "Vyberte kategóriu",
     "startFull": "Začať inventúru celého skladu",
     "startCheck": "Začať kontrolnú inventúru",

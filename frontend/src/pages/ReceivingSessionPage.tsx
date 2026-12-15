@@ -58,7 +58,7 @@ export function ReceivingSessionPage() {
   if (receiptContext.current.key !== receiptKey) receiptContext.current = { key: receiptKey, revision: 0 };
   const [summaryReady, setSummaryReady] = useState(false);
   const [receiptInfo, setReceiptInfo] = useState<{ currency?: string; warehouse?: { name: string; code: string };
-    posting_revision?: number; archived?: boolean; reversed?: boolean;
+    direct_to_orders?: Record<string, string>; posting_revision?: number; archived?: boolean; reversed?: boolean;
     last_operation?: { id: string; action: string; reason: string; actor: string; at: string } }>({});
   const [recoveryLocked, setRecoveryLocked] = useState(false);
   const [sessionState, setSessionState] = useState<{ key: string; status: ReceivingStatus } | null>(null);
@@ -74,6 +74,7 @@ export function ReceivingSessionPage() {
   const [finalizing,     setFinalizing]     = useState(false);
   const [error,          setError]          = useState<string | null>(null);
   const [preparationLine, setPreparationLine] = useState<number | null>(null);
+  const [direct, setDirect] = useState(false);
   const [showConfirm,    setShowConfirm]    = useState(false);
   const [finalizeResult, setFinalizeResult] = useState<FinalizeResult | null>(null);
   const [showCsvModal,   setShowCsvModal]   = useState(false);
@@ -124,7 +125,7 @@ export function ReceivingSessionPage() {
     setLines(state?.lines || []);
     setStats({ matched: 0, partial: 0, pending: state?.lines?.length || 0, overage: 0, unexpected: 0 });
     setSummaryReady(false); setReceiptInfo({}); setSessionState(null); setLastScan(null); setError(null); setEditingLine(null);
-    setShowConfirm(false); setFinalizeResult(null); setShowCsvModal(false); setDoneItems({}); setShowLines(true);
+    setDirect(false); setShowConfirm(false); setFinalizeResult(null); setShowCsvModal(false); setDoneItems({}); setShowLines(true);
     mutation.current = false; setSavingEdit(false); setQuantityNeedsRefresh(false);
     setProducts(null); setProductsError(false); setSelectedProducts(new Set()); setProductFilter('all'); setPreparingProducts(false);
     scanInput.current = ''; setScannedCode(''); setQuantity(1);
@@ -236,6 +237,10 @@ export function ReceivingSessionPage() {
     scanner.enqueue(code, quantity); inputRef.current?.focus();
   };
 
+  const outstandingLines = lines.filter(line => line.stock_managed !== false && line.item_type !== 'service' && line.ordered_qty > line.received_qty);
+  const directPlan = Object.fromEntries(outstandingLines.filter(line => line.id != null).map(line => [
+    String(line.id), sumDecimals([String(line.ordered_qty), '-' + String(line.received_qty)])
+  ]));
   const doFinalize = async (force = false) => {
     if (!sessionId || !canEdit || mutation.current || scanner.hasPending()) return;
     const context = receiptContext.current;
@@ -244,10 +249,11 @@ export function ReceivingSessionPage() {
     try {
       if (invoiceNote.trim()) await saveNote(invoiceNote.trim());
       await saveReceivedItems();
-      const result = await finalizeReceiving(supplier, sessionId, force, receiptInfo.posting_revision || 0);
+      const result = await finalizeReceiving(supplier, sessionId, force, receiptInfo.posting_revision || 0, direct && force ? directPlan : undefined);
       if (receiptContext.current !== context) return;
       setSessionState({ key: receiptKey, status: 'completed' });
       setFinalizeResult(result);
+      if (direct && force) setReceiptInfo(old => ({ ...old, direct_to_orders: directPlan }));
       getReceivingProducts(supplier, sessionId).then(data => { if (receiptContext.current === context) setProducts(data); }).catch(() => { if (receiptContext.current === context) setProductsError(true); });
       if (supplier === 'paul-lange') {
         resultsTimer.current = setTimeout(() => { if (receiptContext.current === context) setShowCsvModal(true); }, 2000);
@@ -673,6 +679,7 @@ export function ReceivingSessionPage() {
                       </td>
                       <td className="px-4 py-2 text-sm" style={{ color: 'var(--color-text-primary)' }}>
                         <div className="max-w-xs" title={line.title}>{line.title}</div>
+                        {line.id != null && receiptInfo.direct_to_orders?.[line.id] && <small>{t('workflow.directQuantity', {qty: receiptInfo.direct_to_orders[line.id]})}</small>}
                         {product && <div className="mt-2 space-y-1 text-xs" data-testid={`receiving-product-match-${idx}`}>
                           <div className="font-medium" style={{ color: product.status === 'matched' ? 'var(--color-success)' : product.status === 'ambiguous' ? 'var(--color-error)' : 'var(--color-text-secondary)' }}>{t(`receiving.products.statuses.${product.status}`)}</div>
                           <div data-testid={`receiving-product-stock-${idx}`} style={{ color: 'var(--color-text-tertiary)' }}>{product.item_type === 'service' || line.item_type === 'service' ? t('productEditor.nonstock') : product.stock_confirmed && product.own_stock_qty !== null ? t('receiving.products.ownStock', { quantity: product.own_stock_qty, unit: t(`productEditor.units.${product.stock_unit || line.stock_unit || 'pcs'}`) }) : t('receiving.products.stockUnverified')}</div>
@@ -784,7 +791,7 @@ export function ReceivingSessionPage() {
         <Button variant="secondary" onClick={() => setShowLines(!showLines)}>
           <List size={16} /> {showLines ? 'Skryť položky' : 'Zobraziť položky'}
         </Button>
-        {canEdit && <Button data-testid="receiving-finalize" variant="success" onClick={() => setShowConfirm(true)} loading={finalizing} disabled={!sessionId || preparingProducts || loading || savingEdit || bulkLoading || finalizing || pausing}>
+        {canEdit && <Button data-testid="receiving-finalize" variant="success" onClick={() => { setDirect(false); setShowConfirm(true); }} loading={finalizing} disabled={!sessionId || preparingProducts || loading || savingEdit || bulkLoading || finalizing || pausing}>
           <Check size={16} /> {t('receiving.reviewReceipt')}
         </Button>}
       </div>
@@ -806,6 +813,12 @@ export function ReceivingSessionPage() {
                 <p className="text-xs mt-2" style={{ color: 'var(--color-text-tertiary)' }}>
                   {t('receiving.finishIncompleteExplanation')}
                 </p>
+                {!!outstandingLines.length && <div>
+                  <label><input type="checkbox" checked={direct} disabled={outstandingLines.some(line => line.id == null)}
+                    onChange={event => setDirect(event.target.checked)} /> {t('workflow.directRemainder')}</label>
+                  {direct && <ul>{outstandingLines.map(line => <li key={line.id}>{line.title} · {t('workflow.directQuantity', {qty: directPlan[String(line.id)]})}</li>)}</ul>}
+                  <p>{t('workflow.keepOpen')}</p>
+                </div>}
                 <div className="mt-4">
                   <label className="text-sm font-medium" style={{ color: 'var(--color-text-secondary)' }}>Poznámka</label>
                   <textarea value={invoiceNote} onChange={e => setInvoiceNote(e.target.value)} className="w-full mt-2 py-2 px-3 rounded-lg text-sm resize-none" rows={2}

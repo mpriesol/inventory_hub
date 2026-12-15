@@ -81,7 +81,7 @@ async def feed_matches(db, code, product_id, barcodes, *, exact_catalog=False):
         COALESCE(sp.images->0->>'url',sp.images->>0) AS image_url,
         sp.purchase_price,sp.purchase_currency,sp.recommended_price,
         sp.attributes #>> '{catalog,prices,currency}' AS catalog_currency,
-        sp.supplier_availability_text,sp.stock_qty,sp.is_active,sp.last_seen_at,
+        sp.supplier_availability_text,sp.stock_qty,sp.attributes #>> '{catalog,supplier_stock_min}' AS stock_qty_min,sp.is_active,sp.last_seen_at,
         f.code AS feed_code,p.id AS hub_product_id,p.sku AS hub_sku
         FROM supplier_products sp JOIN suppliers s ON s.id=sp.supplier_id
         LEFT JOIN supplier_feeds f ON f.id=sp.source_feed_id

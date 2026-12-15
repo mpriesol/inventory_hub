@@ -202,6 +202,16 @@ class StocktakeTests(unittest.IsolatedAsyncioTestCase):
             await stock_adjustments.apply(db, preview['id'], StockAdjustmentApply(preview_hash=preview['preview_hash'],
                 confirmed=True,quantities_verified=True,costs_documented=True),commit=False)
 
+    async def test_report_only_blocks_posting_even_after_close(self):
+        async with self.sessions.begin() as db:
+            await service.create(db, service.Create(request_id=self.id, warehouse_id=self.warehouse_id,
+                scope={'kind':'items','product_ids':[self.product_id],'report_only':True}), 'counter')
+        await self.post(service.Close(action='close', revision=0, request_id=uuid4()))
+        with self.assertRaises(HTTPException) as error:
+            async with self.sessions.begin() as db:
+                await acceptance.review(db, self.id, acceptance.Review(request_id=uuid4()), 'user:1')
+        self.assertEqual(error.exception.detail['code'], 'stocktake_report_only')
+
     async def test_acceptance_preview_fifo_posting_replay_and_event_order(self):
         async with self.sessions.begin() as db:
             pid = await db.scalar(select(Product.id).where(Product.sku=='UNCHECKED'))

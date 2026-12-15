@@ -103,7 +103,7 @@ function StocktakeWorkspace() {
         if (abort.signal.aborted) return;
         setHistory(items); setWarehouses(options.warehouses);
         const selected = new URL(window.location.href).searchParams.get('session');
-        const latest = items.find(row => row.id === selected) || items.find(row => !row.closed_at);
+        const latest = items.find(row => row.id === selected);
         if (latest) void openSession(latest.id);
       }).catch(e => { if (!abort.signal.aborted) setError(message(e)); });
     return () => { abort.abort(); active.current = false; sequence.current++; };
@@ -227,18 +227,24 @@ function StocktakeWorkspace() {
     const quantity = Object.entries(b.units).map(([u,n]) => fmt(n) + ' ' + t('stocktake.units.' + u, {defaultValue:u})).join(' + ');
     return fmt(b.products) + ' ' + s('productsShort') + ' / ' + fmt(b.variants) + ' ' + s('variantsShort') + ' / ' + (quantity || '0 ' + s('units.pcs'));
   };
-  const scopeLabel = (scope: Scope) => scope.kind === 'category' ? s('scope_category') + ' · ' + scope.category :
-    scope.kind === 'items' ? s('scope_items') + ' (' + fmt(scope.product_ids.length) + ')' : s('scope_full');
+  const scopeLabel = (scope: Scope) => (scope.report_only ? s('checkOnly') : s('adjustCount')) + ' · ' + (scope.kind === 'category' ? s('scope_category') + ' · ' + scope.category :
+    scope.kind === 'items' ? s('scope_items') + ' (' + fmt(scope.product_ids.length) + ')' : s('scope_full'));
   const length = mode === 'parents' ? selections.length : filtered.length;
   const pageSize = 100, pageIndex = Math.min(page, Math.max(0,Math.ceil(length/pageSize)-1));
   const disabled = busy || retry || !!creation.current, locked = !session || !!session.closed_at;
+  const unfinished = history.filter(h => !h.accepted_at && !h.report_saved_at);
   const stage=(h:CountHeader)=>s(h.report_saved_at?'reportSaved':h.accepted_at?'acceptedResult':h.closed_at?'awaitingDecision':'active');
+  const resumeButton = (h: CountHeader) => <button key={h.id} type="button" disabled={disabled} onClick={() => void openSession(h.id)}>
+        {s(h.closed_at ? 'awaitingDecision' : 'resumeCount')} · {h.warehouse} · {scopeLabel(h.scope)} · {new Date(h.started_at).toLocaleString(i18n.language)}
+      </button>;
   return <main className="stocktake">
     <h1>{s('title')}</h1>
+    {!session && unfinished.length > 0 && <section className="st-resume" aria-label={s('unfinished')}>
+      <h2>{s('unfinished')}</h2>{unfinished.slice(0, 2).map(resumeButton)}{unfinished.length > 2 && <details><summary>{s('moreCounts')} ({unfinished.length - 2})</summary>{unfinished.slice(2).map(resumeButton)}</details>}</section>}
     <div className="st-toolbar">
       {!!history.length && <label>{s('history')}<select value={session?.id || ''} disabled={disabled || !!find} onChange={e => void openSession(e.target.value)}>
         {!session && <option value="">—</option>}{history.map(h => <option key={h.id} value={h.id}>{h.warehouse} · {scopeLabel(h.scope)} · {new Date(h.started_at).toLocaleString(i18n.language)} · {stage(h)}</option>)}</select></label>}
-      {session && !preparing && <><button disabled={disabled} onClick={() => setPreparing(true)}>{s('newCount')}</button>
+      {session && !preparing && <><button className="st-primary" disabled={disabled || !!find} onClick={() => setPreparing(true)}>{s('newCount')}</button>
         <button disabled={disabled} title={s('refreshHelp')} onClick={() => openSession(session.id)}>{s('refresh')}</button></>}
     </div>
     {error && <p role="alert" className="st-error">{error} {retry && <button disabled={busy} onClick={flush}>{s('retry')}</button>}</p>}
@@ -248,9 +254,9 @@ function StocktakeWorkspace() {
       <div className="st-heading"><h2>{session.warehouse} · {scopeLabel(session.scope)} · {stage(session)}</h2>
         {!locked && <button disabled={disabled} onClick={() => enqueue({action:'close', revision:session.revision})}>{s('close')}</button>}</div>
       {session.closed_at && !session.report_saved_at && !session.accepted_at && <section className="st-evidence st-decisions">
-        <h2>{s('countFinished')}</h2><p>{s('decisionHelp')}</p><div className="st-toolbar">
+        <h2>{s('countFinished')}</h2><p>{s(session.scope.report_only ? 'checkOnlyHelp' : 'decisionHelp')}</p><div className="st-toolbar">
           <button disabled={disabled} onClick={()=>{if(window.confirm(s('saveReportConfirm')))enqueue({action:'save_report',revision:session.revision});}}>{s('saveReport')}</button>
-          <button disabled={disabled} onClick={()=>{setShowAcceptance(true);window.requestAnimationFrame?.(()=>acceptancePanel.current?.scrollIntoView?.({block:'start'}));}}>{s('commitStock')}</button>
+          {!session.scope.report_only && <button disabled={disabled} onClick={()=>{setShowAcceptance(true);window.requestAnimationFrame?.(()=>acceptancePanel.current?.scrollIntoView?.({block:'start'}));}}>{s('commitStock')}</button>}
           <button disabled={disabled} onClick={()=>enqueue({action:'resume',revision:session.revision})}>{s('resumeCount')}</button>
         </div></section>}
       <div className="st-metrics" role="region" tabIndex={0} aria-label={s('report')}>{metricKeys.filter(key => key !== 'unconfirmed' || total[key].variants).map(key => <div key={key}>

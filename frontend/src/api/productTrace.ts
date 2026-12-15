@@ -25,7 +25,7 @@ export interface ProductTrace {
   movements: TracePage<Movement>;
   feed_matches?: { items: { id: number; supplier_code: string; supplier_name: string; supplier_sku: string; manufacturer_sku: string | null;
     name: string; brand: string | null; eans: string[]; image_url: string | null; purchase_price: Decimal; purchase_currency: string | null;
-    recommended_price: Decimal; catalog_currency: string | null; supplier_availability_text: string | null; stock_qty: Decimal;
+    recommended_price: Decimal; catalog_currency: string | null; supplier_availability_text: string | null; stock_qty: Decimal; stock_qty_min?: Decimal;
     is_active: boolean; last_seen_at: string | null; hub_product_id: number | null; hub_sku: string | null; catalog_url: string }[]; truncated: boolean };
   warnings: string[];
 }

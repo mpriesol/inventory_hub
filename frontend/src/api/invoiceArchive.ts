@@ -71,7 +71,7 @@ export interface ArchivedInvoiceDetail extends ArchivedInvoice {
   files?: { id: number; filename: string; file_type: string }[];
   payment_revision: number;
   paid_at: string | null; paid_amount: InvoiceAmount | null; parse_error: string | null;
-  receiving_session_id: number | null; receiving_invoice_number: string | null;
+  receiving_source_key?: string | null; receiving_session_id: number | null; receiving_invoice_number: string | null;
   notes: string | null; updated_at: string | null; lines: ArchivedInvoiceLine[];
   processing?: InvoiceProcessingState;
 }

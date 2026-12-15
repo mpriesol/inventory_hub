@@ -1,4 +1,15 @@
 {
+  "workflow": {
+    "startReceipt": "Open receipt and allocate quantities",
+    "pendingDetail": "Open invoice and resolve the pending operation",
+    "preset": "Handling reason",
+    "allDirect": "All goods went directly to orders",
+    "manualDone": "Manually handled without a stock movement",
+    "directRemainder": "All remaining units listed below went directly to orders",
+    "directQuantity": "Direct to orders: {{qty}}",
+    "keepOpen": "If goods have yet to arrive, return to scanning and pause the receipt.",
+    "receiptFailed": "Could not open this receipt. Check the source and existing receipts."
+  },
   "invoiceProgress": {
     "title": "Supplier checks",
     "year": "Year of issue",
@@ -154,6 +165,7 @@
     },
     "errors": {
       "stocktake_changed": "The count has changed. Check the current row before editing again.",
+      "stocktake_report_only": "The count produces a report without changing stock quantities.",
       "stocktake_closed": "This stocktake is already closed.",
       "stocktake_whole_units": "Enter whole quantities for this unit.",
       "stocktake_nonstock": "This card does not track physical goods.",
@@ -177,9 +189,17 @@
     },
     "newCount": "New stocktake",
     "scope": "Count scope",
+    "purpose": "Purpose",
+    "checkOnly": "Check stock only",
+    "adjustCount": "Count with optional adjustment",
+    "checkOnlyHelp": "The count produces a report without changing stock quantities.",
+    "adjustCountHelp": "After counting, save the report or submit differences in the selected scope for approval.",
+    "startPartial": "Start partial count",
+    "moreCounts": "More unfinished counts",
+    "unfinished": "Unfinished counts",
     "scope_full": "Entire warehouse",
-    "scope_items": "Spot check – selected items",
-    "scope_category": "Spot check – category",
+    "scope_items": "Selected items",
+    "scope_category": "Selected category",
     "chooseCategory": "Choose a category",
     "startFull": "Start full warehouse count",
     "startCheck": "Start spot check",
