@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { compareInvoiceChecklist, previewInvoiceChecklist, registerChecklist, InvoiceSupplierOption, InvoiceChecklistResult, InvoiceChecklistRow } from '../api/invoiceArchive';
+import { compareProgress, saveProgress, ProgressSource, SupplierProgress, compareInvoiceChecklist, previewInvoiceChecklist, registerChecklist, InvoiceSupplierOption, InvoiceChecklistResult, InvoiceChecklistRow } from '../api/invoiceArchive';
 import { invoiceDate, invoiceError, invoiceMoney } from '../pages/invoiceArchiveUi';
 import { todayDate } from '../utils/format';
 
-export function InvoiceCompleteness({ from, to, suppliers, initialSupplier, onSaved }: {
+export function InvoiceCompleteness({ from, to, suppliers, initialSupplier, onSaved, progress }: {
+  progress?: SupplierProgress;
   from: string; to: string; suppliers: InvoiceSupplierOption[]; initialSupplier: string; onSaved: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -22,15 +23,22 @@ export function InvoiceCompleteness({ from, to, suppliers, initialSupplier, onSa
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<InvoiceChecklistRow[]>([]);
   const [report, setReport] = useState<InvoiceChecklistResult | null>(null);
+  const [source, setSource] = useState<ProgressSource>('owner');
+  const [revision, setRevision] = useState(progress?.check?.revision ?? 0);
+  const [saved, setSaved] = useState(false);
+  const statement = () => ({
+    subject: progress!.subject, revision, source,
+    checklist: {supplier_code: progress!.code, date_from: dateFrom, date_to: dateTo, rows}
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   async function preview() {
     if ((!file && !pasted.trim()) || busy) return;
-    setBusy(true); setRows([]); setReport(null); setError('');
+    setBusy(true); setRows([]); setReport(null); setSaved(false); setError('');
     try {
       const input = pasted.trim() ? new File([pasted], 'checklist.txt', {type:'text/plain'}) : file!;
-      const value = await previewInvoiceChecklist(input, supplier);
+      const value = await previewInvoiceChecklist(input, progress ? progress.code || progress.name.slice(0, 50) : supplier);
       if (value.text) setPasted(value.text);
       setRows(value.rows); setCreated(null);
     }
@@ -39,10 +47,23 @@ export function InvoiceCompleteness({ from, to, suppliers, initialSupplier, onSa
   }
   async function compare() {
     if (!rows.length || busy || !dateFrom || !dateTo || dateFrom > dateTo) return;
-    setBusy(true); setReport(null); setError('');
-    try { setReport(await compareInvoiceChecklist(dateFrom, dateTo, rows, supplier || undefined)); }
+    setBusy(true); setReport(null); setSaved(false); setError('');
+    try { setReport(progress ? await compareProgress(statement()) : await compareInvoiceChecklist(dateFrom, dateTo, rows, supplier || undefined)); }
     catch (reason) { setError(invoiceError(reason, label('failed'))); }
     finally { setBusy(false); }
+  }
+
+  async function confirmList() {
+    if (!progress || !report || busy) return;
+    setBusy(true); setError('');
+    try {
+      const result = await saveProgress(statement());
+      setRevision(result.revision);
+      setSaved(true); onSaved();
+    } catch (reason) {
+      const code = (reason as {code?: string})?.code;
+      setError(t(code === 'invoice_progress_conflict' ? 'invoiceProgress.conflict' : 'invoiceProgress.cannotSave'));
+    } finally { setBusy(false); }
   }
 
   async function save(manualEntry = false) {
@@ -72,9 +93,9 @@ export function InvoiceCompleteness({ from, to, suppliers, initialSupplier, onSa
   }
 
   return <section className="panel">
-    <h2>{label('title')}</h2><p className="small muted">{label('help')}</p>
-    <fieldset disabled={busy}><label>{t('invoiceArchive.supplier')}<select value={supplier} onChange={event => {
-      setSupplier(event.target.value); setRows([]); setReport(null); setCreated(null);
+    {progress ? <p className="small muted">{t('invoiceProgress.listHelp')}</p> : <><h2>{label('title')}</h2><p className="small muted">{label('help')}</p></>}
+    <fieldset disabled={busy}>{!progress && <><label>{t('invoiceArchive.supplier')}<select value={supplier} onChange={event => {
+      setSupplier(event.target.value); setRows([]); setReport(null); setSaved(false); setCreated(null);
     }}><option value="">{t('invoiceArchive.allSuppliers')}</option>{suppliers.map(s => <option key={s.code} value={s.code}>{s.name}</option>)}</select></label>
     <details><summary>{label('manual')}</summary><form onSubmit={event => {event.preventDefault(); void save(true);}}>
       <div className="fields">{(['number','invoice_date','due_date','amount','currency','paid'] as const).map(field =>
@@ -83,18 +104,23 @@ export function InvoiceCompleteness({ from, to, suppliers, initialSupplier, onSa
             setManual({...manual, [field]:field === 'currency' ? e.target.value.toUpperCase() : e.target.value})}/></label>)}
       <label>{label('type')}<select value={manual.document_type} onChange={e => setManual({...manual, document_type:e.target.value as 'invoice' | 'credit_note'})}>
         {(['invoice','credit_note'] as const).map(kind => <option key={kind} value={kind}>{t(`invoiceArchive.documentType.${kind}`)}</option>)}</select></label></div>
-      <button disabled={!supplier}>{label('manualSave')}</button></form></details>
+      <button disabled={!supplier}>{label('manualSave')}</button></form></details></>}
     <div className="fields">
-      <label>{t('invoiceArchive.date_from')}<input type="date" value={dateFrom} onChange={event => { setDateFrom(event.target.value); setReport(null); }} /></label>
-      <label>{t('invoiceArchive.date_to')}<input type="date" value={dateTo} onChange={event => { setDateTo(event.target.value); setReport(null); }} /></label>
-      <label>{label('file')}<input type="file" accept=".csv,.tsv,.txt,.xls,.xlsx,.pdf,.png,.jpeg,.jpg,.webp" onChange={event => { setFile(event.target.files?.[0] || null); setPasted(''); setReport(null); setRows([]); setCreated(null); }} /></label>
+      <label>{t('invoiceArchive.date_from')}<input type="date" readOnly={!!progress} value={dateFrom} onChange={event => { setDateFrom(event.target.value); setReport(null); setSaved(false); }} /></label>
+      <label>{t('invoiceArchive.date_to')}<input type="date" min={progress ? dateFrom : undefined} max={progress ? to : undefined} value={dateTo} onChange={event => { setDateTo(event.target.value); setReport(null); setSaved(false); }} /></label>
+      <label>{label('file')}<input type="file" accept=".csv,.tsv,.txt,.xls,.xlsx,.pdf,.png,.jpeg,.jpg,.webp" onChange={event => { setFile(event.target.files?.[0] || null); setPasted(''); setReport(null); setSaved(false); setRows([]); setCreated(null); }} /></label>
     </div><label>{label('pasted')}<textarea value={pasted} onChange={e => {
-      setPasted(e.target.value); setRows([]); setReport(null); setCreated(null);
+      setPasted(e.target.value); setRows([]); setReport(null); setSaved(false); setCreated(null);
     }} placeholder={label('textExample')}/></label><div className="actions">
       <button type="button" disabled={!file && !pasted.trim()} onClick={preview}>{label('preview')}</button>
       <button type="button" className="primary" disabled={!rows.length || !dateFrom || !dateTo || dateFrom > dateTo} onClick={compare}>{label('compare')}</button>
-      {report && !!report.missing.length && <button type="button" disabled={!supplier} onClick={() => save()}>{label('register')} ({report.missing.length})</button>}
+      {report && progress && !saved && <><label>{t('invoiceProgress.source')}<select value={source} onChange={event => setSource(event.target.value as ProgressSource)}>
+        {(['owner','b2b','email','combined'] as const).map(key => <option key={key} value={key}>{t('invoiceProgress.sources.' + key)}</option>)}
+      </select></label><button type="button" className="primary" data-testid="save-invoice-statement" onClick={confirmList}>
+        {t(progress.check ? 'invoiceProgress.replaceList' : 'invoiceProgress.saveList')}</button></>}
+      {report && !progress && !!report.missing.length && <button type="button" disabled={!supplier} onClick={() => save()}>{label('register')} ({report.missing.length})</button>}
     </div></fieldset>
+    {saved && <p className="notice success" role="status">{t('invoiceProgress.saved')}</p>}
     {created !== null && <p role="status">{label('created')} {created}</p>}
     {busy && <p role="status">{t('common.loading')}</p>}
     {error && <p role="alert">{error}</p>}

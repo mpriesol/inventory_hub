@@ -351,3 +351,31 @@ export const reconcileSupplierInvoiceArchive = (supplier: string, after: string 
 export interface InvoiceArchiveStatus { items: { supplier_code: string; status: string; scanned: number;
   conflicts: { source_key: string | null; code: string }[]; uploads: { source_key: string | null; code?: string | null; status: string }[] }[] }
 export const getInvoiceArchiveStatus = (signal?: AbortSignal) => hubRequest<InvoiceArchiveStatus>(`${base}/archive-status`, undefined, signal);
+
+export type ProgressSource = 'owner' | 'b2b' | 'email' | 'combined';
+export interface ProgressDocument {
+  id: number; number: string | null; date: string | null; credit: boolean; archived: boolean;
+  possible_copy: boolean; state: 'header' | 'unavailable' | 'available';
+}
+export interface SupplierProgress {
+  subject: string; code: string | null; name: string; aliases: string[]; service: boolean;
+  card: 'pending' | 'database' | 'service' | 'active' | 'inactive' | 'error';
+  documents: ProgressDocument[];
+  evidence: null | {error: true} | {error?: false; csv: number; unlinked: number; numbers: string[]};
+  check: null | {
+    revision: number; through: string; checked: string; source: ProgressSource; expected: number; found: number;
+    missing: string[]; review: {number: string; reason: string}[]; extra: number[];
+  };
+}
+export interface ProgressStatement {
+  subject: string; revision: number; source: ProgressSource;
+  checklist: {supplier_code: string | null; date_from: string; date_to: string; rows: InvoiceChecklistRow[]};
+}
+export const invoiceProgress = (year: number, signal: AbortSignal) =>
+  hubRequest<{year: number; items: SupplierProgress[]}>(`${base}/progress?year=${year}`, undefined, signal);
+export const addProgressNames = (kind: 'goods' | 'service', names: {name: string; code: string | null; aliases: string[]}[]) =>
+  hubRequest<{count: number}>(`${base}/progress/names`, {kind, names});
+export const compareProgress = (body: ProgressStatement) =>
+  hubRequest<InvoiceChecklistResult>(`${base}/progress/compare`, body);
+export const saveProgress = (body: ProgressStatement) =>
+  hubRequest<{revision: number}>(`${base}/progress/lists`, body);

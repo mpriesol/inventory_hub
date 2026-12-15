@@ -10,7 +10,8 @@ import {
   invoiceArchiveDefaults, invoiceArchiveQuery, getInvoiceArchiveStatus, syncShopInvoiceArchive,
 } from '../api/invoiceArchive';
 import { invoiceDate, invoiceError, invoiceMoney, invoiceSourceDiagnostic, InvoicePaymentBadge } from './invoiceArchiveUi';
-import { InvoiceCompleteness } from '../components/InvoiceCompleteness';
+import { InvoiceProgress } from '../components/InvoiceProgress';
+import { todayDate } from '../utils/format';
 import { InvoiceBatchPayments } from '../components/InvoiceBatchPayments';
 import { InvoiceDueCalendar } from '../components/InvoiceDueCalendar';
 import { InvoiceUploadModal } from '../components/InvoiceUploadModal';
@@ -88,7 +89,14 @@ export function InvoicesPage() {
   const [loading, setLoading] = useState(true);
   const [statsError, setStatsError] = useState(false);
   const [showDashboard, setShowDashboard] = useState(false);
-  const [showCompleteness, setShowCompleteness] = useState(false);
+  const showCompleteness = params.has('progress') && applied.direction === 'purchase';
+  const currentYear = Number(todayDate().slice(0, 4));
+  const progressYear = Number(params.get('progress'));
+  function changeProgress(year?: number) {
+    const next = new URLSearchParams(params);
+    if (year) next.set('progress', String(year)); else next.delete('progress');
+    setParams(next, { replace: showCompleteness && !!year });
+  }
   const [showCalendar, setShowCalendar] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -231,8 +239,11 @@ export function InvoicesPage() {
       <BarChart3 size={16} />{t(showDashboard ? 'invoiceArchive.hideSummary' : 'invoiceArchive.showSummary')}{showDashboard ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
     </button>{applied.direction === 'purchase' && <button type="button" className="quiet" data-testid="invoice-calendar-toggle" aria-expanded={showCalendar} aria-controls="invoice-due-planning" onClick={() => setShowCalendar(value => !value)}>
       {t(showCalendar ? 'invoiceCalendar.hide' : 'invoiceCalendar.show')}{showCalendar ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-    </button>}{applied.direction === 'purchase' && <button type="button" aria-expanded={showCompleteness} onClick={() => setShowCompleteness(value => !value)}>{t('invoiceArchive.completeness.title')}</button>}</div>
-    {applied.direction === 'purchase' && showCompleteness && <InvoiceCompleteness key={access} suppliers={suppliers} initialSupplier={applied.supplier_code} onSaved={() => setRefresh(v => v + 1)} from={applied.date_from} to={applied.date_to} />}
+    </button>}{applied.direction === 'purchase' && <button type="button" data-testid="invoice-progress-toggle" aria-expanded={showCompleteness}
+        onClick={() => changeProgress(showCompleteness ? undefined : currentYear)}>{t('invoiceArchive.completeness.title')}</button>}</div>
+    {showCompleteness && <InvoiceProgress key={access} year={Number.isInteger(progressYear) && progressYear >= 2000 && progressYear <= currentYear ? progressYear : currentYear}
+      changeYear={changeProgress} refresh={refresh} suppliers={suppliers} initialSupplier={applied.supplier_code}
+      onSaved={() => setRefresh(v => v + 1)} from={applied.date_from} to={applied.date_to} />}
     {applied.direction === 'sale' && (!hubUser() || hubUser()?.role === 'admin') &&
       <Link className="primary" data-testid="atomer-billing-open" to="/xtrek/billing">{t('salesBilling.title')}</Link>}
     {error && <div role="alert" className="notice error" data-testid="invoice-error">{error}</div>}

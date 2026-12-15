@@ -97,6 +97,7 @@ COPY infra/db-init/074_stocktake_scopes.sql /app/inventory_hub/migrations/074_st
 COPY infra/db-init/075_stocktake_review.sql /app/inventory_hub/migrations/075_stocktake_review.sql
 COPY infra/db-init/076_stocktake_recovery.sql /app/inventory_hub/migrations/076_stocktake_recovery.sql
 COPY infra/db-init/077_invoice_offsets.sql /app/inventory_hub/migrations/077_invoice_offsets.sql
+COPY infra/db-init/078_invoice_progress.sql /app/inventory_hub/migrations/078_invoice_progress.sql
 COPY api/pl_pdf_invoice_extractor.py /app/pl_pdf_invoice_extractor.py
 
 EXPOSE 8000

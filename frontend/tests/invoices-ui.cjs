@@ -182,6 +182,22 @@ global.fetch = async (path, init = {}) => {
   }
   if (url.pathname === '/api/product-editor/options') return reply({ shops: [{ code: 'biketrek', name: 'BIKETREK' }] });
   if (url.pathname === '/api/invoices/stats') return reply({ ...stats(url.searchParams.get('direction')), include_archived: url.searchParams.get('include_archived') === 'true' });
+  if (url.pathname === '/api/invoices/progress') {
+    const year = Number(url.searchParams.get('year'));
+    const previous = calls.find(call => call.path === '/api/invoices/progress/lists');
+    return reply({year, items: [
+      {subject:'goods:fixture-vendor', code:'fixture-vendor', name:'Fixture vendor', aliases:['Outdoor alias'], service:false, card:'active',
+        documents:[{id:10,number:'001',date:year+'-01-03',archived:false,state:'header'},
+          {id:11,number:'OLD',date:null,archived:true,state:'available'}, {id:12,number:'OLD-2',date:year+'-01-01',archived:true,state:'available'}],
+        evidence:{csv:4,unlinked:1,numbers:['SOURCE-1']},
+        check:previous ? {revision:1,through:'2024-12-31',checked:'2025-01-03',source:'owner',found:0,expected:1,missing:['NEW'],review:[],extra:[10]} : null},
+      {subject:'service:s',code:null,name:'Service fixture',aliases:[],service:true,card:'service',documents:[],evidence:null,check:null}
+    ]});
+  }
+  if (url.pathname === '/api/invoices/progress/names') return reply({count:body.names.length});
+  if (url.pathname === '/api/invoices/completeness/preview') return reply({rows:[{row:1,issuer:'fixture-vendor',invoice_date:'2024-02-01',number:'NEW'}]});
+  if (url.pathname === '/api/invoices/progress/compare') return reply({found:[],missing:body.checklist.rows,review:[]});
+  if (url.pathname === '/api/invoices/progress/lists') return reply({revision:1});
   if (url.pathname === '/api/invoices') {
     const page = Number(url.searchParams.get('page')); const direction = url.searchParams.get('direction');
     let rows = direction === 'sale' ? [invoices.get(13)] : page === 2 ? [invoices.get(12)] : [invoices.get(10), invoices.get(11), invoices.get(12), ...(invoices.has(14) ? [invoices.get(14)] : [])];
@@ -715,6 +731,41 @@ global.fetch = async (path, init = {}) => {
   const revision = calls.filter(call=>call.path === '/api/atomer-billing/preview').at(-1).body;
   assert.deepEqual(revision.replacement,{invoice_id:95,reason:'Corrected invoice address'});
   assert(required('billing-issue').disabled, 'Previewing the replacement does not authorize issuing it');
+  await render('/invoices');
+  assert(!calls.some(c => c.path.startsWith('/api/invoices/progress')), 'Closed overview does not fetch files');
+  await click('invoice-progress-toggle');
+  await input('progress-year', '2024');
+  assert.equal(router.state.location.search, '?progress=2024');
+  const progress = required('invoice-progress');
+  assert(!progress.textContent.includes('Service fixture'));
+  await input('progress-search','outdoor alias');
+  const row = required(progress.querySelector('.progress-row'));
+  assert.deepEqual([...row.cells].slice(2,6).map(c=>c.textContent),['1','1','1','1']);
+  await click(row.querySelector('button'));
+  assert(progress.textContent.includes('SOURCE-1'));
+  assert(progress.querySelector('a[href="/invoices/11"]'));
+  const detail = required(progress.querySelector('.progress-detail'));
+  await click(detail.querySelector('summary'));
+  await input(detail.querySelector('textarea'), 'number,invoice_date\nNEW,2024-02-01');
+  await click(detail.querySelector('.actions button'));
+  await click(detail.querySelector('.actions button.primary'));
+  assert(!calls.some(c => c.path.endsWith('/progress/lists')));
+  await click('save-invoice-statement');
+  const saved = calls.find(c => c.path.endsWith('/progress/lists')).body;
+  assert.equal(saved.checklist.date_from,'2024-01-01');
+  assert.equal(saved.checklist.date_to,'2024-12-31');
+  assert.equal(saved.subject,'goods:fixture-vendor');
+  assert(!calls.some(c => c.path.endsWith('/completeness/register')), 'Saving a statement never registers invoices');
+  await click('progress-service');
+  assert(progress.textContent.includes('Service fixture'));
+  assert(!progress.textContent.includes('Fixture vendor'));
+  await click('progress-add');
+  await input('progress-names','Not a name\tsecret@example.invalid');
+  await click('progress-names-save');
+  assert(!calls.some(c => c.path.endsWith('/progress/names')));
+  await input('progress-names','Example Service');
+  await click('progress-names-save');
+  assert.equal(calls.find(c => c.path.endsWith('/progress/names')).body.kind,'service');
   await act(async () => root.unmount());
   console.log('invoice UI: suppliers, financial overview, original uploads/exports, payment recovery, reasoned processing/archive, exact UUID retries, archived filters and receipt safeguards passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,0 +1,31 @@
+.invoice-archive .invoice-progress { display:grid; gap:.65rem; min-width:0; }
+.invoice-progress .toolbar h2 { margin:0 auto 0 0; }
+.invoice-progress .toolbar :is(select,input[type=search]) { width:auto; max-width:100%; font-size:.84rem; }
+.invoice-progress .toolbar input[type=search] { flex:1 1 11rem; max-width:18rem; }
+.invoice-progress .toolbar button, .invoice-progress .progress-add button { font-size:.84rem; }
+.invoice-progress .progress-add { display:grid; gap:.4rem; justify-items:start; }
+.invoice-progress .progress-add label { width:100%; }
+.invoice-progress .progress-table { max-height: min(64vh, 46rem); overflow:auto; scrollbar-gutter:stable; }
+.invoice-progress .progress-table > table { border-collapse:separate; border-spacing:0; font-variant-numeric:tabular-nums; }
+.invoice-progress .progress-table > table > thead th { position:sticky; top:0; z-index:2; padding:.58rem .55rem; }
+.invoice-progress .progress-row td { padding:.44rem .55rem; cursor:pointer; }
+.invoice-progress .progress-row button.quiet { padding:.14rem 0; border:none; font-weight:600; text-align:left; justify-content:start; }
+.invoice-progress .progress-row button svg { flex:none; }
+.invoice-progress .progress-row[data-open=true] td { background:var(--color-accent-subtle); }
+.invoice-progress .progress-row td:first-child { min-width:10rem; }
+.invoice-progress .progress-row td .secondary { margin-top:.08rem; }
+.invoice-progress .progress-detail { display:grid; gap:.55rem; overflow-wrap:anywhere; min-width:0; }
+.invoice-progress .progress-detail .actions { justify-content:flex-start; margin:0; }
+.invoice-progress .progress-detail details > summary, .invoice-progress .progress-legacy > summary { margin:0; color:var(--color-accent); }
+.invoice-progress .progress-detail .panel { margin-top:.7rem; }
+.invoice-progress .progress-detail .panel fieldset { display:grid; gap:.7rem; }
+.invoice-progress .progress-docs > div { display:flex; flex-wrap:wrap; gap:.25rem .9rem; max-height:9rem; overflow:auto; margin-top:.25rem; }
+.invoice-progress .progress-docs a { text-decoration:underline; }
+@media (max-width: 860px) {
+  .invoice-progress .progress-table { container-type:inline-size; }
+  .invoice-progress .progress-row td:first-child, .invoice-progress .progress-table > table > thead th:first-child {
+    position:sticky; left:0; background:var(--color-bg-secondary); max-width:10rem; min-width:8rem; z-index:1;
+  }
+  .invoice-progress .progress-table > table > thead th:first-child { z-index:3; background:var(--color-bg-tertiary); }
+  .invoice-progress .progress-detail { position:sticky; left:.6rem; width:calc(100cqw - 1.5rem); }
+}
