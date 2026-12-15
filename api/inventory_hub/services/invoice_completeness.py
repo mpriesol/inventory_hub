@@ -300,6 +300,11 @@ async def compare(db, request: ChecklistRequest):
           lower(btrim(ui.invoice_number))=ANY(CAST(:numbers AS text[])) AND
           (CAST(:supplier AS text) IS NULL OR s.code=:supplier)"""),
         {"numbers": sorted(numbers), "supplier": request.supplier_code})).mappings().all()
+    return compare_rows(request, rows)
+
+
+def compare_rows(request: ChecklistRequest, rows):
+    """Apply the same identity and conflict rules to a pre-scoped set of archive rows."""
     index = defaultdict(list)
     for row in rows:
         names = {row["issuer_key"]} if row["issuer_key"] else {

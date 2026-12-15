@@ -1,0 +1,128 @@
+"""Private archive and supplier statement coverage with the guarded PostgreSQL fixture."""
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+
+from sqlalchemy import text
+
+from invoice_db_fixture import DATABASE_REQUIRED, TEST_URL, InvoiceDatabaseCase
+from inventory_hub.services import invoice_archive as archive, invoice_progress as progress
+from inventory_hub.services.invoice_completeness import register_missing
+
+
+@unittest.skipUnless(TEST_URL, DATABASE_REQUIRED)
+class InvoiceProgressTests(InvoiceDatabaseCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        sql = (Path(__file__).resolve().parents[2] / "infra/db-init/078_invoice_progress.sql").read_text()
+        async with self.sessions.begin() as db:
+            for _ in range(2):
+                for part in sql.split(';'):
+                    if part.strip():
+                        await db.execute(text(part))
+        self.configs = [SimpleNamespace(code="archive-fixture", name="Fixture", is_active=True, config_error=None),
+                        SimpleNamespace(code="config-only", name="No DB", is_active=False, config_error=None)]
+
+    def statement(self, numbers, **kwargs):
+        request = dict(supplier_code="archive-fixture", date_from="2024-01-01", date_to="2024-12-31",
+                       rows=[dict(number=n, row=i, issuer="archive-fixture", raw="discard", invoice_date="2024-05-01")
+                             for i, n in enumerate(numbers, 1)])
+        return progress.Statement(**{"subject": "goods:archive-fixture", "revision": 0, "source": "owner",
+                                     "checklist": request, **kwargs})
+
+    async def report(self, year=2024):
+        async with self.sessions() as db:
+            items = (await progress.report(db, self.configs, year))["items"]
+            return {row['subject']: row for row in items}
+
+    async def test_archive_dates_files_candidates_and_source_gaps_are_distinct(self):
+        async with self.sessions.begin() as db:
+            for n, day in [('001', '2024-05-01'), ('002', '2024-03-04'), ('003', '2023-02-01'),
+                           ('001_20240502000001', None)]:
+                await archive.ingest_invoice(db, direction='purchase', supplier_id=self.supplier_id,
+                    source_kind='upload', source_key=n, metadata=dict(invoice_number=n, invoice_date=day),
+                    files=[dict(filename=n+'.pdf', content=b'%PDF-fixture-' + n.encode(), role='original')])
+            await db.execute(text("UPDATE uploaded_invoices SET archived_at=now() WHERE invoice_number <> '001'"))
+        folder = self.data_root / 'suppliers/archive-fixture/invoices/csv'
+        folder.mkdir(parents=True, exist_ok=True)
+        for key in ('001', '003', 'orphan'):
+            (folder / f'{key}.csv').write_text('test')
+        (folder.parent / 'index.latest.json').write_text('[{"number":"001","csv_path":"csv/001.csv"}]')
+        items = await self.report()
+        found = items['goods:archive-fixture']
+        self.assertEqual(found['card'], 'active')
+        self.assertEqual(items['goods:config-only']['card'], 'inactive')
+        self.assertEqual(items['goods:archive-other']['card'], 'database')
+        self.assertEqual(found['evidence'], {'csv': 3, 'unlinked': 1, 'numbers': ['orphan']})
+        docs = found['documents']
+        self.assertEqual([d['number'] for d in docs], ['001', '002', '001_20240502000001'])
+        self.assertEqual([d['archived'] for d in docs], [False, True, True])
+        self.assertTrue(docs[-1]['possible_copy'])
+        self.assertIsNone(docs[-1]['date'])
+        self.assertEqual(docs[0]['state'], 'available')
+        path = await self.scalar("SELECT file_path FROM uploaded_invoices WHERE invoice_number='001'")
+        Path(path).unlink()
+        self.assertEqual((await self.report())['goods:archive-fixture']['documents'][0]['state'], 'unavailable')
+        await self.assert_no_inventory_effects()
+
+    async def test_latest_list_rechecked_and_retries_do_not_post_documents(self):
+        s = self.statement(['001', '002'])
+        async with self.sessions.begin() as db:
+            result = await progress.save_list(db, self.configs, s, 'test')
+            self.assertEqual(result, await progress.save_list(db, self.configs, s, 'test'))
+            with self.assertRaisesRegex(archive.InvoiceArchiveError, "conflict"):
+                await progress.save_list(db, self.configs, self.statement(['003']), 'test')
+        self.assertEqual(await self.scalar("SELECT count(*) FROM invoice_progress_lists"), 1)
+        self.assertNotIn('discard', str(await self.scalar("SELECT entries FROM invoice_progress_lists")))
+        self.assertEqual(await self.scalar("SELECT count(*) FROM uploaded_invoices"), 0)
+        self.assertIsNone((await self.report(2023))['goods:archive-fixture']['check'])
+        self.assertEqual((await self.report())['goods:archive-fixture']['check']['missing'], ['001', '002'])
+        async with self.sessions.begin() as db:
+            await register_missing(db, self.statement(['001', '003']).checklist, 'test')
+        item = (await self.report())['goods:archive-fixture']
+        self.assertEqual(item['check']['found'], 1)
+        self.assertEqual(item['check']['missing'], ['002'])
+        self.assertEqual(len(item['check']['extra']), 1)
+        self.assertEqual(item['documents'][0]['state'], 'header')
+        async with self.sessions.begin() as db:
+            await db.execute(text("UPDATE uploaded_invoices SET archived_at=now() WHERE invoice_number='001'"))
+        self.assertEqual((await self.report())['goods:archive-fixture']['check']['review'],
+                         [{'number':'001','reason':'archived'}])
+        await self.assert_no_inventory_effects()
+
+    async def test_private_roster_no_card_or_payment_and_review_survives_link(self):
+        names = progress.Roster(kind='goods', names=[dict(name='New supplier', aliases=['Former'])])
+        async with self.sessions.begin() as db:
+            for _ in range(2):
+                await progress.add_names(db, self.configs, names, 'test')
+            await progress.add_names(db, self.configs, progress.Roster(kind='service', names=[dict(name='New supplier')]), 'test')
+        self.assertEqual(await self.scalar("SELECT count(*) FROM suppliers"), 2)
+        items = await self.report()
+        self.assertTrue(items['service:newsupplier']['service'])
+        pending, = [v for k, v in items.items() if k.startswith('pending:')]
+        self.assertEqual(pending['aliases'], ['Former'])
+        s = self.statement(['001'], subject=pending['subject'])
+        s.checklist.supplier_code = None
+        s.checklist.rows[0].issuer = 'New supplier'
+        async with self.sessions.begin() as db:
+            self.assertEqual(len((await progress.compare(db, self.configs, s))['missing']), 1)
+            await progress.save_list(db, self.configs, s, 'test')
+            await progress.add_names(db, self.configs, progress.Roster(kind='goods',
+                names=[dict(name='New supplier', code='archive-fixture')]), 'test')
+        items = await self.report()
+        self.assertNotIn(pending['subject'], items)
+        self.assertEqual(items['goods:archive-fixture']['check']['missing'], ['001'])
+        await self.assert_no_inventory_effects()
+
+    async def test_no_false_confirmation(self):
+        async with self.sessions.begin() as db:
+            for bad in [self.statement(['001', '001']), self.statement(['']), self.statement(['004'])]:
+                if bad.checklist.rows[0].number == '004':
+                    bad.checklist.rows[0].issuer = 'Different issuer'
+                with self.assertRaisesRegex(archive.InvoiceArchiveError, 'invoice_progress_rows'):
+                    await progress.save_list(db, self.configs, bad, 'test')
+            bad = self.statement(['005'])
+            bad.checklist.date_from = bad.checklist.date_to
+            with self.assertRaisesRegex(archive.InvoiceArchiveError, 'invoice_progress_dates'):
+                await progress.save_list(db, self.configs, bad, 'test')
+        self.assertEqual(await self.scalar("SELECT count(*) FROM invoice_progress_lists"), 0)

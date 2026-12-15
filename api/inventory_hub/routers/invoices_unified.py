@@ -19,7 +19,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends, Query, U
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from inventory_hub.access import operator_access
+from inventory_hub.access import admin_access, operator_access
 from inventory_hub.file_access import stored_document_path, document_response
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from inventory_hub.database import get_session
 from inventory_hub.services.invoice_issuers import related_purchase_invoices
-from inventory_hub.services import invoice_completeness, invoice_products
+from inventory_hub.services import invoice_completeness, invoice_products, invoice_progress
 from inventory_hub.services import invoice_batch_payments as batch_payments
 from inventory_hub.services import invoice_finance as finance
 from inventory_hub.services import invoice_processing as processing
@@ -114,6 +114,49 @@ class PaymentUpdateRequest(BaseModel):
 # ============================================================================
 # Endpoints
 # ============================================================================
+
+async def _progress_configs():
+    # Reuse the read-only, secret-free supplier card projection.
+    from inventory_hub.routers.suppliers import list_suppliers
+    return await asyncio.to_thread(list_suppliers)
+
+
+@router.get("/progress")
+async def invoice_progress_report(year: int = Query(ge=2000, le=2100), db: AsyncSession = Depends(get_session)):
+    return await invoice_progress.report(db, await _progress_configs(), year)
+
+
+async def _progress_write(operation, payload, request, db):
+    from inventory_hub.services.invoice_archive import InvoiceArchiveError
+    try:
+        result = await operation(db, await _progress_configs(), payload, _actor(request))
+        await db.commit()
+        return result
+    except InvoiceArchiveError as error:
+        await db.rollback()
+        raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
+
+
+@router.post("/progress/names", dependencies=[Depends(admin_access)])
+async def add_progress_names(payload: invoice_progress.Roster, request: Request,
+                             db: AsyncSession = Depends(get_session)):
+    return await _progress_write(invoice_progress.add_names, payload, request, db)
+
+
+@router.post("/progress/compare")
+async def compare_progress_list(payload: invoice_progress.Statement, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.invoice_archive import InvoiceArchiveError
+    try:
+        return await invoice_progress.compare(db, await _progress_configs(), payload)
+    except InvoiceArchiveError as error:
+        raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
+
+
+@router.post("/progress/lists")
+async def save_progress_list(payload: invoice_progress.Statement, request: Request,
+                             db: AsyncSession = Depends(get_session)):
+    return await _progress_write(invoice_progress.save_list, payload, request, db)
+
 
 @router.get("/supplier-options")
 async def supplier_filter_options(db: AsyncSession = Depends(get_session)):
