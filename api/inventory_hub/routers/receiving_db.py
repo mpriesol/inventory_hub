@@ -990,7 +990,7 @@ async def finalize_session(
         raise HTTPException(409, detail={"code": "receiving_posting_revision_changed"})
     if receiving_operations.archived(session):
         raise HTTPException(409, detail={"code": "receiving_archived"})
-    split = (session.session_data or {}).get("receipt_split")
+    split = (getattr(session, "session_data", None) or {}).get("receipt_split")
     if split and (request.open_remainder or request.direct_to_orders):
         for name in ("open_remainder", "direct_to_orders"):
             if getattr(request, name) != {int(k): Decimal(v) for k, v in split[name].items()}:
