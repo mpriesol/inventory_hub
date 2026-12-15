@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const ts = require('typescript');
 const { JSDOM } = require('jsdom');
-const dom = new JSDOM('<!doctype html><button id="launcher">Open card</button><div id="root"></div>', { url: 'https://hub.example.test/products' });
+const dom = new JSDOM('<!doctype html><button id="launcher">Open card</button><div id="root"></div>', { url: 'https://hub.example.test/stocktakes' });
 global.window = dom.window; global.document = dom.window.document;
 Object.defineProperty(global, 'navigator', { value: dom.window.navigator, configurable: true });
 window.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
@@ -90,6 +90,9 @@ async function change(el,value) {
   const visible=()=>[...document.querySelectorAll('.st-list .st-row')];
   const button=(label)=>[...document.querySelectorAll('button')].find(el=>el.textContent===label);
   const click=async(el)=>{assert(el);await act(async()=>{el.click();await tick();});};
+  assert(document.querySelector('.st-setup'));
+  assert(document.querySelector('.st-intent button[aria-pressed=true]').textContent.includes('Iba preveriť'));
+  await click(document.querySelector('.st-resume button'));
   assert.equal(visible().length,4);
   const viewSelector=document.querySelector('.hub-section .st-toolbar label:last-of-type select');
   await change(viewSelector,'parents');
@@ -168,7 +171,7 @@ async function change(el,value) {
   await change(setup.querySelectorAll('select')[1],'category');
   await change(setup.querySelectorAll('select')[2],'Equipment');
   await click(button('Začať kontrolnú inventúru'));
-  assert.equal(starts.length,1);assert.deepEqual(starts[0].scope,{kind:'category',category:'Equipment'});
+  assert.equal(starts.length,1);assert.deepEqual(starts[0].scope,{kind:'category',category:'Equipment',report_only:true});
   assert(document.querySelector('.st-heading').textContent.includes('Equipment'));
   await act(async()=>root.unmount());
   console.log('Stocktake families, units, read-only search, scan recovery, last card, refresh, close and scoped setup passed.');

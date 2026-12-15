@@ -66,7 +66,8 @@ const makeInvoice = (id, extra = {}) => ({ id, direction: 'purchase', document_t
   payment_status: 'unpaid', receiving_status: 'in_progress', is_overdue: true, days_until_due: -7, is_parsed: true, created_at: '2026-10-01T12:00:00Z', updated_at: '2026-10-01T12:00:00Z',
   paid_at: null, paid_amount: '0.00', payment_revision: 0, parse_error: null, receiving_session_id: 67, receiving_invoice_number: 'SUP/2026 98', notes: null,
   finance: finance(), lines: [{ id: 1, line_number: 1, ean: '8580000000001', supplier_sku: 'RAW-1', product_name: 'Fixture part', quantity: '2.5', unit: 'm', unit_price: '0.00', unit_price_with_vat: '0.00', total_price: '0.00', total_price_with_vat: '0.00', matched_product_id: 18, product_sku: 'TP-RAW-1' }], ...extra });
-const invoices = new Map([[10, makeInvoice(10)], [11, makeInvoice(11, { finance: finance({ paid_amount: null, outstanding_amount: null, status: 'unknown', opening_required: true }), source_kind: 'supplier' })],
+const invoices = new Map([[10, makeInvoice(10, { processing: { revision: 0, status: 'unprocessed', manual_status: 'unprocessed',
+    archived: false, receipts: [], allowed_actions: ['process_without_stock', 'archive'], action_blockers: {}, history: [] } })], [11, makeInvoice(11, { finance: finance({ paid_amount: null, outstanding_amount: null, status: 'unknown', opening_required: true }), source_kind: 'supplier' })],
   [12, makeInvoice(12, { total_amount: '0.00', total_with_vat: '0.00', finance: finance({ gross_amount: '0.00', paid_amount: '0.00', outstanding_amount: '0.00', status: 'paid', is_overdue: false }) })],
   [13, makeInvoice(13, { direction: 'sale', source_kind: 'shop', supplier_id: null, supplier_name: null, shop_code: 'biketrek', shop_name: 'BIKETREK' })]]);
 const stats = direction => ({ direction, total_invoices: 4, unpaid_count: 2, overdue_count: 2,
@@ -333,6 +334,15 @@ global.fetch = async (path, init = {}) => {
   await render('/invoices?page=2');
   assert.equal(calls.filter(call => new URL(call.path, dom.window.location.href).pathname === '/api/invoices').at(-1).path.includes('page=2'), true, 'Opening a paginated URL does not reset the page');
   await click('invoice-prev'); assert(element('invoice-row-10'));
+  await click('invoice-payment-action-10');
+  assert(required('invoice-payment-form').closest('dialog'));
+  assert.equal(router.state.location.pathname, '/invoices');
+  await click(document.querySelector('dialog header button'));
+  await click('invoice-receiving-action-10');
+  assert(required('invoice-processing-panel').closest('dialog'));
+  assert(![...required('invoice-processing-action').options].some(opt => opt.value === 'archive'));
+  await click(document.querySelector('dialog header button'));
+
   assert(required('invoice-row-12').textContent.includes('0.00 EUR'), 'Known zero is not shown as missing');
   assert(!element('invoice-dashboard'), 'Overview is collapsed by default');
   assert(!element('invoice-dropzone'), 'Drop and manual upload appear only after Add invoice');

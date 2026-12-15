@@ -18,6 +18,7 @@ export function StocktakeStart({warehouses, busy, pending, onStart, onCancel}: P
   const primary = warehouses.find(w => w.is_default) ?? warehouses[0];
   const [chosenWarehouse, setWarehouse] = useState<number | null>(null);
   const warehouse = chosenWarehouse ?? primary?.id;
+  const [reportOnly, setReportOnly] = useState(true);
   const [kind, setKind] = useState<Scope['kind']>('items');
   const [query, setQuery] = useState(''), [category, setCategory] = useState('');
   const [categories, setCategories] = useState<string[]>([]), [selected, setSelected] = useState<PreviewCard[]>([]);
@@ -57,6 +58,12 @@ export function StocktakeStart({warehouses, busy, pending, onStart, onCancel}: P
     {kind, product_ids:selected.map(row => row.product_id)};
   const ready = kind === 'full' || (kind === 'category' ? !!category : selected.length > 0);
   return <section className="st-setup" aria-label={s('newCount')}>
+    <h2>{s('newCount')}</h2>
+    <div className="st-intent" role="group" aria-label={s('purpose')}>
+      <button type="button" disabled={locked} aria-pressed={reportOnly} onClick={() => setReportOnly(true)}>{s('checkOnly')}</button>
+      <button type="button" disabled={locked} aria-pressed={!reportOnly} onClick={() => setReportOnly(false)}>{s('adjustCount')}</button>
+    </div>
+    <p>{s(reportOnly ? 'checkOnlyHelp' : 'adjustCountHelp')}</p>
     <div className="st-toolbar">
       <label>{s('warehouse')}<select value={warehouse ?? ''} disabled={locked} onChange={e => { setWarehouse(Number(e.target.value)); clearSelection(); }}>
         {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
@@ -85,7 +92,7 @@ export function StocktakeStart({warehouses, busy, pending, onStart, onCancel}: P
       </div>}
     </>}
     <div className="st-toolbar"><button type="button" disabled={busy || !warehouse || !ready}
-      onClick={() => { if (warehouse) onStart(warehouse, scope); }}>{s(pending ? 'retry' : kind === 'full' ? 'startFull' : 'startCheck')}</button>
+      onClick={() => { if (warehouse) onStart(warehouse, reportOnly ? {...scope, report_only: true} : scope); }}>{s(pending ? 'retry' : reportOnly ? 'startCheck' : kind === 'full' ? 'startFull' : 'startPartial')}</button>
       {onCancel && <button type="button" disabled={locked} onClick={onCancel}>{s('cancel')}</button>}</div>
   </section>;
 }

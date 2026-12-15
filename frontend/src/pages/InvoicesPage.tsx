@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { InvoiceDetailPage, type InvoiceQuickAction } from './InvoiceDetailPage';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Download, RefreshCw, Upload, ChevronLeft, ChevronRight, FileText, BarChart3, ChevronDown, ChevronUp } from 'lucide-react';
@@ -84,6 +85,11 @@ export function InvoicesPage() {
   const applied = useMemo(() => filtersFromUrl(new URLSearchParams(query)), [query]);
   const page = Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1);
   const [filters, setFilters] = useState(applied);
+  const [mobileFilters, setMobileFilters] = useState(false);
+  const [mobileTools, setMobileTools] = useState(false);
+  const activeFilters = Object.entries(applied).filter(([key, value]) => value && key !== 'direction' &&
+    key !== 'sort_by' && key !== 'sort_order' && key !== 'payment_status' && key !== 'is_overdue').length;
+  const loadedList = useRef<{ query: string; access: number } | null>(null);
   const [data, setData] = useState<InvoiceArchivePage | null>(null);
   const [stats, setStats] = useState<InvoiceArchiveStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,6 +109,7 @@ export function InvoicesPage() {
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [working, setWorking] = useState(false);
+  const [quick, setQuick] = useState<Pick<InvoiceQuickAction, 'id' | 'mode'> | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [archiveStatus, setArchiveStatus] = useState<InvoiceArchiveStatus | null>(null);
   const [archiveStatusError, setArchiveStatusError] = useState(false);
@@ -120,8 +127,9 @@ export function InvoicesPage() {
 
   useEffect(() => { setFilters(applied); setSelected(new Set()); }, [applied]);
   useEffect(() => {
-    const controller = new AbortController(); setLoading(true); setError(''); setData(null); setSelected(new Set());
-    getInvoiceArchive(applied, page, controller.signal).then(value => { if (!controller.signal.aborted) setData(value); })
+    const controller = new AbortController(); setLoading(true); setError('');
+    if (loadedList.current?.query !== query || loadedList.current.access !== access) { setData(null); setSelected(new Set()); }
+    getInvoiceArchive(applied, page, controller.signal).then(value => { if (!controller.signal.aborted) { loadedList.current = {query, access}; setData(value); } })
       .catch(reason => { if (!controller.signal.aborted) setError(invoiceError(reason, t('invoiceArchive.loadFailed'))); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -220,9 +228,10 @@ export function InvoicesPage() {
     </button>
   </th>;
 
-  return <div className="invoice-archive">
+  return <div className="invoice-archive invoice-list">
+    {quick && <InvoiceDetailPage key={access + ':' + quick.id} quick={{ ...quick, onClose: () => setQuick(null), onSaved: () => setRefresh(v => v + 1) }}/>}
     <header><div>{receivingBatch && <Link data-testid="invoice-return-batch" to={`/receiving?${new URLSearchParams({ batch: receivingBatch })}`}>{t('invoiceArchive.returnToReceipt')}</Link>}
-      <h1>{t('invoiceArchive.title')}</h1><p className="muted">{t('invoiceArchive.subtitle')}</p></div>
+      <h1>{t('invoiceArchive.title')}</h1></div>
       <div className="actions"><button data-testid="invoice-refresh" disabled={working || loading} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} />{t('common.refresh')}</button>
         {applied.direction === 'purchase' ? <>
           {downloadableSuppliers.length > 0 && <button type="button" data-testid="invoice-supplier-download-open" disabled={working} aria-expanded={supplierDownload !== null}
@@ -231,16 +240,18 @@ export function InvoicesPage() {
           <button className="primary" data-testid="invoice-upload-open" disabled={working} onClick={() => setUploadOpen(value => !value)}><Upload size={16} />{t('invoiceArchive.addInvoice')}</button></>
           : <button className="primary" data-testid="invoice-sync-open" disabled={working} onClick={() => setSyncOpen(value => !value)}><Download size={16} />{t('invoiceArchive.syncShop')}</button>}</div>
     </header>
-    <div className="status-tabs" aria-label={t('invoiceArchive.direction')}>
+    <div className="invoice-nav"><div className="status-tabs" aria-label={t('invoiceArchive.direction')}>
       {(['purchase', 'sale'] as const).map(direction => <button key={direction} data-testid={`invoice-direction-${direction}`} disabled={working} aria-pressed={applied.direction === direction} onClick={() => { apply({ ...invoiceArchiveDefaults, direction }); setUploadOpen(false); setShowCalendar(false); setSyncOpen(false); setSupplierDownload(null); setSupplierResult(null); }}>
         {t(`invoiceArchive.directionLabels.${direction}`)}</button>)}
     </div>
-    <div className="invoice-view-tools"><button type="button" className="quiet" data-testid="invoice-summary-toggle" aria-expanded={showDashboard} aria-controls="invoice-financial-overview" onClick={() => setShowDashboard(value => !value)}>
+    <button type="button" className="mobile-toggle" aria-expanded={mobileTools} aria-controls="invoice-view-tools"
+      onClick={() => setMobileTools(!mobileTools)}>{t('workflow.tools')} <ChevronDown size={15}/></button>
+    <div id="invoice-view-tools" className="invoice-view-tools" data-expanded={mobileTools}><button type="button" className="quiet" data-testid="invoice-summary-toggle" aria-expanded={showDashboard} aria-controls="invoice-financial-overview" onClick={() => setShowDashboard(value => !value)}>
       <BarChart3 size={16} />{t(showDashboard ? 'invoiceArchive.hideSummary' : 'invoiceArchive.showSummary')}{showDashboard ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
     </button>{applied.direction === 'purchase' && <button type="button" className="quiet" data-testid="invoice-calendar-toggle" aria-expanded={showCalendar} aria-controls="invoice-due-planning" onClick={() => setShowCalendar(value => !value)}>
       {t(showCalendar ? 'invoiceCalendar.hide' : 'invoiceCalendar.show')}{showCalendar ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
     </button>}{applied.direction === 'purchase' && <button type="button" data-testid="invoice-progress-toggle" aria-expanded={showCompleteness}
-        onClick={() => changeProgress(showCompleteness ? undefined : currentYear)}>{t('invoiceArchive.completeness.title')}</button>}</div>
+        onClick={() => changeProgress(showCompleteness ? undefined : currentYear)}>{t('invoiceArchive.completeness.title')}</button>}</div></div>
     {showCompleteness && <InvoiceProgress key={access} year={Number.isInteger(progressYear) && progressYear >= 2000 && progressYear <= currentYear ? progressYear : currentYear}
       changeYear={changeProgress} refresh={refresh} suppliers={suppliers} initialSupplier={applied.supplier_code}
       onSaved={() => setRefresh(v => v + 1)} from={applied.date_from} to={applied.date_to} />}
@@ -248,7 +259,7 @@ export function InvoicesPage() {
       <Link className="primary" data-testid="atomer-billing-open" to="/xtrek/billing">{t('salesBilling.title')}</Link>}
     {error && <div role="alert" className="notice error" data-testid="invoice-error">{error}</div>}
     {message && <div role="status" className="notice success">{message}</div>}
-    {applied.direction === 'purchase' && <p className="muted small">{t('invoiceArchive.automaticArchive')}</p>}
+
     {applied.direction === 'purchase' && supplierDownload !== null && <form className="panel" onSubmit={event => { event.preventDefault(); void downloadFromSupplier(); }}>
       <fieldset disabled={working}><div className="fields"><label>{t('invoiceArchive.supplier')}
         <select data-testid="invoice-supplier-download-select" value={supplierDownload} onChange={event => { setSupplierDownload(event.target.value); setSupplierResult(null); }}>
@@ -291,7 +302,9 @@ export function InvoicesPage() {
       <div className="status-tabs" aria-label={t('invoiceArchive.paymentStatus')}>
         {['all', 'unpaid', 'partial', 'paid', 'overdue', 'unknown'].map(value => <button key={value} data-testid={`invoice-status-${value}`} disabled={working} aria-pressed={status === value} onClick={() => statusFilter(value)}>{t(`invoiceArchive.status.${value}`)}</button>)}
       </div>
-      <form onSubmit={event => { event.preventDefault(); apply(); }} style={{ marginTop: '1rem' }}><fieldset disabled={working}>
+      <button type="button" className="mobile-toggle" data-testid="invoice-filter-toggle" aria-expanded={mobileFilters} aria-controls="invoice-list-filters"
+        onClick={() => setMobileFilters(!mobileFilters)}>{t('workflow.filters')}{activeFilters > 0 && ' (' + activeFilters + ')'} <ChevronDown size={15}/></button>
+      <form id="invoice-list-filters" data-expanded={mobileFilters} onSubmit={event => { event.preventDefault(); apply(); }} style={{ marginTop: '1rem' }}><fieldset disabled={working}>
         <div className="fields">
           <label>{t('invoiceArchive.invoice_number')}<input data-testid="invoice-search" value={filters.f_invoice_number} onChange={event => update('f_invoice_number', event.target.value)} /></label>
           {applied.direction === 'purchase' ? <label>{t('invoiceArchive.supplier')}<select data-testid="invoice-supplier-filter" value={filters.supplier_code}
@@ -310,17 +323,17 @@ export function InvoicesPage() {
           <label className="check"><input type="checkbox" data-testid="invoice-include-archived" checked={filters.include_archived === 'true'} onChange={event => update('include_archived', event.target.checked ? 'true' : '')} />{t('invoiceArchive.processing.includeArchived')}</label>
 
         </div></details>
-        <div className="actions"><button type="submit" data-testid="invoice-apply-filters">{t('invoiceArchive.applyFilters')}</button><button type="button" className="quiet" onClick={() => apply({ ...invoiceArchiveDefaults, direction: applied.direction })}>{t('invoiceArchive.clearFilters')}</button></div>
+        <div className="actions filter-actions"><button type="submit" data-testid="invoice-apply-filters">{t('invoiceArchive.applyFilters')}</button><button type="button" className="quiet" onClick={() => apply({ ...invoiceArchiveDefaults, direction: applied.direction })}>{t('invoiceArchive.clearFilters')}</button></div>
       </fieldset></form>
     </section>
     {showCalendar && applied.direction === 'purchase' && <div id="invoice-due-planning"><InvoiceDueCalendar filters={applied} refresh={refresh} /></div>}
     <section className="panel">
       <header><div><h2>{t('invoiceArchive.archive')}</h2><p className="muted small">{t('invoiceArchive.documentsCount', { count: data?.total || 0 })}</p></div><div className="actions">
-        <span className="muted small">{t('invoiceArchive.selectedCount', { count: selected.size })}</span><button className="primary" data-testid="invoice-batch-download" disabled={working || loading || !selected.size} onClick={() => download([...selected])}><Download size={15} />{t('invoiceArchive.accountantExport')}</button>
+        <span className="muted small">{t('invoiceArchive.selectedCount', { count: selected.size })}</span><button title={t('invoiceArchive.exportHelp')} data-testid="invoice-batch-download" disabled={working || loading || !selected.size} onClick={() => download([...selected])}><Download size={15} />{t('invoiceArchive.accountantExport')}</button>
       </div></header>
       {applied.direction === 'purchase' && <InvoiceBatchPayments key={access} selected={[...selected]} disabled={working || loading}
         onApplied={() => setRefresh(value => value + 1)} />}
-      <p className="muted small">{t('invoiceArchive.exportHelp')}</p>
+
       <div className="table-scroll"><table data-testid="invoice-table"><thead><tr>
         <th><input aria-label={t('invoiceArchive.selectPage')} data-testid="invoice-select-page" type="checkbox" disabled={working || loading || !rows.length} checked={rows.length > 0 && rows.every(row => selected.has(row.id))} onChange={event => setSelected(event.target.checked ? new Set(rows.map(row => row.id)) : new Set())} /></th>
         {sortHeader('invoice_number', 'invoice_number')}{sortHeader(applied.direction === 'purchase' ? 'supplier' : 'source', 'supplier_name')}
@@ -328,16 +341,16 @@ export function InvoicesPage() {
         {sortHeader('total_amount', 'total_amount', true)}{sortHeader('outstanding', 'outstanding_amount', true)}{sortHeader('paymentStatus', 'payment_status')}
         {applied.direction === 'purchase' && sortHeader('receiving', 'receiving_status')}{sortHeader('file', 'original_filename')}
       </tr></thead><tbody>
-        {loading ? <tr><td colSpan={10} className="empty" role="status">{t('common.loading')}</td></tr> : !rows.length ? <tr><td colSpan={10} className="empty"><FileText size={22} style={{ display: 'inline', marginRight: '.5rem' }} />{t('invoiceArchive.empty')}</td></tr> : rows.map(invoice => <tr key={invoice.id} data-testid={`invoice-row-${invoice.id}`}>
+        {loading && !data ? <tr><td colSpan={10} className="empty" role="status">{t('common.loading')}</td></tr> : !rows.length ? <tr><td colSpan={10} className="empty"><FileText size={22} style={{ display: 'inline', marginRight: '.5rem' }} />{t('invoiceArchive.empty')}</td></tr> : rows.map(invoice => <tr key={invoice.id} data-testid={`invoice-row-${invoice.id}`}>
           <td><input type="checkbox" disabled={working} aria-label={t('invoiceArchive.selectInvoice', { number: invoiceTitle(invoice) })} checked={selected.has(invoice.id)} onChange={event => setSelected(old => { const next = new Set(old); event.target.checked ? next.add(invoice.id) : next.delete(invoice.id); return next; })} /></td>
-          <td><Link to={`/invoices/${invoice.id}`}>{invoiceTitle(invoice)}</Link><span className="secondary file-name">{invoice.original_filename}</span>{invoice.document_type && invoice.document_type !== 'invoice' && <span className={invoice.document_type === 'credit_note' ? 'badge credit-note' : 'badge'}>{t(`invoiceArchive.documentType.${invoice.document_type}`, { defaultValue: invoice.document_type })}</span>}{invoice.archived_at && <span className="badge">{t('invoiceArchive.processing.archived')}</span>}</td>
+          <td><Link title={invoice.original_filename || undefined} to={`/invoices/${invoice.id}`}>{invoiceTitle(invoice)}</Link>{invoice.document_type && invoice.document_type !== 'invoice' && <span className={invoice.document_type === 'credit_note' ? 'badge credit-note' : 'badge'}>{t(`invoiceArchive.documentType.${invoice.document_type}`, { defaultValue: invoice.document_type })}</span>}{invoice.archived_at && <span className="badge">{t('invoiceArchive.processing.archived')}</span>}</td>
           <td>{invoice.supplier_name || invoice.shop_name || invoice.shop_code || '—'}{invoice.customer_name && <span className="secondary">{invoice.customer_name}</span>}</td>
           <td>{invoiceDate(invoice.invoice_date, i18n.language)}</td><td>{invoiceDate(invoice.due_date, i18n.language)}</td>
           <td className="amount">{invoiceMoney(invoice.finance ? invoice.finance.gross_amount : invoice.total_with_vat ?? invoice.total_amount, invoice.currency, i18n.language)}</td>
           <td className="amount">{invoiceMoney(invoice.finance?.outstanding_amount, invoice.currency, i18n.language)}</td>
-          <td><InvoicePaymentBadge invoice={invoice} /></td>{applied.direction === 'purchase' && <td><span className="badge">{t(`invoiceArchive.receivingStatus.${invoice.processing_status === 'processed_without_stock' ? 'processed_without_stock' : invoice.receiving_status}`, { defaultValue: invoice.receiving_status })}</span></td>}
+          <td><button className="row-action" aria-haspopup="dialog" data-testid={`invoice-payment-action-${invoice.id}`} onClick={() => setQuick({id: invoice.id, mode: 'payment'})}><InvoicePaymentBadge invoice={invoice} /></button></td>{applied.direction === 'purchase' && <td><button className="row-action" aria-haspopup="dialog" data-testid={`invoice-receiving-action-${invoice.id}`} onClick={() => setQuick({id: invoice.id, mode: 'receiving'})}><span className="badge">{t(`invoiceArchive.receivingStatus.${invoice.processing_status === 'processed_without_stock' ? 'processed_without_stock' : invoice.receiving_status}`, { defaultValue: invoice.receiving_status })}</span></button></td>}
           <td>{invoice.direction === 'purchase' && <span className={`badge ${!invoice.original_filename ? 'header-only' : ''}`}>{t(`invoiceArchive.completeness.${!invoice.original_filename ? 'headerOnly' : invoice.is_parsed && invoice.items_count > 0 ? 'withLines' : 'originalOnly'}`)}</span>}
-          <button className="quiet" disabled={working || !invoice.original_filename} data-testid={`invoice-download-${invoice.id}`} aria-label={t('invoiceArchive.downloadInvoice', { number: invoiceTitle(invoice) })} onClick={() => download(invoice.id)}><Download size={15} /></button></td>
+          <button className="quiet file-download" disabled={working || !invoice.original_filename} data-testid={`invoice-download-${invoice.id}`} aria-label={t('invoiceArchive.downloadInvoice', { number: invoiceTitle(invoice) })} onClick={() => download(invoice.id)}><Download size={15} /></button></td>
         </tr>)}
       </tbody></table></div>
       <footer><span className="muted small">{t('invoiceArchive.pagination', { page, pages: Math.max(1, data?.total_pages || 1) })}</span><div className="actions"><button data-testid="invoice-prev" aria-label={t('invoiceArchive.previousPage')} disabled={loading || working || page <= 1} onClick={() => apply(applied, page - 1)}><ChevronLeft size={17} /></button><button data-testid="invoice-next" aria-label={t('invoiceArchive.nextPage')} disabled={loading || working || page >= (data?.total_pages || 1)} onClick={() => apply(applied, page + 1)}><ChevronRight size={17} /></button></div></footer>

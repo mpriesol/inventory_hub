@@ -5,7 +5,7 @@ export interface CountLine {
   expected: string | null; counted: string | null; version: number; movement_changed: boolean;
   family_key: string | null; family_name: string | null; expected_reference: string | null; family_code: string | null; search_codes: string[];
 }
-export type Scope = {kind: 'full'} | {kind: 'items'; product_ids: number[]} | {kind: 'category'; category: string};
+export type Scope = {report_only?: true} & ({kind: 'full'} | {kind: 'items'; product_ids: number[]} | {kind: 'category'; category: string});
 export interface CountHeader {
   id: string; warehouse_id: number; warehouse: string; warehouse_code:string; started_at: string; closed_at: string | null;
   report_saved_at:string|null; report_saved_by:string|null; accepted_at:string|null;

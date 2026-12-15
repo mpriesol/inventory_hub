@@ -58,12 +58,12 @@ export function ReceivingSessionPage() {
   if (receiptContext.current.key !== receiptKey) receiptContext.current = { key: receiptKey, revision: 0 };
   const [summaryReady, setSummaryReady] = useState(false);
   const [receiptInfo, setReceiptInfo] = useState<{ currency?: string; warehouse?: { name: string; code: string };
-    posting_revision?: number; archived?: boolean; reversed?: boolean;
+    direct_to_orders?: Record<string, string>; mixed_continuation?: boolean; posting_revision?: number; archived?: boolean; reversed?: boolean;
     last_operation?: { id: string; action: string; reason: string; actor: string; at: string } }>({});
   const [recoveryLocked, setRecoveryLocked] = useState(false);
   const [sessionState, setSessionState] = useState<{ key: string; status: ReceivingStatus } | null>(null);
   const sessionStatus = sessionState?.key === receiptKey ? sessionState.status : null;
-  const canEdit = summaryReady && !recoveryLocked && !receiptInfo.archived && (sessionStatus === 'new' || sessionStatus === 'in_progress');
+  const canEdit = summaryReady && !receiptInfo.mixed_continuation && !recoveryLocked && !receiptInfo.archived && (sessionStatus === 'new' || sessionStatus === 'in_progress');
   const inactive = sessionStatus === 'completed' || sessionStatus === 'cancelled' || sessionStatus === 'paused';
 
   const [scannedCode,    setScannedCode]    = useState('');
@@ -74,6 +74,8 @@ export function ReceivingSessionPage() {
   const [finalizing,     setFinalizing]     = useState(false);
   const [error,          setError]          = useState<string | null>(null);
   const [preparationLine, setPreparationLine] = useState<number | null>(null);
+  const [direct, setDirect] = useState(false);
+  const [distribution, setDistribution] = useState<Record<string, string>>({});
   const [showConfirm,    setShowConfirm]    = useState(false);
   const [finalizeResult, setFinalizeResult] = useState<FinalizeResult | null>(null);
   const [showCsvModal,   setShowCsvModal]   = useState(false);
@@ -124,7 +126,7 @@ export function ReceivingSessionPage() {
     setLines(state?.lines || []);
     setStats({ matched: 0, partial: 0, pending: state?.lines?.length || 0, overage: 0, unexpected: 0 });
     setSummaryReady(false); setReceiptInfo({}); setSessionState(null); setLastScan(null); setError(null); setEditingLine(null);
-    setShowConfirm(false); setFinalizeResult(null); setShowCsvModal(false); setDoneItems({}); setShowLines(true);
+    setDirect(false); setShowConfirm(false); setFinalizeResult(null); setShowCsvModal(false); setDoneItems({}); setShowLines(true);
     mutation.current = false; setSavingEdit(false); setQuantityNeedsRefresh(false);
     setProducts(null); setProductsError(false); setSelectedProducts(new Set()); setProductFilter('all'); setPreparingProducts(false);
     scanInput.current = ''; setScannedCode(''); setQuantity(1);
@@ -236,18 +238,39 @@ export function ReceivingSessionPage() {
     scanner.enqueue(code, quantity); inputRef.current?.focus();
   };
 
+  const outstandingLines = lines.filter(line => line.stock_managed !== false && line.item_type !== 'service' && line.ordered_qty > line.received_qty);
+  const remainder = Object.fromEntries(outstandingLines.filter(line => line.id != null).map(line => [
+    String(line.id), sumDecimals([String(line.ordered_qty), '-' + String(line.received_qty)])
+  ]));
+  const directPlan: Record<string, string> = {}, openPlan: Record<string, string> = {};
+  let validSplit = true;
+  if (direct) for (const [id, remaining] of Object.entries(remainder)) {
+    const value = distribution[id] ?? remaining;
+    if (!/^\d{1,12}(?:\.\d{1,3})?$/.test(value) || Number(value) > Number(remaining)) {
+      validSplit = false; continue;
+    }
+    const outstanding = sumDecimals([remaining, '-' + value]);
+    if (Number(value) > 0) directPlan[id] = value;
+    if (Number(outstanding) > 0) openPlan[id] = outstanding;
+  }
   const doFinalize = async (force = false) => {
-    if (!sessionId || !canEdit || mutation.current || scanner.hasPending()) return;
+    if (!sessionId || !canEdit || !validSplit || mutation.current || scanner.hasPending()) return;
     const context = receiptContext.current;
     mutation.current = true; context.revision += 1;
     setFinalizing(true); setError(null); setShowConfirm(false);
     try {
       if (invoiceNote.trim()) await saveNote(invoiceNote.trim());
       await saveReceivedItems();
-      const result = await finalizeReceiving(supplier, sessionId, force, receiptInfo.posting_revision || 0);
+      const result = await finalizeReceiving(supplier, sessionId, force, receiptInfo.posting_revision || 0, direct && force ? directPlan : undefined, direct && force ? openPlan : undefined);
       if (receiptContext.current !== context) return;
+      if (result.open_remainder) {
+        setReceiptInfo(old => ({ ...old, mixed_continuation: true, direct_to_orders: directPlan }));
+        setSessionState({ key: receiptKey, status: 'in_progress' }); setFinalizing(false);
+        return;
+      }
       setSessionState({ key: receiptKey, status: 'completed' });
       setFinalizeResult(result);
+      if (direct && force) setReceiptInfo(old => ({ ...old, direct_to_orders: directPlan }));
       getReceivingProducts(supplier, sessionId).then(data => { if (receiptContext.current === context) setProducts(data); }).catch(() => { if (receiptContext.current === context) setProductsError(true); });
       if (supplier === 'paul-lange') {
         resultsTimer.current = setTimeout(() => { if (receiptContext.current === context) setShowCsvModal(true); }, 2000);
@@ -260,14 +283,15 @@ export function ReceivingSessionPage() {
         const lineId = (detail as { line_id?: number }).line_id;
         setPreparationLine(typeof lineId === 'number' ? lineId : null);
         setError(t('skuPolicy.receivingPreparation'));
-      } else setError(receivingSourceError(error, t) || (code ? t(`stockPublication.errors.${code}`, { defaultValue: t(`fifo.errors.${code}`, { defaultValue: explanation || t('receiving.finalizeFailed') }) }) : explanation || t('receiving.finalizeFailed')));
+      } else if (code === 'receiving_direct_changed') setError(t('workflow.splitChanged'));
+      else setError(receivingSourceError(error, t) || (code ? t(`stockPublication.errors.${code}`, { defaultValue: t(`fifo.errors.${code}`, { defaultValue: explanation || t('receiving.finalizeFailed') }) }) : explanation || t('receiving.finalizeFailed')));
       setFinalizing(false);
     } finally { mutation.current = false; }
   };
 
   const handleExit = async () => {
     if (recoveryLocked || mutation.current || scanner.busy || (canEdit && scanner.hasPending()) || pausing || bulkLoading || savingEdit || (finalizing && !finalizeResult)) return;
-    if (!sessionId || inactive || finalizeResult || !summaryReady) {
+    if (!sessionId || inactive || receiptInfo.mixed_continuation || finalizeResult || !summaryReady) {
       navigate('/receiving');
       return;
     }
@@ -516,6 +540,8 @@ export function ReceivingSessionPage() {
       {error && preparationLine !== null && <Button data-testid="receiving-prepare-missing-card" disabled={productActionsDisabled} onClick={() => { const line = preparationLine; setPreparationLine(null); void prepareProducts([line]); }}>{t('skuPolicy.prepareMissingCard')}</Button>}
       {quantityNeedsRefresh && <Button data-testid="receiving-quantity-refresh" disabled={savingEdit} onClick={refreshQuantities}>{t('receiving.refreshQuantities')}</Button>}
 
+      {receiptInfo.mixed_continuation && !receiptInfo.archived && <section className="notice" role="status"><p>{t('workflow.remainingHelp')}</p>
+        <Button onClick={() => navigate('/receiving')}>{t('workflow.remainingAction')}</Button></section>}
       {inactive && <div role="status" data-testid="receiving-session-status" className="p-4 rounded-lg border" style={{ borderColor: 'var(--color-border-subtle)', backgroundColor: 'var(--color-bg-secondary)' }}>{t(receiptInfo.archived ? 'receiving.recovery.archivedReadOnly' : `receiving.sessionStatus.${sessionStatus}`)}</div>}
       {sessionStatus === 'paused' && !receiptInfo.archived && <Button data-testid="receiving-resume" disabled={recoveryLocked || pausing || scanner.pending > 0 || preparingProducts} onClick={resumeSession}>{t('receiving.products.resume')}</Button>}
       {sessionId && sessionStatus && <ReceivingRecoveryPanel key={receiptKey} supplier={supplier} sessionId={sessionId}
@@ -673,6 +699,7 @@ export function ReceivingSessionPage() {
                       </td>
                       <td className="px-4 py-2 text-sm" style={{ color: 'var(--color-text-primary)' }}>
                         <div className="max-w-xs" title={line.title}>{line.title}</div>
+                        {line.id != null && receiptInfo.direct_to_orders?.[line.id] && <small>{t('workflow.directQuantity', {qty: receiptInfo.direct_to_orders[line.id]})}</small>}
                         {product && <div className="mt-2 space-y-1 text-xs" data-testid={`receiving-product-match-${idx}`}>
                           <div className="font-medium" style={{ color: product.status === 'matched' ? 'var(--color-success)' : product.status === 'ambiguous' ? 'var(--color-error)' : 'var(--color-text-secondary)' }}>{t(`receiving.products.statuses.${product.status}`)}</div>
                           <div data-testid={`receiving-product-stock-${idx}`} style={{ color: 'var(--color-text-tertiary)' }}>{product.item_type === 'service' || line.item_type === 'service' ? t('productEditor.nonstock') : product.stock_confirmed && product.own_stock_qty !== null ? t('receiving.products.ownStock', { quantity: product.own_stock_qty, unit: t(`productEditor.units.${product.stock_unit || line.stock_unit || 'pcs'}`) }) : t('receiving.products.stockUnverified')}</div>
@@ -737,7 +764,7 @@ export function ReceivingSessionPage() {
       {/* Edit modal */}
       {canEdit && editingLine && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: 'rgba(0,0,0,0.7)' }} onClick={() => setEditingLine(null)}>
-          <div role="dialog" aria-modal="true" aria-label={t('receiving.reviewReceipt')} className="rounded-xl border p-6 max-w-md w-full" style={{ backgroundColor: 'var(--color-bg-secondary)', borderColor: 'var(--color-border-subtle)' }} onClick={e => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label={t('receiving.reviewReceipt')} className="rounded-xl border p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto" style={{ backgroundColor: 'var(--color-bg-secondary)', borderColor: 'var(--color-border-subtle)' }} onClick={e => e.stopPropagation()}>
             <h3 className="text-lg font-semibold" style={{ fontFamily: 'var(--font-display)', color: 'var(--color-text-primary)' }}>Upraviť prijaté množstvo</h3>
             <div className="mt-4 p-3 rounded-lg" style={{ backgroundColor: 'var(--color-bg-primary)' }}>
               <div className="text-sm font-medium" style={{ fontFamily: 'var(--font-mono)', color: 'var(--color-accent)' }}>{editingLine.line.product_code || editingLine.line.scm}</div>
@@ -784,7 +811,7 @@ export function ReceivingSessionPage() {
         <Button variant="secondary" onClick={() => setShowLines(!showLines)}>
           <List size={16} /> {showLines ? 'Skryť položky' : 'Zobraziť položky'}
         </Button>
-        {canEdit && <Button data-testid="receiving-finalize" variant="success" onClick={() => setShowConfirm(true)} loading={finalizing} disabled={!sessionId || preparingProducts || loading || savingEdit || bulkLoading || finalizing || pausing}>
+        {canEdit && <Button data-testid="receiving-finalize" variant="success" onClick={() => { setDirect(false); setDistribution({}); setShowConfirm(true); }} loading={finalizing} disabled={!sessionId || preparingProducts || loading || savingEdit || bulkLoading || finalizing || pausing}>
           <Check size={16} /> {t('receiving.reviewReceipt')}
         </Button>}
       </div>
@@ -806,6 +833,18 @@ export function ReceivingSessionPage() {
                 <p className="text-xs mt-2" style={{ color: 'var(--color-text-tertiary)' }}>
                   {t('receiving.finishIncompleteExplanation')}
                 </p>
+                {!!outstandingLines.length && <div>
+                  <label><input data-testid="receiving-split" type="checkbox" checked={direct} disabled={outstandingLines.some(line => line.id == null)}
+                    onChange={event => setDirect(event.target.checked)} /> {t('workflow.directRemainder')}</label>
+                  {direct && <ul>{outstandingLines.map(line => {
+                    const id = String(line.id);
+                    return <li key={id}><label>{line.title} · {t('workflow.directField', {qty: remainder[id]})}
+                      <input data-testid={'receiving-direct-' + id} type="number" step="0.001" min="0" max={remainder[id]} value={distribution[id] ?? remainder[id]}
+                        onChange={event => setDistribution(previous => ({...previous, [id]: event.target.value}))}/></label>
+                      <small>{t('workflow.openQty', {qty: openPlan[id] ?? '0'})}</small></li>;
+                  })}</ul>}
+                  <p>{t('workflow.keepOpen')}</p>
+                </div>}
                 <div className="mt-4">
                   <label className="text-sm font-medium" style={{ color: 'var(--color-text-secondary)' }}>Poznámka</label>
                   <textarea value={invoiceNote} onChange={e => setInvoiceNote(e.target.value)} className="w-full mt-2 py-2 px-3 rounded-lg text-sm resize-none" rows={2}
@@ -815,7 +854,7 @@ export function ReceivingSessionPage() {
             </div>
             <div className="flex flex-wrap justify-end gap-3 mt-6">
               <Button variant="secondary" onClick={() => setShowConfirm(false)}>Pokračovať v skenovaní</Button>
-              <span className="action-control"><Button data-testid="receiving-finalize-incomplete" variant="primary" disabled={preparingProducts || loading || finalizing || savingEdit || bulkLoading || pausing} onClick={() => doFinalize(stats.pending > 0 || stats.partial > 0)}>{t('receiving.postReceipt')}</Button><ActionScope effects={['hub-write']}>{t('actions.receiving.finalize')}</ActionScope></span>
+              <span className="action-control"><Button data-testid="receiving-finalize-incomplete" variant="primary" disabled={!validSplit || preparingProducts || loading || finalizing || savingEdit || bulkLoading || pausing} onClick={() => doFinalize(stats.pending > 0 || stats.partial > 0)}>{t('receiving.postReceipt')}</Button><ActionScope effects={['hub-write']}>{t('actions.receiving.finalize')}</ActionScope></span>
             </div>
           </div>
         </div>

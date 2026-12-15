@@ -32,6 +32,8 @@ async def header(db, identifier):
         JOIN warehouses w ON w.id=s.warehouse_id WHERE s.id=:id FOR UPDATE OF s""", id=identifier)
     if not head:
         fail('missing', 404)
+    if head['scope'].get('report_only'):
+        fail('report_only')
     if not head['closed_at']:
         fail('close_first')
     if head['report_saved_at']:

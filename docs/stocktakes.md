@@ -1,11 +1,11 @@
 # Inventúra skladu
 
-V hlavnom menu otvorte **Inventúra**. Hub otvorí prebiehajúce počítanie. Ak žiadne neprebieha, zobrazí výber kariet a ich evidovaných fyzických množstiev. Starší report otvoríte z histórie. Každé počítanie patrí jednému skladu.
+V hlavnom menu otvorte **Inventúra**. Na začiatku sú rozpracované počítania aj formulár novej inventúry. Priamy odkaz s identifikátorom otvorí konkrétne počítanie. Zvoľte **Iba preveriť stav** pre report, pri ktorom Hub blokuje skladový zápis aj na serveri. **Počítať s možnosťou opravy** umožní po počítaní podľa potreby schváliť rozdiely iba vo zvolenom rozsahu. Starší report otvoríte z histórie. Každé počítanie patrí jednému skladu.
 
 ## Rozsah
 
-- **Kontrolná – vybrané položky** načíta karty do náhľadu. Vyhľadajte a zaškrtnite ľubovoľné varianty. Výber zostáva zachovaný medzi stránkami a vyhľadávaniami.
-- **Kontrolná – kategória** zobrazí karty kategórie. Začatie zahrnie celú zvolenú kategóriu vrátane kariet na ďalších stranách náhľadu.
+- **Vybrané položky** načíta karty do náhľadu. Vyhľadajte a zaškrtnite ľubovoľné varianty. Výber zostáva zachovaný medzi stránkami a vyhľadávaniami.
+- **Vybraná kategória** zobrazí karty kategórie. Začatie zahrnie celú zvolenú kategóriu vrátane kariet na ďalších stranách náhľadu.
 - **Celý sklad** zachytí všetky fyzické karty so začatou evidenciou v zvolenom sklade. Pri počítaní možno pridať aj neočakávaný nález. Riadky s potvrdenou nulou sa zobrazia pri vyhľadaní alebo po započítaní.
 
 Náhľad je určený na čítanie. Tlačidlom **Začať** sa uloží rozsah a východiskové fyzické množstvá vrátane rezervovanej a karanténnej zásoby. Pri cielenej kontrole sa ihneď zobrazia aj vybrané karty s nulou alebo s nepotvrdeným stavom (**?**). Známu kartu mimo výberu Hub odmietne. Neznámy EAN umožní zdokumentovať ako samostatný nález bez karty. Report porovnáva výlučne zaradené položky.
@@ -22,7 +22,7 @@ Pri každom neznámom EAN Hub započíta jeden kus a hneď otvorí formulár. Po
 
 Pripnutá horná lišta, filtrované výsledky a rozpis podľa značky či kategórie používajú napríklad **1 prod / 3 var / 8 ks**. Každá metrika ráta rôzne lokálne materské produkty, príslušné skladové varianty a množstvo. Karta bez rodiny predstavuje jeden produkt s jedným predajným variantom. Viaceré predajné kanály tej istej karty počet nezvyšujú. Pokladňové zoskupenie v e-shope neurčuje lokálnu rodinu. Neidentifikovaný nález má iba množstvo. Metre, páry a balenia majú vlastné jednotky. Na menšej obrazovke možno lištu posúvať vodorovne.
 
-**Obnoviť** znovu načíta uložený stav tej istej inventúry vrátane skenov kolegov. Zachová filtre a pôvodný referenčný stav. **Ukončiť počítanie** zastaví skenovanie a otvorí report. Hub označí karty s pohybom od začiatku. Obsluha má tri možnosti.
+**Obnoviť** znovu načíta uložený stav tej istej inventúry vrátane skenov kolegov. Zachová filtre a pôvodný referenčný stav. **Ukončiť počítanie** zastaví skenovanie a otvorí report. Hub označí karty s pohybom od začiatku. Kontrolnú inventúru možno uložiť ako report alebo sa vrátiť k počítaniu. V režime s možnosťou opravy je dostupná aj tretia voľba.
 
 - **Uložiť výsledky bez zmeny skladu** definitívne uzavrie inventúru ako report. Výsledky, denník, tlač a export sú dostupné z histórie.
 - **Pokračovať v počítaní** znovu otvorí tú istú inventúru. Zachová pôvodný referenčný stav a všetky zaznamenané počty. Predchádzajúce návrhy a schválenia tým stratia platnosť.

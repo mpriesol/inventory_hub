@@ -263,6 +263,38 @@ class ReceivingDatabaseTests(unittest.IsolatedAsyncioTestCase):
             ))).scalar_one()
             return receipt.status, count
 
+    async def test_split_direct_orders_posts_only_the_physical_part(self):
+        session_id = await self.make_session([{"ordered_qty": D("5"), "received_qty": D("2"),
+            "product_id": self.product_id, "unit_price": D("5")}])
+        async with self.sessions() as db:
+            line_id = await db.scalar(select(ReceivingLine.id).where(ReceivingLine.session_id == session_id))
+            stale = receiving.FinalizeRequest(force=True, direct_to_orders={line_id: "4"})
+            with self.assertRaises(HTTPException):
+                await receiving.finalize_session("receipt-test", session_id, stale, db)
+            await db.rollback()
+            split = receiving.FinalizeRequest(force=True, direct_to_orders={line_id: "3"})
+            result = await receiving.finalize_session("receipt-test", session_id, split, db)
+            self.assertEqual(D(result["direct_to_orders"][str(line_id)]), 3)
+            self.assertEqual(result["total_received"], 2)
+            self.assertEqual(result, await receiving.finalize_session("receipt-test", session_id, split, db))
+            with self.assertRaises(HTTPException):
+                await receiving.finalize_session("receipt-test", session_id, stale, db)
+        self.assertEqual(await self.counts(session_id), (ReceivingStatus.completed, 1))
+
+    async def test_split_keeps_missing_goods_open_and_replays_without_posting_twice(self):
+        session_id = await self.make_session([{"ordered_qty": D("5"), "received_qty": D("2"),
+            "product_id": self.product_id, "unit_price": D("5")}])
+        async with self.sessions() as db:
+            line_id = await db.scalar(select(ReceivingLine.id).where(ReceivingLine.session_id == session_id))
+            plan = receiving.FinalizeRequest(force=True, direct_to_orders={line_id: "1"}, open_remainder={line_id: "2"})
+            result = await receiving.finalize_session("receipt-test", session_id, plan, db)
+            self.assertEqual(D(result["open_remainder"][str(line_id)]), 2)
+            self.assertEqual(result, await receiving.finalize_session("receipt-test", session_id, plan, db))
+            summary = await receiving.get_session_summary("receipt-test", session_id, db)
+            self.assertTrue(summary["mixed_continuation"])
+            self.assertEqual(D(summary["direct_to_orders"][str(line_id)]), 1)
+        self.assertEqual(await self.counts(session_id), (ReceivingStatus.in_progress, 1))
+
     async def test_retry_returns_exact_committed_result_and_repairs_index(self):
         session_id = await self.make_session()
         self.index.side_effect = OSError("test index unavailable")

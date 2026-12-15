@@ -675,6 +675,8 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
         "receiving_session_id": row.receiving_session_id,
         "receiving_status": row.receiving_status,
         "receiving_invoice_number": row.receiving_invoice_number,
+        "receiving_source_key": row.source_key if row.source_kind == "supplier" and row.is_parsed
+            and row.direction == "purchase" and not row.is_service_invoice and row.document_type == "invoice" else None,
         "notes": row.notes,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,

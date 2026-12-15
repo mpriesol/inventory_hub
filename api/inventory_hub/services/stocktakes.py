@@ -12,13 +12,16 @@ from sqlalchemy import text
 from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index, verified_barcodes
 
 
-class FullScope(BaseModel):
+class CountScope(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    report_only: Literal[True] | None = None
+
+
+class FullScope(CountScope):
     kind: Literal['full'] = 'full'
 
 
-class ItemScope(BaseModel):
-    model_config = ConfigDict(extra='forbid')
+class ItemScope(CountScope):
     kind: Literal['items']
     product_ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1)
 
@@ -28,8 +31,7 @@ class ItemScope(BaseModel):
         return sorted(set(values))
 
 
-class CategoryScope(BaseModel):
-    model_config = ConfigDict(extra='forbid')
+class CategoryScope(CountScope):
     kind: Literal['category']
     category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 
@@ -188,12 +190,12 @@ async def create(db, body, actor):
     params = {'id': body.request_id, 'wh': body.warehouse_id}
     inserted = await one(db, """INSERT INTO stocktakes(id,warehouse_id,started_by,scope)
         SELECT :id,id,:actor,CAST(:scope AS jsonb) FROM warehouses WHERE id=:wh AND is_active
-        ON CONFLICT (id) DO NOTHING RETURNING id""", **params, actor=actor, scope=scope.model_dump_json())
+        ON CONFLICT (id) DO NOTHING RETURNING id""", **params, actor=actor, scope=scope.model_dump_json(exclude_none=True))
     if not inserted:
         original = await one(db, 'SELECT warehouse_id,started_by,scope FROM stocktakes WHERE id=:id', id=body.request_id)
         if not original:
             fail('warehouse', 422)
-        if (original['warehouse_id'], original['started_by'], original['scope']) != (body.warehouse_id, actor, scope.model_dump()):
+        if (original['warehouse_id'], original['started_by'], original['scope']) != (body.warehouse_id, actor, scope.model_dump(exclude_none=True)):
             fail('request_conflict')
         return await detail(db, body.request_id)
     if isinstance(scope, ItemScope):

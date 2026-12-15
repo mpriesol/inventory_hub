@@ -16,3 +16,8 @@
 .stock-history footer { display: flex; align-items: center; gap: .75rem; }
 .stock-history-note { font-size: .8rem; color: var(--color-text-secondary); }
 .stock-history [role=alert] { color: var(--color-error, #b91c1c); }
+@media (min-width: 760px) {
+  .stock-history { gap: .65rem; }
+  .stock-history th, .stock-history td { padding-block: .35rem; }
+  .stock-history td.stock-history-number { font-weight: 600; }
+}

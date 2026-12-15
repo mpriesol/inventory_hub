@@ -46,6 +46,15 @@ def _physical_lines(session):
             if not (line.__dict__.get('product') and line.product.item_type == 'service')]
 
 
+def _closed_with_direct_orders(session):
+    # Every remaining physical unit was explicitly assigned to an order.
+    return bool(session and session.status == ReceivingStatus.completed and receiving_operations.direct_quantities(session))
+
+
+def _direct(session, line_id):
+    return Decimal(receiving_operations.direct_quantities(session).get(str(line_id), '0')) if session else Decimal('0')
+
+
 async def _batch(db, identifier, *, lock=False):
     row = (await db.execute(text('SELECT * FROM mixed_receiving_batches WHERE id=:id' +
                                 (' FOR UPDATE' if lock else '')), {'id': identifier})).mappings().first()
@@ -297,6 +306,8 @@ async def _candidates(db, code, *, exclude_scan=None):
         candidate['blocked'] = bool(session and (receiving_operations.archived(session) or session.status == ReceivingStatus.cancelled)
                                     or any(row['archived_at'] or row['processing_status'] == 'processed_without_stock' for row in linked))
         candidate['blocked_reason'] = None
+        if _closed_with_direct_orders(session):
+            candidate['blocked'], candidate['blocked_reason'] = True, 'receiving_direct_complete'
         if any(row['document_type'] == 'credit_note' for row in linked):
             candidate['blocked'], candidate['blocked_reason'] = True, 'invoice_credit_note_no_receiving'
         # Archival belongs to one exact reconciliation source, never all of its
@@ -309,7 +320,7 @@ async def _candidates(db, code, *, exclude_scan=None):
             candidate['blocked_reason'] = 'mixed_receiving_legacy_pending'
         candidate['warehouse_id'] = session.warehouse_id if session else None
         for line in candidate['lines']:
-            line['remaining_qty'] = number(max(Decimal('0'), Decimal(line['ordered_qty']) - Decimal(line['received_qty']) - reserved.get(line['id'], Decimal('0'))))
+            line['remaining_qty'] = number(max(Decimal('0'), Decimal(line['ordered_qty']) - Decimal(line['received_qty']) - _direct(session, line['id']) - reserved.get(line['id'], Decimal('0'))))
     candidates.sort(key=lambda c: (c['invoice_date'] or '', c['supplier'], c['invoice_no']), reverse=True)
     return candidates
 
@@ -354,7 +365,7 @@ async def _allocate(db, batch, request, *, exclude_scan=None):
     if session.invoice_date is None and chosen['invoice_date']:
         session.invoice_date = date.fromisoformat(chosen['invoice_date'])
     await receiving._require_invoice_receiving(db, session.supplier_id, session.invoice_number, session.id)
-    if receiving_operations.archived(session) or session.status == ReceivingStatus.cancelled:
+    if _closed_with_direct_orders(session) or receiving_operations.archived(session) or session.status == ReceivingStatus.cancelled:
         fail('mixed_receiving_invoice_unavailable')
     posted = await posted_quantities(db, {session.id: session})
     if any(line.received_qty > posted[line.id] for line in _physical_lines(session)):
@@ -365,7 +376,7 @@ async def _allocate(db, batch, request, *, exclude_scan=None):
     prefix = receiving._product_code_prefix(chosen['supplier'])
     matching_numbers = {line['line_number'] for line in eligible_lines}
     lines = [line for line in session.lines if line.line_number in matching_numbers and
-             line.ordered_qty - line.received_qty - reserved.get(line.id, Decimal('0')) > 0]
+             line.ordered_qty - line.received_qty - _direct(session, line.id) - reserved.get(line.id, Decimal('0')) > 0]
     if request.line_id is not None:
         lines = [line for line in lines if line.id == request.line_id]
     if not lines:
@@ -379,7 +390,7 @@ async def _allocate(db, batch, request, *, exclude_scan=None):
                                                        'description', 'ordered_qty', 'unit_price')
     }) != request.source_line_key:
         fail('receiving_source_changed')
-    if request.qty > line.ordered_qty - line.received_qty - reserved.get(line.id, Decimal('0')):
+    if request.qty > line.ordered_qty - line.received_qty - _direct(session, line.id) - reserved.get(line.id, Decimal('0')):
         fail('mixed_receiving_quantity_exceeded', candidates=candidates)
     from inventory_hub.services.receiving_scan_identity import match_scan
     matched, product = await match_scan(db, session, request.code.strip(), prefix,
@@ -593,6 +604,10 @@ async def summary(db, batch_id):
             item_errors.append('stock_item_required')
         if line.unit_price is None or not line.unit_price.is_finite() or line.unit_price < 0:
             item_errors.append('receiving_purchase_price_missing')
+        if quantity > line.ordered_qty - line.received_qty - _direct(session, line.id):
+            item_errors.append('mixed_receiving_quantity_exceeded')
+        if _closed_with_direct_orders(session):
+            item_errors.append('receiving_direct_complete')
         if receiving_operations.archived(session):
             item_errors.append('receiving_archived')
         if any(row['posting_revision'] != receiving_operations.posting_revision(session)
@@ -747,7 +762,7 @@ async def finalize(db, batch_id, request, *, actor='receiving'):
         await reconcile_products(db, session, receiving._product_code_prefix(session.supplier.code))
     for (session_id, line_id), quantity in quantities.items():
         session, line = sessions[session_id], by_line[(session_id, line_id)]
-        if quantity > line.ordered_qty - line.received_qty:
+        if quantity > line.ordered_qty - line.received_qty - _direct(session, line.id):
             fail('mixed_receiving_quantity_exceeded')
         product, _, _ = await receiving._ensure_product_for_line(db, session.supplier, line,
             receiving._product_code_prefix(session.supplier.code), session.invoice_number,
@@ -825,7 +840,7 @@ async def finalize(db, batch_id, request, *, actor='receiving'):
         data['mixed_receiving'] = True
         data.pop('mixed_receiving_previous_status', None)
         session.session_data = data
-        complete = all(posted[line.id] >= line.ordered_qty for line in _physical_lines(session))
+        complete = all(posted[line.id] + _direct(session, line.id) >= line.ordered_qty for line in _physical_lines(session))
         session.status = ReceivingStatus.completed if complete else ReceivingStatus.in_progress
         session.finished_at = stamp if complete else None
         if complete:

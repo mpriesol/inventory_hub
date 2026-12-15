@@ -10,10 +10,12 @@ import {
 } from '../api/invoiceArchive';
 import { invoiceDate, invoiceError, invoiceMoney, InvoicePaymentBadge } from './invoiceArchiveUi';
 import { todayDate } from '../utils/format';
-import { InvoiceProcessingPanel } from '../components/InvoiceProcessingPanel';
+import { InvoiceProcessingPanel, readPendingProcessing } from '../components/InvoiceProcessingPanel';
 import { InvoiceProductLines } from '../components/InvoiceProductLines';
 import { InvoiceAtomerLink } from '../components/XtrekDelivery';
 import { AtomerBillingCredit } from '../components/AtomerBillingPanel';
+import { createReceivingSession } from '../api/receiving';
+import { InvoiceDialog } from '../components/InvoiceDialog';
 import './invoiceArchive.css';
 
 type PendingPayment = { invoice_id: number; actor: string; payment_id?: number; body: InvoicePaymentRequest | InvoiceReversalRequest };
@@ -42,11 +44,19 @@ const decimalInput = (value: string) => value.trim().replace(',', '.');
 const positiveMoney = (value: string) => /^\d+(\.\d{1,2})?$/.test(decimalInput(value)) && /[1-9]/.test(value);
 const signedMoney = (value: string) => /^-?\d+(\.\d{1,2})?$/.test(decimalInput(value));
 
-export function InvoiceDetailPage() {
+export interface InvoiceQuickAction {
+  id: number;
+  mode: 'payment' | 'receiving';
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { invoiceId } = useParams<{ invoiceId: string }>();
-  const id = Number(invoiceId);
+  const id = quick?.id ?? Number(invoiceId);
+  const quickMode = quick?.mode;
   const access = useSyncExternalStore(subscribeAccess, accessRevision);
   const [invoice, setInvoice] = useState<ArchivedInvoiceDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -83,11 +93,15 @@ export function InvoiceDetailPage() {
     setPaymentOpen(false); setReverseId(null); setPending(readPending(id)); request.current = readPending(id);
     if (!Number.isSafeInteger(id) || id < 1) { setError(t('invoiceArchive.notFound')); setLoading(false); return; }
     getArchivedInvoice(id, controller.signal).then(value => {
-      if (!controller.signal.aborted) { setInvoice(value); setEdit(editValues(value)); }
+      if (!controller.signal.aborted) { setInvoice(value); setEdit(editValues(value));
+        if (quickMode === 'payment' && !readPendingProcessing(id) && value.finance && value.finance.status !== 'paid' && !value.archived_at && !readPending(id)) {
+          beginPayment(value);
+        }
+      }
     }).catch(reason => { if (!controller.signal.aborted) setError(invoiceError(reason, t('invoiceArchive.loadFailed'))); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [id, access, refresh, t]);
+  }, [id, access, refresh, t, quickMode]);
   const retain = (value: PendingPayment | null) => { writePending(id, value); request.current = value; setPending(value); };
   const fresh = async () => {
     const startedAccess = accessRevision();
@@ -99,7 +113,7 @@ export function InvoiceDetailPage() {
     retain(null); setPaymentOpen(false); setReverseId(null); setReverseNote('');
     setPayment({ kind: 'payment', amount: '', paid_at: '', note: '', method: '' as InvoicePaymentMethod | '', opening_paid_amount: '' });
     setInvoice(old => old ? { ...old, finance: value.finance, payment_revision: value.payment_revision, payment_status: value.finance.status, is_overdue: value.finance.is_overdue } : old);
-    setError(''); setMessage(t('invoiceArchive.paymentSaved'));
+    setError(''); setMessage(t('invoiceArchive.paymentSaved')); quick?.onSaved();
   };
   const recover = async () => {
     const operation = request.current; if (!operation || working.current) return;
@@ -202,7 +216,7 @@ export function InvoiceDetailPage() {
         ? 'invoiceArchive.reparseConflict' : 'invoiceArchive.reparseFailed'));
     } finally { working.current = false; setBusy(false); }
   };
-  const locked = busy || !!pending || conflict || processingLocked || !!invoice?.archived_at;
+  const locked = !!(quickMode && readPendingProcessing(id)) || busy || !!pending || conflict || processingLocked || !!invoice?.archived_at;
   async function applyFileDate() {
     if (!dateChoice || dateChoice.invoiceId !== id || working.current || locked || editing) return;
     const { fileId, current, target } = dateChoice;
@@ -256,6 +270,95 @@ export function InvoiceDetailPage() {
     && !invoice.archived_at && invoice.processing_status !== 'processed_without_stock'
     && !invoice.receiving_session_id && !invoice.processing?.receipts.length;
 
+  function beginPayment(document: ArchivedInvoiceDetail) {
+    const amount = document.finance?.outstanding_amount ?? document.finance?.gross_amount ?? '';
+    setPayment({ kind: 'payment', amount: String(amount).replace(/^-/, ''), paid_at: todayDate(), note: '', method: '', opening_paid_amount: '' });
+    setPaymentOpen(true);
+  }
+
+  const notices = <>
+{error && <div className="notice error" role="alert" data-testid="invoice-detail-error">{error}</div>}
+    {message && <div className="notice success" role="status">{message}</div>}
+    {pending && <section className="notice warning" data-testid="invoice-payment-pending"><p>{t('invoiceArchive.paymentUncertain')}</p><p className="small">{t('invoiceArchive.requestReference')}: {pending.body.request_id}</p><div className="actions">
+      <button disabled={busy} data-testid="invoice-payment-recover" onClick={recover}>{t('invoiceArchive.recoverPayment')}</button><button disabled={busy} data-testid="invoice-payment-retry" onClick={() => submitPayment(pending)}>{t('invoiceArchive.retrySamePayment')}</button>
+    </div></section>}
+    {conflict && <div className="notice warning"><p>{t('invoiceArchive.conflict')}</p><button data-testid="invoice-conflict-reload" disabled={busy || !!pending} onClick={() => { setEditing(false); setRefresh(value => value + 1); }}>{t('invoiceArchive.loadLatest')}</button></div>}
+  </>;
+  const historyPanel = invoice && <section className="panel"><h2>{t('invoiceArchive.paymentHistory')}</h2>{finance?.payments.length ? <div className="table-scroll"><table><thead><tr>{['paymentDate', 'paymentKind', 'paymentMethod', 'amount', 'notes', 'actor', 'actions'].map(key => <th key={key}>{t(`invoiceArchive.${key}`)}</th>)}</tr></thead><tbody>{finance.payments.map(row => <tr key={row.id} data-testid={`invoice-payment-row-${row.id}`}>
+        <td>{invoiceDate(row.paid_at, i18n.language)}</td><td>{t(`invoiceArchive.paymentKinds.${row.reverses_payment_id ? 'reversal' : row.kind}`)}{row.reversed_by_id && <span className="secondary">{t('invoiceArchive.reversed')}</span>}</td><td>{row.method ? t(`invoiceArchive.paymentMethods.${row.method}`) : '—'}</td><td className="amount">{invoiceMoney(row.amount, row.currency, i18n.language)}</td><td>{row.offset_invoice_id && <Link to={`/invoices/${row.offset_invoice_id}`}>{t('invoiceArchive.completeness.linkedOffset')}</Link>} {row.note || '—'}</td><td>{row.actor || '—'}</td>
+        <td>{!['opening', 'reversal'].includes(row.kind) && !row.reverses_payment_id && !row.reversed_by_id && <button disabled={locked || editing} data-testid={`invoice-reverse-${row.id}`} onClick={() => { setReverseId(row.id); setReverseNote(''); }}>{t('invoiceArchive.reversePayment')}</button>}</td>
+      </tr>)}</tbody></table></div> : <p className="muted">{t('invoiceArchive.noPaymentHistory')}</p>}
+        {reverseId !== null && <form style={{ marginTop: '1rem' }} onSubmit={event => { event.preventDefault(); if (!finance || locked || !reverseNote.trim()) return;
+          submitPayment({ invoice_id: id, actor: currentActor(), payment_id: reverseId, body: { request_id: crypto.randomUUID(), expected_revision: finance.payment_revision, note: reverseNote.trim() } });
+        }}><fieldset disabled={locked}><p>{t('invoiceArchive.reverseHelp')}</p><label>{t('invoiceArchive.reason')}<input data-testid="invoice-reverse-note" required value={reverseNote} onChange={event => setReverseNote(event.target.value)} /></label><footer><button type="button" onClick={() => setReverseId(null)}>{t('common.cancel')}</button><button className="danger" data-testid="invoice-reverse-confirm" disabled={!reverseNote.trim()}>{t('invoiceArchive.confirmReversal')}</button></footer></fieldset></form>}
+      </section>;
+  const processingPanel = invoice && <InvoiceProcessingPanel receivingOnly={quickMode === 'receiving'} key={invoice.id} invoice={invoice} disabled={busy || !!pending || conflict || editing}
+        onLockChange={setProcessingLocked} onChange={async result => {
+          setInvoice(old => old ? { ...old, processing_revision: result.processing_revision,
+            processing_status: result.processing.manual_status, archived_at: result.processing.archived_at,
+            processing: old.processing ? { ...old.processing, ...result.processing } : undefined } : old);
+          await fresh(); quick?.onSaved();
+        }} />;
+  async function startReceipt() {
+    if (!invoice?.receiving_source_key || !invoice.supplier_code || locked || working.current) return;
+    const context = view.current;
+    working.current = true; setBusy(true); setError('');
+    try {
+      const session = await createReceivingSession(invoice.supplier_code, invoice.receiving_source_key, invoice.id);
+      if (context === view.current) navigate('/receiving/' + encodeURIComponent(session.invoice_no) + '?' +
+        new URLSearchParams({supplier: invoice.supplier_code, session: String(session.session_id)}));
+    } catch (reason) {
+      if (context === view.current) {
+        setError(invoiceError(reason, t('workflow.receiptFailed')));
+        await fresh().catch(() => undefined);
+      }
+    } finally { working.current = false; setBusy(false); }
+  }
+  const receiptLinks = invoice && (receipts.length > 0 && invoice.supplier_code ? <ul>{receipts.map(receipt => <li key={receipt.id}>
+          <Link data-testid={receipt.id === activeReceipt?.id ? 'invoice-receiving-link' : undefined}
+            to={`/receiving/${encodeURIComponent(receipt.invoice_number)}?${new URLSearchParams({ supplier: invoice.supplier_code!, session: String(receipt.id) })}`}>
+            {t('invoiceArchive.openReceiving')} · {receipt.invoice_number} · {t(`invoiceArchive.receivingStatus.${receipt.status}`, { defaultValue: receipt.status })}
+          </Link>
+        </li>)}</ul> : !invoice.processing?.receipts.length && !!invoice.receiving_session_id && invoice.receiving_invoice_number && invoice.supplier_code && <Link data-testid="invoice-receiving-link" to={`/receiving/${encodeURIComponent(invoice.receiving_invoice_number)}?supplier=${encodeURIComponent(invoice.supplier_code)}&session=${encodeURIComponent(invoice.receiving_session_id)}`}>{t('invoiceArchive.openReceiving')}</Link>);
+  const dialogTitle = (invoice?.invoice_number || invoice?.original_filename || String(id)) + ' · ' +
+    t(quickMode === 'receiving' ? 'invoiceArchive.receiving' : 'invoiceArchive.paymentStatus');
+  const dialog = <InvoiceDialog title={dialogTitle} busy={busy || processingLocked && quickMode === 'receiving'} onClose={() => quick ? quick.onClose() : setPaymentOpen(false)}>
+    {notices}
+    {quickMode === 'payment' && readPendingProcessing(id) && <Link to={'/invoices/' + id}>{t('workflow.pendingDetail')}</Link>}
+    {loading && <p role="status">{t('common.loading')}</p>}
+    {quickMode === 'receiving' ? <>{receiptLinks}
+      {invoice?.receiving_source_key && !receipts.length && !invoice.receiving_session_id &&
+        invoice.processing?.allowed_actions.includes('process_without_stock') &&
+        <button className="primary" disabled={locked} onClick={startReceipt}>{t('workflow.startReceipt')}</button>}
+      {processingPanel}</> : invoice && <>
+      <p><InvoicePaymentBadge invoice={invoice}/> {t('invoiceArchive.paidAmount')} <strong>{money(finance?.paid_amount)}</strong> · {t('invoiceArchive.outstanding')} <strong>{money(finance?.outstanding_amount)}</strong>
+        {invoice.paid_at && <> · {invoiceDate(invoice.paid_at, i18n.language)}</>}</p>
+      {paymentOpen && finance && <form className="panel" data-testid="invoice-payment-form" onSubmit={event => { event.preventDefault(); if (!paymentValid || locked) return;
+        const body: InvoicePaymentRequest = { request_id: crypto.randomUUID(), expected_revision: finance.payment_revision, kind: payment.kind, amount: decimalInput(payment.amount), paid_at: `${payment.paid_at}T00:00:00Z`, note: payment.note };
+        if (credit) {
+          body.credit_id = credit.id; body.credit_revision = credit.revision;
+        } else if (payment.method) body.method = payment.method;
+        if (finance.opening_required) body.opening_paid_amount = decimalInput(payment.opening_paid_amount);
+        submitPayment({ invoice_id: id, actor: currentActor(), body });
+      }}><h2>{t('invoiceArchive.managePayment')}</h2><p className="muted small">{t('invoiceArchive.paymentDirectionHelp')}</p><fieldset disabled={locked}><div className="fields">
+        {!!credits.length && payment.kind === 'payment' && <label>{t('invoiceArchive.completeness.offset')}
+          <select value={creditId} onChange={e => { setCreditId(e.target.value); const next = credits.find(c => String(c.id) === e.target.value);
+            if (next && finance.outstanding_amount && Number(next.available) < Number(finance.outstanding_amount)) setPayment({...payment, amount:next.available});
+          }}><option value="">{t('invoiceArchive.completeness.noCredit')}</option>{credits.map(c =>
+            <option key={c.id} value={c.id}>{c.number} · {money(c.available)}</option>)}</select></label>}
+        <label>{t('invoiceArchive.paymentKind')}<select data-testid="invoice-payment-kind" value={payment.kind} onChange={event => {setCreditId(''); setPayment({ ...payment, kind: event.target.value as 'payment' | 'refund' });}}><option value="payment">{t('invoiceArchive.paymentKinds.payment')}</option><option value="refund">{t('invoiceArchive.paymentKinds.refund')}</option></select></label>
+        <label>{t('invoiceArchive.amount')} ({invoice.currency})<input required data-testid="invoice-payment-amount" inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" value={payment.amount} onChange={event => setPayment({ ...payment, amount: event.target.value })} /></label>
+        <label>{t('invoiceArchive.paymentDate')}<input required data-testid="invoice-payment-date" type="date" value={payment.paid_at} onChange={event => setPayment({ ...payment, paid_at: event.target.value })} /></label>
+        <label>{t('invoiceArchive.paymentMethod')}<select disabled={!!credit} data-testid="invoice-payment-method" value={payment.method}
+          onChange={event => setPayment({ ...payment, method: event.target.value as InvoicePaymentMethod | '' })}><option value="">—</option>
+          {invoicePaymentMethods.map(method => <option key={method} value={method}>{t(`invoiceArchive.paymentMethods.${method}`)}</option>)}</select></label>
+        <label className="wide">{t('invoiceArchive.notes')}<input data-testid="invoice-payment-note" value={payment.note} onChange={event => setPayment({ ...payment, note: event.target.value })} /></label>
+        {finance.opening_required && <label className="wide">{t('invoiceArchive.openingPaidAmount')} ({invoice.currency})<input required data-testid="invoice-opening-paid" inputMode="decimal" value={payment.opening_paid_amount} onChange={event => setPayment({ ...payment, opening_paid_amount: event.target.value })} /><span>{t('invoiceArchive.openingPaidHelp')}</span></label>}
+      </div><p className="muted small">{t('invoiceArchive.paymentSignsHelp')}</p><footer><button type="button" onClick={() => quick ? quick.onClose() : setPaymentOpen(false)}>{t('common.cancel')}</button><button className="primary" data-testid="invoice-payment-save" disabled={!paymentValid}>{t('invoiceArchive.confirmPayment')}</button></footer></fieldset></form>}
+      {historyPanel}
+    </>}
+  </InvoiceDialog>;
+  if (quick) return dialog;
   return <div className="invoice-archive">
     <header><div><Link to="/invoices"><ArrowLeft size={15} style={{ display: 'inline', marginRight: '.35rem' }} />{t('invoiceArchive.back')}</Link>
       <h1 style={{ marginTop: '.65rem' }}>{invoice?.invoice_number || invoice?.original_filename || t('invoiceArchive.detailTitle')}</h1>
@@ -286,12 +389,7 @@ export function InvoiceDetailPage() {
                 {t('invoiceArchive.documentFacts.useDueDate')}</button>)}
       </div>)}</div>}
     {blocker.state === 'blocked'  && <div className="notice warning" role="alert"><p>{t('invoiceArchive.unsaved')}</p><div className="actions"><button onClick={() => blocker.reset()}>{t('invoiceArchive.keepEditing')}</button><button onClick={() => blocker.proceed()}>{t('invoiceArchive.discard')}</button></div></div>}
-    {error && <div className="notice error" role="alert" data-testid="invoice-detail-error">{error}</div>}
-    {message && <div className="notice success" role="status">{message}</div>}
-    {pending && <section className="notice warning" data-testid="invoice-payment-pending"><p>{t('invoiceArchive.paymentUncertain')}</p><p className="small">{t('invoiceArchive.requestReference')}: {pending.body.request_id}</p><div className="actions">
-      <button disabled={busy} data-testid="invoice-payment-recover" onClick={recover}>{t('invoiceArchive.recoverPayment')}</button><button disabled={busy} data-testid="invoice-payment-retry" onClick={() => submitPayment(pending)}>{t('invoiceArchive.retrySamePayment')}</button>
-    </div></section>}
-    {conflict && <div className="notice warning"><p>{t('invoiceArchive.conflict')}</p><button data-testid="invoice-conflict-reload" disabled={busy || !!pending} onClick={() => { setEditing(false); setRefresh(value => value + 1); }}>{t('invoiceArchive.loadLatest')}</button></div>}
+    {!paymentOpen && notices}
     {loading ? <div className="empty" role="status">{t('common.loading')}</div> : invoice && edit && <>
       <div className="split"><section className="panel"><header><h2>{t('invoiceArchive.invoiceInfo')}</h2>{!editing && <button disabled={locked} data-testid="invoice-edit-open" onClick={() => { setEdit(editValues(invoice)); setEditing(true); }}><Edit size={15} />{t('common.edit')}</button>}</header>
         {editing ? <form onSubmit={saveMetadata}><fieldset disabled={locked}><div className="fields">
@@ -320,20 +418,9 @@ export function InvoiceDetailPage() {
         <p className="muted small" style={{ marginTop: '1rem' }}>{invoice.original_filename} · {invoice.file_type?.toUpperCase()} · {t('invoiceArchive.created_at')}: {invoiceDate(invoice.created_at, i18n.language)}</p>
       </section><div className="stack"><section className="panel"><h2>{t('invoiceArchive.paymentStatus')}</h2><InvoicePaymentBadge invoice={invoice} /><dl style={{ marginTop: '1rem' }}><dt>{t('invoiceArchive.paidAmount')}</dt><dd>{money(finance?.paid_amount)}</dd><dt>{t('invoiceArchive.outstanding')}</dt><dd><strong>{money(finance?.outstanding_amount)}</strong></dd></dl>
         <p className="muted small">{t('invoiceArchive.manualPaymentsHelp')}</p>
-        <button style={{ marginTop: '.7rem' }} className="primary" disabled={locked || editing || !finance} data-testid="invoice-payment-open" onClick={() => {
-          if (!paymentOpen) {
-            const amount = finance?.outstanding_amount ?? finance?.gross_amount ?? '';
-            setPayment({ kind: 'payment', amount: String(amount).replace(/^-/, ''), paid_at: todayDate(), note: '', method: '', opening_paid_amount: '' });
-          }
-          setPaymentOpen(value => !value);
-        }}>{t('invoiceArchive.managePayment')}</button>
+        <button style={{ marginTop: '.7rem' }} className="primary" disabled={locked || editing || !finance} data-testid="invoice-payment-open" onClick={() => beginPayment(invoice)}>{t('invoiceArchive.managePayment')}</button>
       </section>{invoice.direction !== 'sale' && !!invoice.original_filename && invoice.document_type !== 'credit_note' && <section className="panel"><h2>{t('invoiceArchive.receiving')}</h2><p>{t(`invoiceArchive.receivingStatus.${activeReceipt?.status || (invoice.is_service_invoice ? 'processed_without_stock' : invoice.receiving_status)}`, { defaultValue: invoice.receiving_status })}</p>
-        {receipts.length > 0 && invoice.supplier_code ? <ul>{receipts.map(receipt => <li key={receipt.id}>
-          <Link data-testid={receipt.id === activeReceipt?.id ? 'invoice-receiving-link' : undefined}
-            to={`/receiving/${encodeURIComponent(receipt.invoice_number)}?${new URLSearchParams({ supplier: invoice.supplier_code!, session: String(receipt.id) })}`}>
-            {t('invoiceArchive.openReceiving')} · {receipt.invoice_number} · {t(`invoiceArchive.receivingStatus.${receipt.status}`, { defaultValue: receipt.status })}
-          </Link>
-        </li>)}</ul> : !invoice.processing?.receipts.length && !!invoice.receiving_session_id && invoice.receiving_invoice_number && invoice.supplier_code && <Link data-testid="invoice-receiving-link" to={`/receiving/${encodeURIComponent(invoice.receiving_invoice_number)}?supplier=${encodeURIComponent(invoice.supplier_code)}&session=${encodeURIComponent(invoice.receiving_session_id)}`}>{t('invoiceArchive.openReceiving')}</Link>}
+        {receiptLinks}
       </section>}</div></div>
       {facts?.replaces && <p>{t('xtrek.replacesInvoice')} <Link to={'/invoices/'+facts.replaces.invoice_id}>{facts.replaces.number}</Link></p>}
       {facts?.correction && <p>{t('salesBilling.originalInvoice')}{' '}
@@ -341,43 +428,9 @@ export function InvoiceDetailPage() {
       {facts?.issued_by_hub && (!hubUser() || hubUser()?.role === 'admin') && <InvoiceAtomerLink invoice={invoice.id}/>}
       {facts?.issued_by_hub && invoice.document_type === 'invoice' && (!hubUser() || hubUser()?.role === 'admin') &&
         <AtomerBillingCredit key={`${access}:${invoice.id}`} invoice={invoice.id} order={facts.order_number} />}
-      <InvoiceProcessingPanel key={invoice.id} invoice={invoice} disabled={busy || !!pending || conflict || editing}
-        onLockChange={setProcessingLocked} onChange={async result => {
-          setInvoice(old => old ? { ...old, processing_revision: result.processing_revision,
-            processing_status: result.processing.manual_status, archived_at: result.processing.archived_at,
-            processing: old.processing ? { ...old.processing, ...result.processing } : undefined } : old);
-          await fresh();
-        }} />
-      {paymentOpen && finance && <form className="panel" data-testid="invoice-payment-form" onSubmit={event => { event.preventDefault(); if (!paymentValid || locked) return;
-        const body: InvoicePaymentRequest = { request_id: crypto.randomUUID(), expected_revision: finance.payment_revision, kind: payment.kind, amount: decimalInput(payment.amount), paid_at: `${payment.paid_at}T00:00:00Z`, note: payment.note };
-        if (credit) {
-          body.credit_id = credit.id; body.credit_revision = credit.revision;
-        } else if (payment.method) body.method = payment.method;
-        if (finance.opening_required) body.opening_paid_amount = decimalInput(payment.opening_paid_amount);
-        submitPayment({ invoice_id: id, actor: currentActor(), body });
-      }}><h2>{t('invoiceArchive.managePayment')}</h2><p className="muted small">{t('invoiceArchive.paymentDirectionHelp')}</p><fieldset disabled={locked}><div className="fields">
-        {!!credits.length && payment.kind === 'payment' && <label>{t('invoiceArchive.completeness.offset')}
-          <select value={creditId} onChange={e => { setCreditId(e.target.value); const next = credits.find(c => String(c.id) === e.target.value);
-            if (next && finance.outstanding_amount && Number(next.available) < Number(finance.outstanding_amount)) setPayment({...payment, amount:next.available});
-          }}><option value="">{t('invoiceArchive.completeness.noCredit')}</option>{credits.map(c =>
-            <option key={c.id} value={c.id}>{c.number} · {money(c.available)}</option>)}</select></label>}
-        <label>{t('invoiceArchive.paymentKind')}<select data-testid="invoice-payment-kind" value={payment.kind} onChange={event => {setCreditId(''); setPayment({ ...payment, kind: event.target.value as 'payment' | 'refund' });}}><option value="payment">{t('invoiceArchive.paymentKinds.payment')}</option><option value="refund">{t('invoiceArchive.paymentKinds.refund')}</option></select></label>
-        <label>{t('invoiceArchive.amount')} ({invoice.currency})<input required data-testid="invoice-payment-amount" inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" value={payment.amount} onChange={event => setPayment({ ...payment, amount: event.target.value })} /></label>
-        <label>{t('invoiceArchive.paymentDate')}<input required data-testid="invoice-payment-date" type="date" value={payment.paid_at} onChange={event => setPayment({ ...payment, paid_at: event.target.value })} /></label>
-        <label>{t('invoiceArchive.paymentMethod')}<select disabled={!!credit} data-testid="invoice-payment-method" value={payment.method}
-          onChange={event => setPayment({ ...payment, method: event.target.value as InvoicePaymentMethod | '' })}><option value="">—</option>
-          {invoicePaymentMethods.map(method => <option key={method} value={method}>{t(`invoiceArchive.paymentMethods.${method}`)}</option>)}</select></label>
-        <label className="wide">{t('invoiceArchive.notes')}<input data-testid="invoice-payment-note" value={payment.note} onChange={event => setPayment({ ...payment, note: event.target.value })} /></label>
-        {finance.opening_required && <label className="wide">{t('invoiceArchive.openingPaidAmount')} ({invoice.currency})<input required data-testid="invoice-opening-paid" inputMode="decimal" value={payment.opening_paid_amount} onChange={event => setPayment({ ...payment, opening_paid_amount: event.target.value })} /><span>{t('invoiceArchive.openingPaidHelp')}</span></label>}
-      </div><p className="muted small">{t('invoiceArchive.paymentSignsHelp')}</p><footer><button type="button" onClick={() => setPaymentOpen(false)}>{t('common.cancel')}</button><button className="primary" data-testid="invoice-payment-save" disabled={!paymentValid}>{t('invoiceArchive.confirmPayment')}</button></footer></fieldset></form>}
-      <section className="panel"><h2>{t('invoiceArchive.paymentHistory')}</h2>{finance?.payments.length ? <div className="table-scroll"><table><thead><tr>{['paymentDate', 'paymentKind', 'paymentMethod', 'amount', 'notes', 'actor', 'actions'].map(key => <th key={key}>{t(`invoiceArchive.${key}`)}</th>)}</tr></thead><tbody>{finance.payments.map(row => <tr key={row.id} data-testid={`invoice-payment-row-${row.id}`}>
-        <td>{invoiceDate(row.paid_at, i18n.language)}</td><td>{t(`invoiceArchive.paymentKinds.${row.reverses_payment_id ? 'reversal' : row.kind}`)}{row.reversed_by_id && <span className="secondary">{t('invoiceArchive.reversed')}</span>}</td><td>{row.method ? t(`invoiceArchive.paymentMethods.${row.method}`) : '—'}</td><td className="amount">{invoiceMoney(row.amount, row.currency, i18n.language)}</td><td>{row.offset_invoice_id && <Link to={`/invoices/${row.offset_invoice_id}`}>{t('invoiceArchive.completeness.linkedOffset')}</Link>} {row.note || '—'}</td><td>{row.actor || '—'}</td>
-        <td>{!['opening', 'reversal'].includes(row.kind) && !row.reverses_payment_id && !row.reversed_by_id && <button disabled={locked || editing} data-testid={`invoice-reverse-${row.id}`} onClick={() => { setReverseId(row.id); setReverseNote(''); }}>{t('invoiceArchive.reversePayment')}</button>}</td>
-      </tr>)}</tbody></table></div> : <p className="muted">{t('invoiceArchive.noPaymentHistory')}</p>}
-        {reverseId !== null && <form style={{ marginTop: '1rem' }} onSubmit={event => { event.preventDefault(); if (!finance || locked || !reverseNote.trim()) return;
-          submitPayment({ invoice_id: id, actor: currentActor(), payment_id: reverseId, body: { request_id: crypto.randomUUID(), expected_revision: finance.payment_revision, note: reverseNote.trim() } });
-        }}><fieldset disabled={locked}><p>{t('invoiceArchive.reverseHelp')}</p><label>{t('invoiceArchive.reason')}<input data-testid="invoice-reverse-note" required value={reverseNote} onChange={event => setReverseNote(event.target.value)} /></label><footer><button type="button" onClick={() => setReverseId(null)}>{t('common.cancel')}</button><button className="danger" data-testid="invoice-reverse-confirm" disabled={!reverseNote.trim()}>{t('invoiceArchive.confirmReversal')}</button></footer></fieldset></form>}
-      </section>
+      {processingPanel}
+      {paymentOpen && !quick && dialog}
+      {!paymentOpen && historyPanel}
       <section className="panel"><header><h2>{t('invoiceArchive.lines', { count: invoice.lines.length })}</h2>
         {canReparse && <button type="button" data-testid="invoice-reparse-pdf" disabled={locked || editing} onClick={reparse}>{t('invoiceArchive.reparsePdf')}</button>}
       </header>{invoice.parse_error && <p className="notice warning">{t('invoiceArchive.parseIncomplete')}</p>}

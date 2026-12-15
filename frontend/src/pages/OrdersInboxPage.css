@@ -7,3 +7,8 @@
 .orders-inbox td { font-variant-numeric: tabular-nums; }
 .orders-inbox th, .orders-inbox td:first-child { white-space: nowrap; }
 .orders-inbox .opening-stock-pagination { margin-top: 16px; }
+@media (min-width: 760px) {
+  .orders-inbox .opening-stock-table-scroll { margin-block: .6rem; }
+  .orders-inbox .opening-stock-table-scroll :is(th,td) { padding-block: .35rem; }
+  .orders-inbox-status { margin-top: .65rem; gap: .5rem 1rem; }
+}
