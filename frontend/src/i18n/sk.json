@@ -1,5 +1,7 @@
 {
   "workflow": {
+    "tools": "Prehľady",
+    "filters": "Vyhľadávanie a filtre",
     "splitChanged": "Množstvá sa zmenili. Obnov príjem a znova skontroluj rozdelenie.",
     "remainingAction": "Otvoriť príjem",
     "remainingHelp": "Fyzicky prijaté kusy sú zaevidované. Chýbajúce kusy doplň cez ďalší príjem podľa tejto faktúry.",
@@ -1449,6 +1451,7 @@
       "errors": {
         "mixed_receiving_invoice_missing": "Pre produkt sa nenašla faktúra s neprijatým množstvom. Nahrajte dodávateľský doklad.",
         "mixed_receiving_lookup_incomplete": "Niektoré faktúry sa nepodarilo overiť. Obnovte ich podklady a zopakujte sken.",
+        "receiving_direct_complete": "Tovar bol prijatý alebo vybavený priamo do objednávok.",
         "mixed_receiving_quantity_exceeded": "Na zvolenej faktúre už nezostáva dostatok neprijatých kusov. Obnovte príjem.",
         "mixed_receiving_preview_changed": "Príjem sa od zobrazenia súhrnu zmenil. Skontrolujte nový súhrn.",
         "mixed_receiving_blocked": "Príjem vyžaduje vyriešenie označených položiek.",

@@ -103,7 +103,7 @@ export function ProductTracePage() {
             <div className="trace-feed-description"><strong>{feed.name}</strong><p>{feed.supplier_name} · <code>{feed.supplier_sku}</code>{feed.manufacturer_sku && ` · ${c('manufacturerCode')}: ${feed.manufacturer_sku}`}</p>
               <p>EAN: {feed.eans.join(' · ') || c('unknown')}</p><small>{c('observedAt', { date: date(feed.last_seen_at, true) })}{!feed.is_active && ` · ${c('feedInactive')}`}</small>
               <p><Link to={feed.catalog_url}>{c('openCatalog')}</Link>{feed.hub_product_id ? <> · <StockCardLink productId={feed.hub_product_id} sku={feed.hub_sku} onChanged={() => setRetry(value => value + 1)}>{feed.hub_sku}</StockCardLink></> : <> · {c('feedOnly')}</>}</p>
-            </div><div className="trace-feed-values"><p>{c('purchaseNet')}: <strong>{money(feed.purchase_price, feed.purchase_currency)}</strong></p><p>{c('retailGross')}: <strong>{money(feed.recommended_price, feed.catalog_currency)}</strong></p><p>{c('supplierStock')}: {feed.stock_qty == null && feed.stock_qty_min != null ? number(feed.stock_qty_min) + '+' : number(feed.stock_qty)}{feed.supplier_availability_text && ` · ${feed.supplier_availability_text}`}</p></div>
+            </div><div className="trace-feed-values"><p>{c('purchaseNet')}: <strong>{money(feed.purchase_price, feed.purchase_currency)}</strong></p><p>{c('retailGross')}: <strong>{money(feed.recommended_price, feed.catalog_currency)}</strong></p><p>{c('supplierStock')}: {number(feed.stock_qty)}{feed.supplier_availability_text && ` · ${feed.supplier_availability_text}`}</p></div>
           </article>)}</div>}
           {data.feed_matches?.truncated && <p>{c('feedTruncated')}</p>}
         </section>

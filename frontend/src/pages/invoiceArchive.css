@@ -122,3 +122,15 @@
   .invoice-list [data-testid="invoice-table"] :is(td,th):nth-child(2) { position: sticky; left: 0; z-index: 1; background: var(--color-bg-secondary); }
   .invoice-list [data-testid="invoice-table"] td:nth-child(2) { max-width: 8rem; overflow-wrap: anywhere; }
 }
+
+.invoice-list .mobile-toggle { display: none; }
+@media (max-width: 600px) {
+  .invoice-list .mobile-toggle { display: inline-flex; min-height: 44px; }
+  .invoice-list .invoice-view-tools[data-expanded="false"], #invoice-list-filters[data-expanded="false"] { display: none; }
+  .invoice-list > .panel > .mobile-toggle { margin-top: .35rem; }
+  .invoice-list .status-tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .invoice-list .status-tabs button { white-space: nowrap; min-height: 44px; }
+  .invoice-list .invoice-nav .status-tabs { max-width: 100%; }
+  .invoice-list .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
+  .invoice-list > .panel > header .actions:has([data-testid="invoice-batch-download"]:disabled) { display: none; }
+}

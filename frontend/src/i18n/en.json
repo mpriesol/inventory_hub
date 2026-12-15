@@ -1,5 +1,7 @@
 {
   "workflow": {
+    "tools": "Reports",
+    "filters": "Search and filters",
     "splitChanged": "Quantities changed. Reload the receipt and review the split again.",
     "remainingAction": "Open receiving",
     "remainingHelp": "The physical receipt has been recorded. Receive the missing units in a later batch against this invoice.",
@@ -1449,6 +1451,7 @@
       "errors": {
         "mixed_receiving_invoice_missing": "No invoice has remaining quantity for this product. Upload the supplier document.",
         "mixed_receiving_lookup_incomplete": "Some invoices could not be verified. Refresh their sources and retry the scan.",
+        "receiving_direct_complete": "All goods have been received or sent directly to orders.",
         "mixed_receiving_quantity_exceeded": "The selected invoice has insufficient remaining quantity. Refresh the receipt.",
         "mixed_receiving_preview_changed": "The receipt changed after the preview. Review a fresh summary.",
         "mixed_receiving_blocked": "Resolve the highlighted items before posting.",

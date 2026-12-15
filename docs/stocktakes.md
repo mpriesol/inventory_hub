@@ -22,7 +22,7 @@ Pri každom neznámom EAN Hub započíta jeden kus a hneď otvorí formulár. Po
 
 Pripnutá horná lišta, filtrované výsledky a rozpis podľa značky či kategórie používajú napríklad **1 prod / 3 var / 8 ks**. Každá metrika ráta rôzne lokálne materské produkty, príslušné skladové varianty a množstvo. Karta bez rodiny predstavuje jeden produkt s jedným predajným variantom. Viaceré predajné kanály tej istej karty počet nezvyšujú. Pokladňové zoskupenie v e-shope neurčuje lokálnu rodinu. Neidentifikovaný nález má iba množstvo. Metre, páry a balenia majú vlastné jednotky. Na menšej obrazovke možno lištu posúvať vodorovne.
 
-**Obnoviť** znovu načíta uložený stav tej istej inventúry vrátane skenov kolegov. Zachová filtre a pôvodný referenčný stav. **Ukončiť počítanie** zastaví skenovanie a otvorí report. Hub označí karty s pohybom od začiatku. Obsluha má tri možnosti.
+**Obnoviť** znovu načíta uložený stav tej istej inventúry vrátane skenov kolegov. Zachová filtre a pôvodný referenčný stav. **Ukončiť počítanie** zastaví skenovanie a otvorí report. Hub označí karty s pohybom od začiatku. Kontrolnú inventúru možno uložiť ako report alebo sa vrátiť k počítaniu. V režime s možnosťou opravy je dostupná aj tretia voľba.
 
 - **Uložiť výsledky bez zmeny skladu** definitívne uzavrie inventúru ako report. Výsledky, denník, tlač a export sú dostupné z histórie.
 - **Pokračovať v počítaní** znovu otvorí tú istú inventúru. Zachová pôvodný referenčný stav a všetky zaznamenané počty. Predchádzajúce návrhy a schválenia tým stratia platnosť.
