@@ -1,9 +1,9 @@
 """Dispatch validated supplier originals across upload and receiving."""
-from inventory_hub.adapters import ariga_invoice, lasting_invoice, northfinder_invoice, sk_profi_bike_invoice, vavrys_invoice, zookee_invoice
+from inventory_hub.adapters import activent_invoice, ariga_invoice, lasting_invoice, northfinder_invoice, sk_profi_bike_invoice, vavrys_invoice, zookee_invoice
 
 
 PARSERS = {
-    "ariga": ariga_invoice, "lasting": lasting_invoice, "northfinder": northfinder_invoice,
+    "activent-365": activent_invoice, "ariga": ariga_invoice, "lasting": lasting_invoice, "northfinder": northfinder_invoice,
     "sk-profi-bike": sk_profi_bike_invoice, "zookee": zookee_invoice, "vavrys": vavrys_invoice,
 }
 
