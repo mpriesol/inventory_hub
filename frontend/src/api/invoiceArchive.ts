@@ -160,7 +160,7 @@ async function archiveMutation(path: string, method: string, body?: unknown) {
 export const updateArchivedInvoice = (id: number, body: InvoiceMetadataChange) => archiveMutation(`${base}/${id}`, 'PATCH', body);
 export const deleteArchivedInvoice = (id: number) => archiveMutation(`${base}/${id}?delete_file=true`, 'DELETE');
 export interface InvoicePaymentRequest {
-  credit_id?: number; credit_revision?: number;
+  credit_id?: number; credit_revision?: number; credit_opening_paid_amount?: string;
   request_id: string; expected_revision: number; kind: 'payment' | 'refund'; amount: string;
   paid_at: string | null; note: string; method?: InvoicePaymentMethod; opening_paid_amount?: string;
 }
@@ -211,9 +211,9 @@ export const addInvoiceBatchPayment = async (request: InvoiceBatchPaymentRequest
 export const getInvoiceBatchPayment = async (request: InvoiceBatchPaymentRequest) =>
   batchPaymentResult(await hubRequest<InvoiceBatchPaymentResult>(`${base}/payments/batch/${encodeURIComponent(request.request_id)}`), request);
 
-export interface CreditCandidate { id: number; number: string; revision: number; available: string }
+export interface CreditCandidate { id: number; number: string; revision: number; available: string | null; opening_required?: boolean }
 export const getCreditCandidates = (id: number, signal?: AbortSignal) =>
-  hubRequest<CreditCandidate[]>(`${base}/${id}/offset-candidates`, undefined, signal);
+  hubRequest<CreditCandidate[]>(`${base}/${id}/offset-candidates?include_unverified=true`, undefined, signal);
 
 export interface InvoiceChecklistRow {
   due_date?: string | null; document_type?: 'invoice' | 'credit_note'; paid?: string | null; outstanding?: string | null;

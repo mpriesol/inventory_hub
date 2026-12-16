@@ -6271,6 +6271,8 @@
       "offset": "Započítať dobropis",
       "noCredit": "Bežná úhrada",
       "linkedOffset": "Párový zápočet – druhý doklad",
+      "unknownCreditBalance": "Neznámy zostatok",
+      "creditOpening": "Pred týmto zápočtom už vyrovnaná suma dobropisu (nula alebo záporná suma)",
       "creditLoadError": "Dobropisy sa nepodarilo načítať."
     },
     "paymentMethod": "Spôsob úhrady",

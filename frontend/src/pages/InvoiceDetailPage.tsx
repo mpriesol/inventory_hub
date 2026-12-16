@@ -69,6 +69,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
   const [pending, setPending] = useState<PendingPayment | null>(() => readPending(id));
   const request = useRef(pending);
   const [creditId, setCreditId] = useState('');
+  const [creditOpening, setCreditOpening] = useState('');
   const [credits, setCredits] = useState<CreditCandidate[]>([]);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [payment, setPayment] = useState({ kind: 'payment' as 'payment' | 'refund', amount: '', paid_at: '', dateUnknown: false, note: '', method: '' as InvoicePaymentMethod | '', opening_paid_amount: '' });
@@ -253,7 +254,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
   const sourceReadOnly = ['supplier', 'shop'].includes(invoice?.source_kind || '');
   const amountLocked = sourceReadOnly || !!finance?.payments.length;
   useEffect(() => {
-    setCredits([]); setCreditId('');
+    setCredits([]); setCreditId(''); setCreditOpening('');
     if (!paymentOpen || invoice?.direction !== 'purchase' || invoice.document_type !== 'invoice') return;
     const controller = new AbortController();
     getCreditCandidates(id, controller.signal).then(result => { if (!controller.signal.aborted) setCredits(result); })
@@ -261,7 +262,8 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
     return () => controller.abort();
   }, [id, paymentOpen, invoice?.direction, invoice?.document_type, t]);
   const credit = credits.find(item => String(item.id) === creditId);
-  const paymentValid = positiveMoney(payment.amount) && (payment.dateUnknown || !!payment.paid_at) && (!finance?.opening_required || signedMoney(payment.opening_paid_amount));
+  const paymentValid = positiveMoney(payment.amount) && (payment.dateUnknown || !!payment.paid_at) && (!finance?.opening_required || signedMoney(payment.opening_paid_amount))
+    && (!credit?.opening_required || (signedMoney(creditOpening) && Number(decimalInput(creditOpening)) <= 0));
   const receipts = invoice?.processing?.receipts.filter(receipt => !receipt.archived) ?? [];
   const activeReceipt = receipts.find(receipt => receipt.id === invoice?.receiving_session_id) || receipts[0];
   const canReparse = invoice?.direction === 'purchase' && invoice.supplier_code === 'northfinder'
@@ -337,15 +339,19 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
         const body: InvoicePaymentRequest = { request_id: crypto.randomUUID(), expected_revision: finance.payment_revision, kind: payment.kind, amount: decimalInput(payment.amount), paid_at: payment.dateUnknown ? null : `${payment.paid_at}T00:00:00Z`, note: payment.note };
         if (credit) {
           body.credit_id = credit.id; body.credit_revision = credit.revision;
+          if (credit.opening_required) body.credit_opening_paid_amount = decimalInput(creditOpening);
         } else if (payment.method) body.method = payment.method;
         if (finance.opening_required) body.opening_paid_amount = decimalInput(payment.opening_paid_amount);
         submitPayment({ invoice_id: id, actor: currentActor(), body });
       }}><h2>{t('invoiceArchive.managePayment')}</h2><p className="muted small">{t('invoiceArchive.paymentDirectionHelp')}</p><fieldset disabled={locked}><div className="fields">
         {!!credits.length && payment.kind === 'payment' && <label>{t('invoiceArchive.completeness.offset')}
-          <select value={creditId} onChange={e => { setCreditId(e.target.value); const next = credits.find(c => String(c.id) === e.target.value);
-            if (next && finance.outstanding_amount && Number(next.available) < Number(finance.outstanding_amount)) setPayment({...payment, amount:next.available});
+          <select value={creditId} onChange={e => { setCreditId(e.target.value); setCreditOpening(''); const next = credits.find(c => String(c.id) === e.target.value);
+            if (next?.available && finance.outstanding_amount && Number(next.available) < Number(finance.outstanding_amount)) setPayment({...payment, amount:next.available});
           }}><option value="">{t('invoiceArchive.completeness.noCredit')}</option>{credits.map(c =>
-            <option key={c.id} value={c.id}>{c.number} · {money(c.available)}</option>)}</select></label>}
+            <option key={c.id} value={c.id}>{c.number} · {c.available === null ? t('invoiceArchive.completeness.unknownCreditBalance') : money(c.available)}</option>)}</select></label>}
+        {credit?.opening_required && <label>{t('invoiceArchive.completeness.creditOpening')} ({invoice.currency})
+          <input required inputMode="decimal" value={creditOpening} onChange={event => setCreditOpening(event.target.value)} />
+        </label>}
         <label>{t('invoiceArchive.paymentKind')}<select data-testid="invoice-payment-kind" value={payment.kind} onChange={event => {setCreditId(''); setPayment({ ...payment, kind: event.target.value as 'payment' | 'refund' });}}><option value="payment">{t('invoiceArchive.paymentKinds.payment')}</option><option value="refund">{t('invoiceArchive.paymentKinds.refund')}</option></select></label>
         <label>{t('invoiceArchive.amount')} ({invoice.currency})<input required data-testid="invoice-payment-amount" inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" value={payment.amount} onChange={event => setPayment({ ...payment, amount: event.target.value })} /></label>
         <label>{t('invoiceArchive.paymentDate')}<input required={!payment.dateUnknown} disabled={payment.dateUnknown} data-testid="invoice-payment-date" type="date" value={payment.dateUnknown ? '' : payment.paid_at} onChange={event => setPayment({ ...payment, paid_at: event.target.value })} /></label>

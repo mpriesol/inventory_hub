@@ -14,6 +14,8 @@ Pri nákupnom dobropise detail zobrazí čísla pôvodných faktúr uvedené na 
 
 Prehľady, mesačný graf a rozdelenie podľa splatnosti oddeľujú jednotlivé meny a nákupné/predajné doklady. Bez výslovného kurzu sa nič neprepočítava. Spoločná skalárna suma je `null`, ak výber obsahuje viac mien alebo neznámu menu. `unknown_amount_count` a `unknown_outstanding_count` označujú neúplné finančné údaje; súčet príslušnej skupiny je vtedy neznámy. Dobropisy znižujú čistý súčet v danej mene, nemenia však stav úhrady inej faktúry.
 
+Pri zápočte historického dobropisu s neznámou doterajšou úhradou treba z podkladu zadať už vyrovnanú sumu dobropisu. Formulár ju ponecháva prázdnu. Obe strany zápočtu sa uložia spolu.
+
 ## Záznamy platieb
 
 `invoice_payments` obsahuje nemenné záznamy typu `opening`, `payment`, `refund` a `reversal`. Prvá ručná operácia zmrazí známu zdrojovú úhradu ako počiatočný stav. Ak zdroj alebo staršia evidencia neurčuje doteraz zaplatenú sumu, obsluha ju musí výslovne uviesť v `opening_paid_amount`. Samotná stará predvolená značka `unpaid` nie je dôkazom nulovej úhrady. Výslovný zdrojový údaj o nulovej úhrade použiteľný je.

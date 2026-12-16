@@ -75,6 +75,14 @@ class PaymentRequest(BaseModel):
 class OffsetRequest(PaymentRequest):
     credit_id: StrictInt = Field(gt=0)
     credit_revision: StrictInt = Field(ge=0)
+    credit_opening_paid_amount: StrictStr | None = Field(default=None, max_length=32)
+
+    @field_validator("credit_opening_paid_amount")
+    @classmethod
+    def valid_credit_opening(cls, value):
+        if value is not None and amount_value(value) > 0:
+            raise ValueError("A credit opening settlement must be zero or negative")
+        return value
     kind: Literal["payment"] = "payment"
     method: None = None
 
@@ -241,8 +249,9 @@ async def operation_result(db, invoice_id, request_id):
 
 
 def payment_hash(invoice_id, request, reverses_payment_id):
+    excluded = {field for field in ("method", "credit_opening_paid_amount") if getattr(request, field, None) is None}
     return sha256(json.dumps({"invoice_id": invoice_id, "reverses_payment_id": reverses_payment_id,
-        "request": request.model_dump(mode="json", exclude={"method"} if getattr(request, "method", None) is None else None)}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        "request": request.model_dump(mode="json", exclude=excluded)}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 async def apply_payment(db, invoice_id, request, *, actor, reverses_payment_id=None):
@@ -283,7 +292,8 @@ async def apply_payment(db, invoice_id, request, *, actor, reverses_payment_id=N
         if current["document_type"] != "invoice" or any(row["payment_needs_review"] for row in documents):
             raise FinanceError("invoice_offset_invalid")
         other_request = PaymentRequest(request_id=other_id, expected_revision=request.credit_revision,
-            kind="payment", amount=request.amount, paid_at=request.paid_at, note=request.note)
+            kind="payment", amount=request.amount, paid_at=request.paid_at, note=request.note,
+            opening_paid_amount=request.credit_opening_paid_amount)
     else:
         other_request = ReversalRequest(request_id=other_id, expected_revision=other["payment_revision"], note=request.note)
     await _post_payment(db, counterpart_id, other_request, actor=actor, reverses_payment_id=counterpart_payment,
@@ -476,7 +486,7 @@ def summarize(rows, *, today=None):
         "monthly": sorted(by_month.values(), key=lambda item: (item["month"], item["currency"] or "")),
         "aging": sorted(by_age.values(), key=lambda item: (item["bucket"], item["currency"] or ""))}
 
-async def offset_candidates(db, invoice_id):
+async def offset_candidates(db, invoice_id, *, include_unverified=False):
     rows = (await db.execute(text("""SELECT cr.* FROM uploaded_invoices inv JOIN uploaded_invoices cr ON
         cr.direction='purchase' AND cr.document_type='credit_note' AND cr.archived_at IS NULL
         AND cr.supplier_id=inv.supplier_id AND cr.currency=inv.currency
@@ -489,4 +499,8 @@ async def offset_candidates(db, invoice_id):
         if state["status"] in ("partial","unpaid") and Decimal(state["outstanding_amount"] or 0) < 0:
             result.append({"id":row["id"], "number":row["invoice_number"], "revision":row["payment_revision"],
                            "available":money(-Decimal(state["outstanding_amount"]))})
+        elif (include_unverified and state["opening_required"] and not state["needs_review"]
+              and not state["issues"] and Decimal(state["gross_amount"] or 0) < 0):
+            result.append({"id": row["id"], "number": row["invoice_number"], "revision": row["payment_revision"],
+                           "available": None, "opening_required": True})
     return result

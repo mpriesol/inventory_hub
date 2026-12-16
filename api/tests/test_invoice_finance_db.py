@@ -78,6 +78,24 @@ class InvoiceFinanceDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual(corrected["finance"]["outstanding_amount"], "-40.00")
         await self.assert_no_inventory_effects()
 
+    async def test_historical_credit_offset_requires_explicit_prior_settlement(self):
+        inv, _ = await self.invoice()
+        credit, _ = await self.invoice(gross="-40", paid=None, document_type="credit_note")
+        async with self.sessions() as db:
+            self.assertEqual(await finance.offset_candidates(db, inv), [])
+            candidates = await finance.offset_candidates(db, inv, include_unverified=True)
+        self.assertEqual([(c["id"], c["available"], c["opening_required"]) for c in candidates], [(credit, None, True)])
+        request = finance.OffsetRequest(**self.request(amount="30.00").model_dump(), credit_id=credit, credit_revision=0)
+        with self.assertRaises(finance.FinanceError):
+            await self.apply(inv, request)
+        self.assertEqual((await self.current(inv))["payments"], [])
+        confirmed = request.model_copy(update={"credit_opening_paid_amount": "-10"})
+        saved = await self.apply(inv, confirmed)
+        self.assertEqual(await self.apply(inv, confirmed), saved)
+        self.assertEqual((await self.current(credit))["outstanding_amount"], "0.00")
+        self.assertEqual(saved["finance"]["outstanding_amount"], "70.00")
+        await self.assert_no_inventory_effects()
+
     async def test_missing_header_ingest_promotes_same_record_with_ledger(self):
         rows = invoice_completeness.parse("table.txt",
             b"Number;Issue date;Due date;Amount;Currency;Paid\nT-1;2026-01-01;2026-01-15;100.00;EUR;20.00", "archive-fixture")
