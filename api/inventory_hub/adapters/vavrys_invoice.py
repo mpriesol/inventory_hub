@@ -70,6 +70,13 @@ def czech_lines(value):
         if qty <= 0 or abs(price * qty - net) > qty * CENT:
             raise InvoiceParseError("invoice_vavrys_lines_mismatch")
         rows.append(InvoiceLine(index, sku, title, qty, price, Decimal(0), net, net))
+    postage = re.compile(rf"^0+\d+ ks(\d+) ({AMOUNT})\nPoštovné EUR\nCelke\n(\d+)\nCena\n({AMOUNT})$", re.M)
+    for charge in postage.finditer(value):
+        qty, total, detail_qty, price = charge.groups()
+        if int(qty) <= 0 or int(qty) != int(detail_qty) or Decimal(qty) * decimal(price) != decimal(total):
+            raise InvoiceParseError("invoice_vavrys_lines_mismatch")
+        rows.append(InvoiceLine(len(rows) + 1, "", "Poštovné EUR", Decimal(qty), decimal(price),
+                                Decimal(0), decimal(total), decimal(total)))
     return tuple(rows)
 
 
@@ -100,7 +107,11 @@ def parse_invoice_text(value, header=None):
     due = header_date(r"Dátum splatnosti:?", header)
     if supplier == "SK":
         issue = header_date(r"Dátum vystavenia:", header)
-        rows = slovak_lines(text)
+        # A page footer can fall between the summary and the repeated detail SKU.
+        boundary = (r"^… pokra[cč]ovanie na druhej strane Okamih tl[aá]?[cč]eOkamih vystavenia\n"
+                    r"[\d. :]+\nZpracováno:\nInforma[cč]n[ií]m syst[eé]mem Benefit 2000\+\n"
+                    rf"Pokra[cč]ovanie faktúry {re.escape(number)} List: \d+\n")
+        rows = slovak_lines(re.sub(boundary, "", text, flags=re.M | re.I))
         count = int(required(r"Po[cč]et položiek:\s*(\d+)", text, flags=re.I)[1])
         gross = decimal(required(rf"({AMOUNT})\s*Celkom za faktúru zaokrúhlené EUR", text)[1])
         net = sum((row.net for row in rows), Decimal(0))
