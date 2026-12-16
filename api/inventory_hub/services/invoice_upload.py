@@ -210,7 +210,7 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         source_key=issuer_document_key or 'sha256:' + hashlib.sha256(content).hexdigest(), supplier_id=supplier_id, issuer_name=issuer,
         metadata=metadata, lines=lines, files=[{'filename': filename, 'content': content}],
         source_data={'kind': 'manual-upload'}, actor=actor, expected_id=expected_id,
-        complete_unparsed_pdf=verified_pdf and code == 'northfinder')
+        complete_unparsed_pdf=verified_pdf and code in ('northfinder', 'activent-365'))
     if not result['replayed']:
         proven_net = verified_original or parsed_csv is not None
         await db.execute(text('UPDATE uploaded_invoices SET vat_included=:included, payment_assumed_unpaid=:assume_unpaid WHERE id=:id'),

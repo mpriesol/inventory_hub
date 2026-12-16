@@ -163,6 +163,10 @@ Select **Faktúra za služby** when uploading in Faktúry to record the issuer a
 
 In **Kontrola úplnosti faktúr**, select an issue-date period and read a CSV, XLSX or text-based PDF checklist. Include Vystaviteľ and Číslo faktúry headers. The preview displays optional issue date, total and currency plus unparseable rows. Comparison uses the issuer and invoice number in the selected period. Findings include links to matched documents and reasons for duplicates, ambiguity or differing facts. Neither endpoint writes invoice data.
 
+## Activent 365 documents
+
+Activent 365 accepts Czech and English Altus VARIO EUR originals with zero-rated VAT. It validates page numbers, document identity, quantities and printed totals. Freight, payment discounts and turnover credits stay in the archive and are excluded from goods receiving. Uploading the same original can complete an unparsed record while preserving manual payments.
+
 ## Vavrys documents
 
 Vavrys SK accepts item summaries split from their repeated detail SKU by the numbered continuation header. Vavrys CZ retains explicitly itemized euro postage in the invoice totals and excludes it from goods receiving.
