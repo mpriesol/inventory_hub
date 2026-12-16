@@ -63,6 +63,25 @@ class InvoiceArchiveDatabaseTests(InvoiceDatabaseCase):
             await db.commit()
             return result
 
+    async def test_same_activent_original_completes_paid_header_without_duplicate_lines(self):
+        async with self.sessions.begin() as db:
+            supplier = await db.scalar(text(
+                "INSERT INTO suppliers(code,name) VALUES ('activent-365','Activent fixture') RETURNING id"))
+        original = self.source(supplier_id=supplier, source_kind="upload")
+        original["source_key"] = "sha256:" + hashlib.sha256(original["files"][0]["content"]).hexdigest()
+        header = await self.ingest({**original, "lines": []})
+        async with self.sessions.begin() as db:
+            await db.execute(text("""INSERT INTO invoice_payments(invoice_id,kind,amount,currency,actor)
+                VALUES(:id,'payment',0.11,'EUR','fixture')"""), {"id": header["id"]})
+        completed = {**original, "complete_unparsed_pdf": True}
+        for attempt in range(2):
+            result = await self.ingest(completed)
+            self.assertEqual((result["id"], result["lines_count"]), (header["id"], 1))
+        async with self.sessions() as db:
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM invoice_payments WHERE invoice_id=:id"),
+                                             {"id": header["id"]}), 1)
+        await self.assert_no_inventory_effects()
+
     async def test_northfinder_printed_variant_code_enables_ean_lookup_without_a_second_offer(self):
         ean, sku, code = "4000000000006", "BU-7777OR-307XL", "12345-307-005"
         description = "BU-7777OR 307blueblue XL outdoor fixture"

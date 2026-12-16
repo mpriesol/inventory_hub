@@ -165,7 +165,7 @@ In **Kontrola úplnosti faktúr**, select an issue-date period and read a CSV, X
 
 ## Activent 365 documents
 
-Activent 365 accepts Czech and English Altus VARIO EUR originals with zero-rated VAT. It validates page numbers, document identity, quantities and printed totals. Freight, payment discounts and turnover credits stay in the archive and are excluded from goods receiving. Uploading the same original can complete an unparsed record while preserving manual payments.
+Activent 365 accepts Czech and English Altus VARIO EUR originals with zero-rated VAT. It validates page numbers, document identity, quantities and printed totals. Freight, payment discounts and turnover credits stay in the archive and are excluded from goods receiving. Uploading the same original can complete an unparsed record while preserving manual payments. Completion requires matching original bytes and compatible stored financial and date fields; a different print remains subject to reconciliation.
 
 ## Vavrys documents
 
