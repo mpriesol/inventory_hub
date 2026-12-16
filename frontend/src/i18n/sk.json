@@ -1539,6 +1539,7 @@
     }
   },
   "suppliers": {
+    "invoiceBuyerCompanyId": "IČO našej firmy na faktúre",
     "ariga": {
       "sourceMode": "Zdroj produktov ARIGA",
       "mode": "ARIGA B2B - načítať katalóg",

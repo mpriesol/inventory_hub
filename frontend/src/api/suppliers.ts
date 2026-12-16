@@ -17,7 +17,7 @@ export interface SupplierSummary {
   invoice_count: number;
   listing_feed_keys?: string[];
   feed_mode: 'remote' | 'local' | 'none' | 'ariga-b2b';
-  download_strategy: 'web' | 'manual' | 'api' | 'disabled' | 'paul-lange-web' | 'northfinder-web';
+  download_strategy: 'web' | 'manual' | 'api' | 'disabled' | 'paul-lange-web' | 'northfinder-web' | 'zookee-web';
   last_invoice_date: string | null;
   last_feed_sync: string | null;
 }
@@ -85,6 +85,7 @@ export interface SupplierConfig {
     months_back_default: number;
     download: {
       strategy: string;
+      buyer_company_id?: string;
       web: {
         login: {
           mode: string;

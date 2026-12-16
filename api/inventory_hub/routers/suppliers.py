@@ -325,7 +325,7 @@ def _validate_config_syntax(cfg: Dict[str, Any]) -> ValidationResult:
     else:
         download = invoices.get('download', {})
         strategy = download.get('strategy', '')
-        if strategy not in ('', 'web', 'manual', 'api', 'disabled', 'paul-lange-web', 'northfinder-web'):
+        if strategy not in ('', 'web', 'manual', 'api', 'disabled', 'paul-lange-web', 'northfinder-web', 'zookee-web'):
             warnings.append(f"Unknown download strategy: '{strategy}'")
 
         if strategy in ('web', 'paul-lange-web', 'northfinder-web'):

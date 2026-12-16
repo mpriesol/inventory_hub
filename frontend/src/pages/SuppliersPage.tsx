@@ -1330,6 +1330,7 @@ function InvoicesTab({ config, updateConfig, showPasswords, onUpload, uploading 
           className="w-full"
         >
           <option value="manual">Manuálny upload</option>
+          {config.code === 'zookee' && <option value="zookee-web">ZOOKEE B2B</option>}
           <option value="paul-lange-web">Paul-Lange Web (scraping)</option>
           <option value="web">Vlastný web scraping</option>
           <option value="api">API</option>
@@ -1337,7 +1338,7 @@ function InvoicesTab({ config, updateConfig, showPasswords, onUpload, uploading 
         </select>
       </div>
 
-      {(download.strategy === 'web' || download.strategy === 'paul-lange-web') && (
+      {(['web', 'paul-lange-web', 'zookee-web'].includes(download.strategy)) && (
         <div
           className="space-y-4 p-4 rounded-lg border"
           style={{ borderColor: 'var(--color-border-subtle)', backgroundColor: 'var(--color-bg-secondary)' }}
@@ -1347,7 +1348,10 @@ function InvoicesTab({ config, updateConfig, showPasswords, onUpload, uploading 
             Prihlasovacie údaje
           </h4>
 
-          <div>
+          {download.strategy === 'zookee-web' ? <label>{t('suppliers.invoiceBuyerCompanyId')}
+            <input value={config.invoices?.download?.buyer_company_id || ''} inputMode="numeric" maxLength={8}
+              onChange={event => updateDownload({ buyer_company_id: event.target.value })} />
+          </label> : <div>
             <label className="block text-sm mb-1.5" style={{ color: 'var(--color-text-secondary)' }}>
               Login URL
             </label>
@@ -1358,7 +1362,7 @@ function InvoicesTab({ config, updateConfig, showPasswords, onUpload, uploading 
               placeholder="https://..."
               className="w-full font-mono text-sm"
             />
-          </div>
+          </div>}
 
           <div className="grid grid-cols-2 gap-4">
             <div>
@@ -1387,7 +1391,7 @@ function InvoicesTab({ config, updateConfig, showPasswords, onUpload, uploading 
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          {download.strategy !== 'zookee-web' && <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-sm mb-1.5" style={{ color: 'var(--color-text-secondary)' }}>
                 Názov poľa pre login
@@ -1410,7 +1414,7 @@ function InvoicesTab({ config, updateConfig, showPasswords, onUpload, uploading 
                 className="w-full"
               />
             </div>
-          </div>
+          </div>}
         </div>
       )}
     </div>

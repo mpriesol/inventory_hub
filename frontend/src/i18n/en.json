@@ -1539,6 +1539,7 @@
     }
   },
   "suppliers": {
+    "invoiceBuyerCompanyId": "Buyer company ID on the invoice",
     "ariga": {
       "sourceMode": "ARIGA product source",
       "mode": "ARIGA B2B - read catalogue",
