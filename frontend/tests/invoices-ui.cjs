@@ -509,8 +509,10 @@ global.fetch = async (path, init = {}) => {
   assert(!element('invoice-reverse-90'), 'Opening balance is never offered as reversible');
   paymentMode = 'lost-before'; await click('invoice-payment-open');
   assert.equal(required('invoice-payment-amount').value, '87.66', 'A partial invoice defaults only its remaining balance');
-  await input('invoice-payment-amount', '0.01'); await input('invoice-payment-date', '2026-10-22'); await click('invoice-payment-save');
+  await input('invoice-payment-amount', '0.01'); await click('invoice-payment-date-unknown');
+  assert(required('invoice-payment-date').disabled); await click('invoice-payment-save');
   const lostBody = clone(calls.filter(call => /\/10\/payments$/.test(call.path)).at(-1).body); assert(element('invoice-payment-pending'));
+  assert.equal(lostBody.paid_at, null);
   await render('/invoices/10'); assert(element('invoice-payment-pending'), 'Uncertain UUID survives a page remount');
   const paymentRetryBeforeSwitch = required('invoice-payment-retry'), paymentRecoverBeforeSwitch = required('invoice-payment-recover');
   const paymentCallsBeforeSwitch = calls.filter(call => /\/10\/(payments|payment-operations)/.test(call.path)).length;

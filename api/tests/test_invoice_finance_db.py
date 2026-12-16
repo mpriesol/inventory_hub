@@ -145,6 +145,16 @@ class InvoiceFinanceDatabaseTests(InvoiceDatabaseCase):
             await self.apply(invoice_id, request, reverse=reverse)
         self.assertEqual(error.exception.code, code)
 
+    async def test_payment_with_unknown_date_is_settled_and_replayable(self):
+        invoice_id, _ = await self.invoice()
+        request = self.request(amount="100.00", method="cod_cash", paid_at=None)
+        await self.apply(invoice_id, request)
+        await self.apply(invoice_id, request)
+        state = await self.current(invoice_id)
+        self.assertEqual(state["status"], "paid")
+        entries = [row for row in state["payments"] if row["kind"] == "payment"]
+        self.assertEqual([(row["paid_at"], row["method"]) for row in entries], [(None, "cod_cash")])
+
     async def test_batch_records_only_verified_outstanding_and_preserves_replay(self):
         partial, _ = await self.invoice(gross="100.01", paid="30.00")
         settled, _ = await self.invoice(gross="80.00", paid="80.00")

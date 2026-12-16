@@ -36,7 +36,7 @@ def amount_value(value):
         raise ValueError("Use a finite amount with at most two decimal places") from None
 
 
-PaymentMethod = Literal["cash", "card_slsp", "card_tb", "transfer_slsp", "transfer_tb"]
+PaymentMethod = Literal["cash", "cod_cash", "card_slsp", "card_tb", "transfer_slsp", "transfer_tb"]
 
 
 class PaymentRequest(BaseModel):
@@ -45,7 +45,7 @@ class PaymentRequest(BaseModel):
     expected_revision: StrictInt = Field(ge=0)
     kind: Literal["payment", "refund"]
     amount: StrictStr = Field(max_length=32)
-    paid_at: datetime
+    paid_at: datetime | None
     method: PaymentMethod | None = None
     note: StrictStr = Field(default="", max_length=2000)
     opening_paid_amount: StrictStr | None = Field(default=None, max_length=32)
@@ -67,7 +67,7 @@ class PaymentRequest(BaseModel):
     @field_validator("paid_at")
     @classmethod
     def explicit_timezone(cls, value):
-        if value.tzinfo is None:
+        if value is not None and value.tzinfo is None:
             raise ValueError("Supply the payment time with its timezone")
         return value
 

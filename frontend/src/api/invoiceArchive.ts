@@ -5,14 +5,14 @@ import type { ReceivingProductStatus } from './receiving';
 
 export type InvoiceAmount = string | number;
 export type InvoiceDirection = 'purchase' | 'sale';
-export const invoicePaymentMethods = ['cash', 'card_slsp', 'card_tb', 'transfer_slsp', 'transfer_tb'] as const;
+export const invoicePaymentMethods = ['transfer_tb', 'card_tb', 'transfer_slsp', 'card_slsp', 'cod_cash', 'cash'] as const;
 export type InvoicePaymentMethod = typeof invoicePaymentMethods[number];
 export type InvoicePaymentStatus = 'unknown' | 'unpaid' | 'partial' | 'paid';
 export interface InvoicePayment {
   offset_invoice_id?: number | null;
   method?: InvoicePaymentMethod | null;
   id: number; kind: 'opening' | 'payment' | 'refund' | 'reversal'; amount: string; currency: string;
-  paid_at: string; note: string | null; actor: string | null;
+  paid_at: string | null; note: string | null; actor: string | null;
   reverses_payment_id: number | null; reversed_by_id: number | null;
 }
 export interface InvoiceFinance {
@@ -162,7 +162,7 @@ export const deleteArchivedInvoice = (id: number) => archiveMutation(`${base}/${
 export interface InvoicePaymentRequest {
   credit_id?: number; credit_revision?: number;
   request_id: string; expected_revision: number; kind: 'payment' | 'refund'; amount: string;
-  paid_at: string; note: string; method?: InvoicePaymentMethod; opening_paid_amount?: string;
+  paid_at: string | null; note: string; method?: InvoicePaymentMethod; opening_paid_amount?: string;
 }
 export interface InvoiceReversalRequest { request_id: string; expected_revision: number; note: string }
 export interface InvoicePaymentResult { invoice_id: number; request_id: string; payment_revision: number; finance: InvoiceFinance }
@@ -191,7 +191,7 @@ export const reverseInvoicePayment = async (id: number, paymentId: number, body:
 export const getInvoicePaymentOperation = async (id: number, requestId: string, expectedRevision: number) =>
   paymentResult(await hubRequest<unknown>(`${base}/${id}/payment-operations/${encodeURIComponent(requestId)}`), id, requestId, expectedRevision);
 
-export interface InvoiceBatchPaymentRequest { request_id: string; invoice_ids: number[]; paid_date: string; method?: InvoicePaymentMethod }
+export interface InvoiceBatchPaymentRequest { request_id: string; invoice_ids: number[]; paid_date: string | null; method?: InvoicePaymentMethod }
 export interface InvoiceBatchPaymentResult {
   request_id: string; paid: { invoice_id: number; amount: string; currency: string }[];
   skipped: { invoice_id: number; reason: 'paid' | 'unavailable' | 'needs_review' | 'credit' }[];
