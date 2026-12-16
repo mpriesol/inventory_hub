@@ -43,6 +43,16 @@ class ZookeeInvoiceTests(unittest.TestCase):
         self.assertEqual(parsed.lines[0].price, D('10.0000'))
         self.assertIn(b'DEMO-1;Synthetic product;3;10.0000;5901234123457', parsed.csv_bytes())
 
+    def test_freight_code_in_barcode_field(self):
+        xml = isdoc().replace(b"DEMO-1", b"DP1").replace(b"5901234123457", b"DP1")
+        freight = xml.replace(b"Synthetic product", b"Doprava")
+        parsed = invoice.parse_invoice_pdf(pdf(freight))
+        self.assertEqual((parsed.lines[0].sku, parsed.lines[0].ean), ("DP1", ""))
+        self.assertEqual(parsed.gross, D("30.00"))
+        for invalid in [xml, freight.replace(b"DP1", b"OTHER")]:
+            with self.assertRaises(InvoiceParseError):
+                invoice.parse_isdoc(invalid)
+
     def test_bad_currency_supplier_totals_identity_and_dtd_rejected(self):
         for old, new in [(b'>EUR<', b'>CZK<'), (b'>26001217<', b'>00000001<'),
                          (b'<TaxExclusiveAmountCurr>30.00', b'<TaxExclusiveAmountCurr>31.00'),
