@@ -6270,6 +6270,8 @@
       "offset": "Apply credit note",
       "noCredit": "Regular payment",
       "linkedOffset": "Offset – linked document",
+      "unknownCreditBalance": "Balance unknown",
+      "creditOpening": "Credit already settled before this offset (zero or negative)",
       "creditLoadError": "Credit notes could not be loaded."
     },
     "paymentMethod": "Payment method",

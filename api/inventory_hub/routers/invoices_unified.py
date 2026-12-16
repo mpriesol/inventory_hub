@@ -794,8 +794,8 @@ async def batch_payment_result(request_id: UUID, db: AsyncSession = Depends(get_
 
 
 @router.get("/{invoice_id}/offset-candidates")
-async def offset_candidates(invoice_id: int, db: AsyncSession = Depends(get_session)):
-    return await finance.offset_candidates(db, invoice_id)
+async def offset_candidates(invoice_id: int, include_unverified: bool = False, db: AsyncSession = Depends(get_session)):
+    return await finance.offset_candidates(db, invoice_id, include_unverified=include_unverified)
 
 
 @router.post("/{invoice_id}/payments")
