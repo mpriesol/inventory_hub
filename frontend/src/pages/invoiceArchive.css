@@ -99,9 +99,13 @@
 .invoice-nav { justify-content: space-between; }
 .invoice-list > .panel > header h2, .invoice-list > header h1 { margin: 0; }
 .invoice-list > .panel > header > div:first-child { display: flex; align-items: baseline; gap: .6rem; }
-.invoice-list [data-testid="invoice-table"] :is(td, th) { padding: .24rem .35rem; line-height: 1.25; }
+.invoice-list [data-testid="invoice-table"] :is(td, th) { padding: .24rem .25rem; line-height: 1.25; }
 .invoice-list .row-action, .invoice-list .file-download { min-height: 1.8rem; padding: .15rem; background: transparent; }
 .invoice-list .row-action { border-color: transparent; }
+.invoice-list .invoice-date { white-space: nowrap; }
+.invoice-list .invoice-party, .invoice-list .invoice-reference a { overflow-wrap: anywhere; }
+.invoice-list .sort-header { gap: .2rem; }
+.invoice-list .receiving-action .badge { max-inline-size: 8rem; white-space: normal; text-align: start; }
 .invoice-list .row-action:hover { border-color: var(--color-border-accent); }
 .invoice-list .badge-stack { flex-direction: row; align-items: center; }
 .invoice-list .file-download { margin-inline-start: .25rem; }

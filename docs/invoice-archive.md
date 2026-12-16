@@ -238,6 +238,8 @@ Open **Faktúry → Kontrola a doplnenie faktúr**. The year selector uses the i
 - Authenticated invoice endpoints under `/api/invoices/progress` provide GET by year, POST `/compare` for preview, POST `/lists` with expected revision, and admin POST `/names`. Migration 078 is additive. None of these requests connects to email or B2B, registers invoice headers, posts stock, restores archives, or changes payments.
 
 ### Rýchle akcie v zozname
+Dátum vystavenia aj splatnosti sa zobrazí vždy na jednom riadku. Ak je text stavu príjmu dlhý, môže sa zalomiť vo vlastnom stĺpci, aby ostalo miesto na stav originálu a tlačidlo stiahnutia. Na úzkych zariadeniach sa tabuľka posúva vodorovne.
+
 Číslo dokladu otvára celý detail. Stav úhrady otvára dialóg tej istej evidencie platieb. Pri neuhradenom alebo čiastočne uhradenom doklade možno hneď doplniť platbu, pri uhradenom sa zobrazí história. Zatvorenie zachová filtre a stranu. Stav príjmu otvára príjemku alebo ručné vybavenie s náhľadom a potvrdením. Pre podporovaný rozparsovaný dodávateľský zdroj možno založiť príjemku priamo z tohto miesta. Priama dodávka celého dokladu do objednávok používa existujúce spracovanie bez skladového pohybu.
 
 V príjemke zadajte skutočne prijaté množstvá. V potvrdení zapnite rozdelenie zvyšku a pri každej položke uveďte počet kusov pre objednávky. Hub zobrazí aj počet chýbajúcich kusov. Z piatich napríklad prijmete dva na sklad, jeden dáte priamo do objednávky a dva ostanú otvorené. Do skladu sa zapíšu dva kusy. Zvyšné dva neskôr naskenujete cez Príjem proti tej istej faktúre. Pri opakovaní požiadavky zostáva pôvodný rozpis a pohyby sa neduplikujú. Keď sú všetky kusy rozdelené, príjemka sa uzavrie. Klasifikácia neodosiela objednávky zákazníkom.
