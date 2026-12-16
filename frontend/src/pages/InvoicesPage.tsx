@@ -204,7 +204,7 @@ export function InvoicesPage() {
     finally { setWorking(false); }
   };
   const downloadableSuppliers = suppliers.filter(option => option.is_active !== false
-    && ['paul-lange-web', 'northfinder-web'].includes(option.download_strategy || ''));
+    && ['paul-lange-web', 'northfinder-web', 'zookee-web'].includes(option.download_strategy || ''));
   const downloadFromSupplier = async () => {
     if (working || !supplierDownload || !downloadableSuppliers.some(option => option.code === supplierDownload)) return;
     setWorking(true); setError(''); setMessage(''); setSupplierResult(null);

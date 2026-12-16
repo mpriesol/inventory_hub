@@ -57,3 +57,7 @@ Admin-only `GET /supplier-availability/zookee/legacy-codes` returns `retired: tr
 The old single-item POST accepts only a previously completed UUID for the same product and returns its original result. A fresh UUID returns 410 `code_rename_retired`; reusing another operation's UUID returns a conflict. The old batch POST similarly returns saved results or a `code_rename_retired` failure per fresh row. These routes make no remote calls or local writes.
 
 The former operation committed its local changes, audit and result together and had no durable pending rename phase. Existing aliases, audits, issued orders and the stock ledger remain intact. General publication records in `sending` or `uncertain` state retain their original recovery workflow; reading rename history does not complete or retry them.
+
+### Invoice downloads
+
+In the supplier invoice settings select ZOOKEE B2B, enter the B2B login and the buyer company ID from an owned invoice. Use the supplier download action in Invoices. The importer accepts originals after checking the supplier, buyer, portal number, issue period and all line totals in the embedded ISDOC. It skips archived entries, complete originals and other buyers. Imported payments start unconfirmed.

@@ -240,6 +240,7 @@ def _save_index(idx_path: Path, idx: dict) -> None:
 INVOICE_STRATEGIES = {
     "paul-lange-web": "paul_lange",
     "northfinder-web": "northfinder",
+    "zookee-web": "zookee",
     "manual": "manual",
 }
 
@@ -276,6 +277,15 @@ async def invoices_refresh(supplier: str, months_back: Optional[int] = Query(Non
 
     mb = int(months_back or _cfg_get(cfg, "invoices", "months_back_default", default=6) or 3)
     data_root = Path(settings.INVENTORY_DATA_ROOT).expanduser()
+    if strat == "zookee-web" and supplier == "zookee":
+        import httpx
+        from inventory_hub.services import zookee_invoice_download
+        try:
+            return await zookee_invoice_download.refresh(cfg["invoices"]["download"], mb)
+        except zookee_invoice_download.DownloadError as error:
+            raise HTTPException(422, detail=str(error)) from None
+        except httpx.HTTPError:
+            raise HTTPException(502, detail="zookee_portal_unavailable") from None
     prev_map = _load_prev_index_map(supplier) if strat != 'northfinder-web' else {}
 
     if strat == "paul-lange-web":

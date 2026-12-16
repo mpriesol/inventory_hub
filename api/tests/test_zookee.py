@@ -37,6 +37,29 @@ def pdf(xml):
 
 
 class ZookeeInvoiceTests(unittest.TestCase):
+    def test_portal_list_deduplicates_and_requires_exact_document_number(self):
+        from inventory_hub.services.zookee_invoice_download import listing, DownloadError
+        row = '<tr><td>č. 123</td><td><a href="/ucet/faktura/123/">Zobrazit</a></td></tr>'
+        page = '<h1>Moje faktury</h1><table>' + row + row + '</table>'
+        self.assertEqual(list(listing(page)), ['123'])
+        with self.assertRaises(DownloadError):
+            listing(page.replace('č. 123', 'č. 456'))
+        with self.assertRaises(DownloadError):
+            listing('<form>Login</form>')
+
+    def test_download_verifies_buyer_period_and_embedded_number(self):
+        from datetime import date
+        from inventory_hub.services.zookee_invoice_download import eligible, DownloadError
+        xml = isdoc().replace(b'<InvoiceLines>', b'<AccountingCustomerParty><Party><PartyIdentification>'
+            b'<ID>00000001</ID></PartyIdentification></Party></AccountingCustomerParty><InvoiceLines>')
+        data = pdf(xml)
+        period = (date(2026, 1, 1), date(2026, 12, 31))
+        self.assertTrue(eligible(data, '9990001', '00000001', *period))
+        self.assertFalse(eligible(data, '9990001', '00000002', *period))
+        self.assertFalse(eligible(data, '9990001', '00000001', period[1], period[1]))
+        with self.assertRaises(DownloadError):
+            eligible(data, '8880002', '00000001', *period)
+
     def test_foreign_currency_line_totals_not_local_unit_price(self):
         parsed = invoice.parse_invoice_pdf(pdf(isdoc()))
         self.assertEqual(parsed.net, D('30'))
