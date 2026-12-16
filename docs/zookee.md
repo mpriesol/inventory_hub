@@ -24,7 +24,7 @@ This read-only projection records shop/code/native ID/cache timestamp in mapping
 
 Use **Príjem → Nahrať faktúru pre príjem**, select Zookee and upload the original PDF with its single embedded `.isdoc`. `/suppliers/zookee/upload-invoice` validates the ISDOC supplier registration, document type, EUR currency, line identities, quantities, VAT, unit-cost precision and totals. Credit notes, scans without ISDOC, multiple attachments and unsupported/inconsistent invoices fail visibly.
 
-For a foreign-currency ISDOC, `LineExtensionAmountCurr / InvoicedQuantity` is the EUR net acquisition cost. The local `UnitPrice` must not be interpreted as EUR. The normalized receiving CSV includes raw supplier SKU and EAN. Storage, locking, index updates, duplicate detection and conflict protection reuse the existing invoice upload implementation. Uploading creates no receipt session, movement or shop product. The supplied historical example was verified locally, not physically received into production.
+For a foreign-currency ISDOC, `LineExtensionAmountCurr / InvoicedQuantity` is the EUR net acquisition cost. The local `UnitPrice` must not be interpreted as EUR. The normalized receiving CSV includes raw supplier SKU and EAN. On the freight line named `Doprava`, some originals repeat the freight SKU `DP1` in the barcode field. The adapter retains the SKU, charge and line totals and leaves the barcode empty for this exact case. Storage, locking, index updates, duplicate detection and conflict protection reuse the existing invoice upload implementation. Uploading creates no receipt session, movement or shop product. The supplied historical example was verified locally, not physically received into production.
 
 ## Existing BIKETREK products
 

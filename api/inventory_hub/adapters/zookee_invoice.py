@@ -39,6 +39,9 @@ def parse_isdoc(content):
             sku = text(node, "Item/SellersItemIdentification/ID")
             title = text(node, "Item/Description")
             ean = text(node, "Item/CatalogueItemIdentification/ID", optional=True)
+            # Older ISDOCs repeat the freight SKU in the optional barcode field.
+            if sku == ean == "DP1" and title.casefold() == "doprava":
+                ean = ""
             if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/\-]{0,99}", sku)
                     or len(title) > 2000 or (ean and not re.fullmatch(r"\d{8,14}", ean))):
                 raise ValueError("Invalid product identity")
