@@ -6273,12 +6273,15 @@
       "creditLoadError": "Dobropisy sa nepodarilo načítať."
     },
     "paymentMethod": "Spôsob úhrady",
+    "unknownPaymentDate": "Dátum úhrady nepoznám",
+    "paymentDateUnknown": "Dátum neznámy",
     "paymentMethods": {
+      "cod_cash": "Dobierka – hotovosť",
       "cash": "Hotovosť",
-      "card_slsp": "Karta SLSP",
-      "card_tb": "Karta TB",
-      "transfer_slsp": "Prevod SLSP",
-      "transfer_tb": "Prevod TB"
+      "card_slsp": "Slovenská sporiteľňa – karta",
+      "card_tb": "Tatra banka – karta",
+      "transfer_slsp": "Slovenská sporiteľňa – prevod",
+      "transfer_tb": "Tatra banka – prevod"
     },
     "batchPayment": {
       "action": "Zapísať úhradu",

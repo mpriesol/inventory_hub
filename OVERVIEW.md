@@ -107,7 +107,7 @@ Atomer náhľad rozlišuje zahrnutie do CSV od viditeľnosti, podporuje celý fi
 Migrácia 076 dopĺňa rozpracované nálezy bez karty, rozhodnutie po počítaní, dve osobné schválenia, zálohy a obnovu inventúry. Záloha a skladový zápis sú jedna transakcia.
 
 
-Repozitár obsahuje 78 SQL súborov (`001` až `078`). Upgrade runner vykoná 63 modulov. Atomer vykonáva spolu `038` až `045`, inventúra `073` až `076` a faktúry `060` spolu s `077`. Migrácia `078` pridáva súkromné pracovné mená a verzie zoznamov pre ročnú kontrolu faktúr. API obraz obsahuje všetkých 74 upgrade SQL súborov.
+Repozitár obsahuje 79 SQL súborov (`001` až `079`). Upgrade runner vykoná 63 modulov. Atomer vykonáva spolu `038` až `045`, inventúra `073` až `076` a faktúry `060`, `077` a `079`. Migrácia `078` pridáva súkromné pracovné mená a verzie zoznamov pre ročnú kontrolu faktúr. API obraz obsahuje všetkých 75 upgrade SQL súborov.
 
 Migrácia 067 pridáva nastavenia a audit prevzatých stavov z fakturačného skladu xTrek. Pri nasadení nevytvára pohyby ani nezapína profily.
 

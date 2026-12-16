@@ -71,7 +71,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
   const [creditId, setCreditId] = useState('');
   const [credits, setCredits] = useState<CreditCandidate[]>([]);
   const [paymentOpen, setPaymentOpen] = useState(false);
-  const [payment, setPayment] = useState({ kind: 'payment' as 'payment' | 'refund', amount: '', paid_at: '', note: '', method: '' as InvoicePaymentMethod | '', opening_paid_amount: '' });
+  const [payment, setPayment] = useState({ kind: 'payment' as 'payment' | 'refund', amount: '', paid_at: '', dateUnknown: false, note: '', method: '' as InvoicePaymentMethod | '', opening_paid_amount: '' });
   const [reverseId, setReverseId] = useState<number | null>(null);
   const [reverseNote, setReverseNote] = useState('');
   const [conflict, setConflict] = useState(false);
@@ -111,7 +111,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
   };
   const finishPayment = (value: InvoicePaymentResult) => {
     retain(null); setPaymentOpen(false); setReverseId(null); setReverseNote('');
-    setPayment({ kind: 'payment', amount: '', paid_at: '', note: '', method: '' as InvoicePaymentMethod | '', opening_paid_amount: '' });
+    setPayment({ kind: 'payment', amount: '', paid_at: '', dateUnknown: false, note: '', method: '' as InvoicePaymentMethod | '', opening_paid_amount: '' });
     setInvoice(old => old ? { ...old, finance: value.finance, payment_revision: value.payment_revision, payment_status: value.finance.status, is_overdue: value.finance.is_overdue } : old);
     setError(''); setMessage(t('invoiceArchive.paymentSaved')); quick?.onSaved();
   };
@@ -261,7 +261,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
     return () => controller.abort();
   }, [id, paymentOpen, invoice?.direction, invoice?.document_type, t]);
   const credit = credits.find(item => String(item.id) === creditId);
-  const paymentValid = positiveMoney(payment.amount) && !!payment.paid_at && (!finance?.opening_required || signedMoney(payment.opening_paid_amount));
+  const paymentValid = positiveMoney(payment.amount) && (payment.dateUnknown || !!payment.paid_at) && (!finance?.opening_required || signedMoney(payment.opening_paid_amount));
   const receipts = invoice?.processing?.receipts.filter(receipt => !receipt.archived) ?? [];
   const activeReceipt = receipts.find(receipt => receipt.id === invoice?.receiving_session_id) || receipts[0];
   const canReparse = invoice?.direction === 'purchase' && invoice.supplier_code === 'northfinder'
@@ -272,7 +272,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
 
   function beginPayment(document: ArchivedInvoiceDetail) {
     const amount = document.finance?.outstanding_amount ?? document.finance?.gross_amount ?? '';
-    setPayment({ kind: 'payment', amount: String(amount).replace(/^-/, ''), paid_at: todayDate(), note: '', method: '', opening_paid_amount: '' });
+    setPayment({ kind: 'payment', amount: String(amount).replace(/^-/, ''), paid_at: todayDate(), dateUnknown: false, note: '', method: '', opening_paid_amount: '' });
     setPaymentOpen(true);
   }
 
@@ -285,7 +285,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
     {conflict && <div className="notice warning"><p>{t('invoiceArchive.conflict')}</p><button data-testid="invoice-conflict-reload" disabled={busy || !!pending} onClick={() => { setEditing(false); setRefresh(value => value + 1); }}>{t('invoiceArchive.loadLatest')}</button></div>}
   </>;
   const historyPanel = invoice && <section className="panel"><h2>{t('invoiceArchive.paymentHistory')}</h2>{finance?.payments.length ? <div className="table-scroll"><table><thead><tr>{['paymentDate', 'paymentKind', 'paymentMethod', 'amount', 'notes', 'actor', 'actions'].map(key => <th key={key}>{t(`invoiceArchive.${key}`)}</th>)}</tr></thead><tbody>{finance.payments.map(row => <tr key={row.id} data-testid={`invoice-payment-row-${row.id}`}>
-        <td>{invoiceDate(row.paid_at, i18n.language)}</td><td>{t(`invoiceArchive.paymentKinds.${row.reverses_payment_id ? 'reversal' : row.kind}`)}{row.reversed_by_id && <span className="secondary">{t('invoiceArchive.reversed')}</span>}</td><td>{row.method ? t(`invoiceArchive.paymentMethods.${row.method}`) : '—'}</td><td className="amount">{invoiceMoney(row.amount, row.currency, i18n.language)}</td><td>{row.offset_invoice_id && <Link to={`/invoices/${row.offset_invoice_id}`}>{t('invoiceArchive.completeness.linkedOffset')}</Link>} {row.note || '—'}</td><td>{row.actor || '—'}</td>
+        <td>{row.paid_at ? invoiceDate(row.paid_at, i18n.language) : t('invoiceArchive.paymentDateUnknown')}</td><td>{t(`invoiceArchive.paymentKinds.${row.reverses_payment_id ? 'reversal' : row.kind}`)}{row.reversed_by_id && <span className="secondary">{t('invoiceArchive.reversed')}</span>}</td><td>{row.method ? t(`invoiceArchive.paymentMethods.${row.method}`) : '—'}</td><td className="amount">{invoiceMoney(row.amount, row.currency, i18n.language)}</td><td>{row.offset_invoice_id && <Link to={`/invoices/${row.offset_invoice_id}`}>{t('invoiceArchive.completeness.linkedOffset')}</Link>} {row.note || '—'}</td><td>{row.actor || '—'}</td>
         <td>{!['opening', 'reversal'].includes(row.kind) && !row.reverses_payment_id && !row.reversed_by_id && <button disabled={locked || editing} data-testid={`invoice-reverse-${row.id}`} onClick={() => { setReverseId(row.id); setReverseNote(''); }}>{t('invoiceArchive.reversePayment')}</button>}</td>
       </tr>)}</tbody></table></div> : <p className="muted">{t('invoiceArchive.noPaymentHistory')}</p>}
         {reverseId !== null && <form style={{ marginTop: '1rem' }} onSubmit={event => { event.preventDefault(); if (!finance || locked || !reverseNote.trim()) return;
@@ -334,7 +334,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
       <p><InvoicePaymentBadge invoice={invoice}/> {t('invoiceArchive.paidAmount')} <strong>{money(finance?.paid_amount)}</strong> · {t('invoiceArchive.outstanding')} <strong>{money(finance?.outstanding_amount)}</strong>
         {invoice.paid_at && <> · {invoiceDate(invoice.paid_at, i18n.language)}</>}</p>
       {paymentOpen && finance && <form className="panel" data-testid="invoice-payment-form" onSubmit={event => { event.preventDefault(); if (!paymentValid || locked) return;
-        const body: InvoicePaymentRequest = { request_id: crypto.randomUUID(), expected_revision: finance.payment_revision, kind: payment.kind, amount: decimalInput(payment.amount), paid_at: `${payment.paid_at}T00:00:00Z`, note: payment.note };
+        const body: InvoicePaymentRequest = { request_id: crypto.randomUUID(), expected_revision: finance.payment_revision, kind: payment.kind, amount: decimalInput(payment.amount), paid_at: payment.dateUnknown ? null : `${payment.paid_at}T00:00:00Z`, note: payment.note };
         if (credit) {
           body.credit_id = credit.id; body.credit_revision = credit.revision;
         } else if (payment.method) body.method = payment.method;
@@ -348,7 +348,8 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
             <option key={c.id} value={c.id}>{c.number} · {money(c.available)}</option>)}</select></label>}
         <label>{t('invoiceArchive.paymentKind')}<select data-testid="invoice-payment-kind" value={payment.kind} onChange={event => {setCreditId(''); setPayment({ ...payment, kind: event.target.value as 'payment' | 'refund' });}}><option value="payment">{t('invoiceArchive.paymentKinds.payment')}</option><option value="refund">{t('invoiceArchive.paymentKinds.refund')}</option></select></label>
         <label>{t('invoiceArchive.amount')} ({invoice.currency})<input required data-testid="invoice-payment-amount" inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" value={payment.amount} onChange={event => setPayment({ ...payment, amount: event.target.value })} /></label>
-        <label>{t('invoiceArchive.paymentDate')}<input required data-testid="invoice-payment-date" type="date" value={payment.paid_at} onChange={event => setPayment({ ...payment, paid_at: event.target.value })} /></label>
+        <label>{t('invoiceArchive.paymentDate')}<input required={!payment.dateUnknown} disabled={payment.dateUnknown} data-testid="invoice-payment-date" type="date" value={payment.dateUnknown ? '' : payment.paid_at} onChange={event => setPayment({ ...payment, paid_at: event.target.value })} /></label>
+        <label><input type="checkbox" data-testid="invoice-payment-date-unknown" checked={payment.dateUnknown} onChange={event => setPayment({ ...payment, dateUnknown: event.target.checked })} />{t('invoiceArchive.unknownPaymentDate')}</label>
         <label>{t('invoiceArchive.paymentMethod')}<select disabled={!!credit} data-testid="invoice-payment-method" value={payment.method}
           onChange={event => setPayment({ ...payment, method: event.target.value as InvoicePaymentMethod | '' })}><option value="">—</option>
           {invoicePaymentMethods.map(method => <option key={method} value={method}>{t(`invoiceArchive.paymentMethods.${method}`)}</option>)}</select></label>

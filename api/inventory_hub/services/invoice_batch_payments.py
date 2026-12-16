@@ -15,7 +15,7 @@ class BatchPaymentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: UUID
     invoice_ids: list[Annotated[StrictInt, Field(gt=0)]] = Field(min_length=1, max_length=100)
-    paid_date: date
+    paid_date: date | None
     method: finance.PaymentMethod | None = None
 
 
@@ -44,6 +44,7 @@ async def apply(db, request, *, actor):
         WHERE id=ANY(CAST(:ids AS bigint[])) ORDER BY id FOR UPDATE"""), {"ids": ids})).mappings().all()
     by_id = {row["id"]: row for row in rows}
     result = {"request_id": str(request.request_id), "paid": [], "skipped": []}
+    paid_at = datetime.combine(request.paid_date, time.min, tzinfo=timezone.utc) if request.paid_date else None
     for identifier in ids:
         row = by_id.get(identifier)
         if row is None or row["archived_at"] is not None or row["direction"] != "purchase":
@@ -60,7 +61,7 @@ async def apply(db, request, *, actor):
         else:
             settlement = finance.PaymentRequest(request_id=uuid5(request.request_id, str(identifier)),
                 expected_revision=current["payment_revision"], kind="payment", amount=outstanding,
-                paid_at=datetime.combine(request.paid_date, time.min, tzinfo=timezone.utc), method=request.method)
+                paid_at=paid_at, method=request.method)
             await finance.apply_payment(db, identifier, settlement, actor=actor)
             result["paid"].append({"invoice_id": identifier, "amount": outstanding, "currency": current["currency"]})
             continue

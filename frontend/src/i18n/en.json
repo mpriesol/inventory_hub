@@ -6272,7 +6272,10 @@
       "creditLoadError": "Credit notes could not be loaded."
     },
     "paymentMethod": "Payment method",
+    "unknownPaymentDate": "Payment date is unknown",
+    "paymentDateUnknown": "Date unknown",
     "paymentMethods": {
+      "cod_cash": "Cash on delivery",
       "cash": "Cash",
       "card_slsp": "SLSP card",
       "card_tb": "TB card",
