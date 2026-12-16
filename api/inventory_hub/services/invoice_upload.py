@@ -15,6 +15,7 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from pydantic import ValidationError
+from inventory_hub.invoice_archive_types import ArchiveMetadata
 from inventory_hub.adapters import invoice_pdf
 from inventory_hub.adapters.sk_profi_bike_invoice import (
     InvoiceConflictError, InvoiceParseError, _write_atomic, save_receiving_invoice,
@@ -123,7 +124,8 @@ def _detect_pdf_supplier(filename, content):
 
 async def upload(db, *, supplier_code, filename, content, invoice_number=None,
                  invoice_date=None, due_date=None, vat_included=True, expected_id=None, actor='operator',
-                 service_issuer=None, service_total=None, service_currency=None, historical_import=False):
+                 service_issuer=None, service_total=None, service_currency=None, historical_import=False,
+                 gross_total=None, gross_currency=None):
     if not filename or Path(filename).suffix.lower() not in ALLOWED_EXTENSIONS:
         raise archive.InvoiceArchiveError('invoice_file_type_unsupported', 422)
     if not content or len(content) > archive.MAX_FILE:
@@ -178,6 +180,17 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         raise archive.InvoiceArchiveError('invoice_vavrys_pdf_unrecognized', 422)
     if expected_id is not None and not verified_pdf:
         raise archive.InvoiceArchiveError('invoice_parse_failed', 422)
+    if gross_total is not None or gross_currency is not None:
+        if suffix not in ('.pdf', '.jpg', '.jpeg', '.png') or not gross_total or not gross_currency:
+            raise archive.InvoiceArchiveError('invoice_manual_gross_invalid', 422)
+        try:
+            gross = ArchiveMetadata(total_with_vat=gross_total.strip().replace(',', '.'),
+                                    currency=gross_currency.strip().upper())
+        except ValueError:
+            raise archive.InvoiceArchiveError('invoice_manual_gross_invalid', 422) from None
+        if gross.total_with_vat < 0 and metadata.get('document_type') != 'credit_note':
+            raise archive.InvoiceArchiveError('invoice_manual_gross_invalid', 422)
+        supplied.update(total_with_vat=gross.total_with_vat, currency=gross.currency)
     for key, value in supplied.items():
         if value is not None and metadata.get(key) is not None and value != metadata[key]:
             raise archive.InvoiceArchiveError('invoice_source_metadata_conflict', 422)

@@ -92,6 +92,8 @@ Automatické Atomer katalógové workery vyžadujú `ATOMER_CATALOG_WORKER_ENABL
 
 ### Spoločné príjmové ovládanie a číselníky
 
+Pri dodávateľskom PDF alebo skene možno doplniť sumu s DPH a menu z originálu. Hub ich porovná s evidovanými údajmi a pri priradení zachová úhradu.
+
 Faktúry, Príjem aj Dodávatelia používajú spoločný modal a backend `invoice_upload`. Modal spracuje viac súborov postupne s vlastným výsledkom pre každý doklad. Pri podporovanom PDF overí dodávateľa existujúci parser. Operátor môže dodávateľa doplniť ručne. História je samostatná navigácia s návratom do Príjmu. Dávka príjmu podporuje výber aktívneho skladu, výslovnú výnimku bez faktúry a vratné odstránenie prázdneho konceptu; neskoršia faktúra neopakuje ručný príjem automaticky.
 
 Northfinder textové PDF sa spracuje pri bežnom nahratí alebo výslovne z uloženého originálu vo Faktúrach. Príjem použije jednotkovú cenu po zľave z tovarového riadka v EUR bez DPH. Archív uchováva aj účastníkov, platobné údaje, rekapituláciu DPH a pôvodné ceny a zľavy riadkov. Dodávateľský dobropis uchováva ako samostatný doklad s odkazmi na pôvodné faktúry. Jeho import nemení fyzickú zásobu ani nezapisuje úhradu. [Archív a zdroje](docs/invoice-archive.md), [návrh e-mailového zberu](docs/invoice-email-intake.md).

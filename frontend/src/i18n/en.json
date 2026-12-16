@@ -6607,6 +6607,7 @@
     "operationStorageUnavailable": "The browser cannot safely retain this pending operation. Nothing was sent. Allow storage for this page and try again.",
     "operationActorChanged": "The signed-in user has changed. The original operation must be completed by the same user.",
     "errors": {
+      "invoice_manual_gross_invalid": "Check the gross total and three-letter currency code against the original.",
       "invoice_source_metadata_conflict": "The entered details differ from the document. Check the number and dates or leave those fields blank.",
       "invoice_source_changed": "The data differs from the stored document with this number. Compare the originals in Invoices.",
       "invoice_archive_existing_ambiguous": "The document could not be matched unambiguously. Compare the document number and stored originals in Invoices.",
@@ -7509,6 +7510,7 @@
     "analyze": "Investigate in operation logs (new tab)",
     "lineCount": "Parsed lines: {{parsed}}. Stored lines: {{stored}}.",
     "ready": "Invoice lines are ready for receiving.",
+    "printedGross": "Gross total printed on the original",
     "historicalImport": "Historical supplier documents – leave payment status for review",
     "alternateSaved": "This PDF was saved as an alternate copy of the existing invoice.",
     "reviewDueDate": "The due dates differ. Open the invoice details to compare them and choose the recorded date.",
