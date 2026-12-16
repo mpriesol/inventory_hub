@@ -1,0 +1,103 @@
+"""The production shops use different IDs. Coverage must never create links."""
+from datetime import datetime, timezone
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import asyncpg
+from sqlalchemy import select
+
+import test_receiving_db as fixture
+from inventory_hub.atomer_availability_models import AtomerAvailabilityAdminSource, AtomerAvailabilityRun
+from inventory_hub.db_models import Product, Shop, Supplier, SupplierProduct
+from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct
+from inventory_hub.routers import upgates_sync
+from inventory_hub.services.supplier_shop_coverage import shop_coverage
+
+
+@unittest.skipUnless(fixture.TEST_URL, "Dedicated localhost *_catalog_test database required")
+class SupplierShopCoverageTests(unittest.IsolatedAsyncioTestCase):
+    asyncTearDown = fixture.ReceivingDatabaseTests.asyncTearDown
+
+    async def asyncSetUp(self):
+        await fixture.ReceivingDatabaseTests.asyncSetUp(self)
+        connection = await asyncpg.connect(fixture.TEST_URL)
+        try:
+            await connection.execute(f'SET search_path TO "{self.schema}"')
+            root = Path(__file__).resolve().parents[2] / "infra/db-init"
+            for filename in ("037_atomer_progress.sql", "055_atomer_availability.sql"):
+                await connection.execute((root / filename).read_text())
+        finally:
+            await connection.close()
+        self.cache = patch.object(upgates_sync.settings, "INVENTORY_DATA_ROOT", self.config_folder.name)
+        self.cache.start()
+        self.addCleanup(self.cache.stop)
+        async with self.sessions.begin() as db:
+            shop = await db.scalar(select(Shop).where(Shop.code == "biketrek"))
+            db.add(ShopProduct(shop_id=shop.id, product_id=self.product_id, external_code="BIKE",
+                               is_variant=True, parent_code="PARENT", external_product_id="1", external_variant_id="2"))
+            for code in ("ONE", "TWO"):
+                offer = SupplierProduct(supplier_id=self.supplier_id, supplier_sku=code, name=code)
+                db.add(offer)
+                await db.flush()
+                db.add(ProductSupplySource(product_id=self.product_id, supplier_product_id=offer.id))
+
+    async def test_no_snapshot_shows_only_distinct_listed_cards(self):
+        async with self.sessions() as db:
+            data, unknown = await shop_coverage(db, {"receipt-test"})
+            self.assertEqual(data["receipt-test"]["biketrek"],
+                             dict(source="hub_links", total=None, missing=None, as_of=None, linked=1))
+            self.assertEqual(unknown, {"biketrek": None, "xtrek": None})
+
+    async def test_partial_bike_snapshot_and_hidden_atomer_variant_with_inactive_card(self):
+        upgates_sync._cache_save("biketrek", [{"code": "PARENT", "product_id": 1, "variants_exists_yn": True}])
+        raw = (
+            "Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;EAN kód;Dodacia doba\n"
+            "FAMILY;;1;0;Family;;overíme\n"
+            "RECEIPT-A;1;2;0;Hidden;4006381333931;overíme\n"
+        ).encode()
+        async with self.sessions.begin() as db:
+            db.add(AtomerAvailabilityAdminSource(id=1, complete=True, content=raw, source_sha256="a" * 64))
+            db.add(SupplierProduct(supplier_id=self.supplier_id, supplier_sku="THREE", name="Item",
+                                   ean="4006381333931"))
+            product = await db.get(Product, self.product_id)
+            product.is_active = False
+            await db.flush()
+            data, unknown = await shop_coverage(db, {"receipt-test"})
+            atomer = data["receipt-test"]["xtrek"]
+            self.assertEqual(atomer["source"], "atomer_admin")
+            self.assertEqual((atomer["total"], atomer["linked"], atomer["missing"]), (1, 0, 1))
+            self.assertEqual(unknown, {"biketrek": None, "xtrek": 0})
+            self.assertEqual(data["receipt-test"]["biketrek"]["linked"], 0)
+
+    async def test_native_leaves_and_atomer_coverage_exclude_parents_and_ambiguous_suppliers(self):
+        upgates_sync._cache_save("biketrek", [
+            {"code": "PARENT", "product_id": 1, "metas": [{"key": "supplier_name",
+             "value": "Test receiving supplier"}], "variants": [{"code": "BIKE", "variant_id": 2},
+             {"code": "MISSING", "variant_id": 3}]},
+            {"code": "NO-SUPPLIER", "product_id": 4},
+        ])
+        async with self.sessions.begin() as db:
+            db.add(SupplierProduct(supplier_id=self.supplier_id, supplier_sku="THREE", name="Item",
+                                   ean="4006381333931/5901234123457"))
+            db.add(SupplierProduct(supplier=Supplier(code="other", name="Other"),
+                                   supplier_sku="FOUR", name="Other", ean="5901234123457"))
+            source = [
+                {"code": "PARENT"}, {"code": "RECEIPT-A", "parent_code": "PARENT"},
+                {"code": "NO-CARD", "parent_code": "PARENT", "ean": "4006381333931"},
+                {"code": "SHARED", "ean": "5901234123457"},
+            ]
+            as_of = datetime.now(timezone.utc)
+            db.add(AtomerAvailabilityRun(id="test", status="ready", trigger="manual", request_hash="hash",
+                                         warehouse_id=self.warehouse_id, source_fetched_at=as_of,
+                                         document={"source": source, "coverage": {"kind": "buyers_only"}}))
+            await db.flush()
+            data, unknown = await shop_coverage(db, {"receipt-test", "other"})
+            self.assertEqual(unknown, {"biketrek": 1, "xtrek": 1})
+            for shop in ("biketrek", "xtrek"):
+                counts = data["receipt-test"][shop]
+                self.assertEqual((counts["total"], counts["linked"], counts["missing"]), (2, 1, 1))
+                self.assertIsNone(data["other"][shop]["total"])
+            self.assertEqual(data["receipt-test"]["xtrek"]["source"], "atomer_buyers")
+            self.assertEqual(data["receipt-test"]["xtrek"]["as_of"], as_of.isoformat())
+            self.assertEqual(len((await db.scalars(select(ProductSupplySource))).all()), 2)

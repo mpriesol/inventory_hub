@@ -1,4 +1,45 @@
 {
+  "readiness": {
+    "link": "Pripravenosť",
+    "title": "Pripravenosť dodávateľov",
+    "parser": "Parser faktúr",
+    "feed": "Feed",
+    "b2b": "B2B",
+    "xtrek": "xTrek",
+    "biketrek": "BIKETREK",
+    "cards": "Karty",
+    "pair": "Spolu / bez väzby",
+    "invoicePair": "Bez položiek / s položkami",
+    "parsed": "Spracované faktúry",
+    "breakdown": "Faktúry {{year}} spolu {{total}} · Iba údaje {{headers}} · Originál bez položiek {{original}} · S položkami {{parsed}} · Dobropisy zvlášť {{credits}}",
+    "unknown": "Chýba podklad",
+    "links": "Väzby {{n}}",
+    "linked": "S kartou",
+    "missing": "Bez väzby",
+    "catalog": "Katalóg",
+    "scope": "Feed a B2B ukazujú nastavenie v Hube. Pri produktoch je prvé číslo počet položiek, druhé počet bez potvrdenej väzby na aktívnu kartu. Pomlčka znamená chýbajúci podklad.",
+    "attribution": "E-shopy zahŕňajú priradené varianty aj samostatné produkty z uložených podkladov. Bez určeného dodávateľa zostáva xTrek {{xtrek}} · BIKETREK {{biketrek}}.",
+    "sources": {
+      "catalog": "Produktový katalóg",
+      "catalog_partial": "Čiastočne spárovaný feed",
+      "b2b": "Katalóg B2B",
+      "b2b_partial": "Čiastočne spárovaný katalóg B2B",
+      "hub_links": "Iba zalistované karty v Hube pre Upgates",
+      "upgates_cache": "Uložený katalóg Upgates",
+      "atomer_admin": "Administrácia Atomeru",
+      "atomer_buyers": "Čiastkový export Atomeru",
+      "unavailable": "Bez načítaného katalógu"
+    },
+    "filters": {
+      "all": "Všetci dodávatelia",
+      "gaps": "Chýbajú väzby na karty",
+      "unparsed": "Faktúry bez položiek",
+      "noFeed": "Bez feedu",
+      "noB2b": "Bez B2B v Hube",
+      "noParser": "Bez parsera faktúr",
+      "unknown": "Neúplné počty"
+    }
+  },
   "workflow": {
     "tools": "Prehľady",
     "filters": "Vyhľadávanie a filtre",

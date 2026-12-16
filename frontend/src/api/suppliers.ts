@@ -244,3 +244,37 @@ export async function deleteSupplier(code: string): Promise<{ success: boolean; 
     method: 'DELETE',
   });
 }
+
+export type CoverageSource = 'feed' | 'b2b' | 'biketrek' | 'xtrek';
+
+export interface CardCoverage {
+  total: number | null;
+  linked: number | null;
+  missing: number | null;
+  as_of: string | null;
+  source: 'catalog' | 'catalog_partial' | 'b2b' | 'b2b_partial' | 'unavailable'
+    | 'upgates_cache' | 'atomer_admin' | 'atomer_buyers' | 'hub_links';
+}
+
+export interface SupplierReadiness {
+  subject: string;
+  code: string | null;
+  name: string;
+  aliases: string[];
+  card: 'active' | 'inactive' | 'error' | 'database' | 'pending';
+  feed_configured: boolean | null;
+  b2b_configured: boolean | null;
+  formats: string[] | null;
+  invoices: {total: number; parsed: number; headers: number; credits: number} | null;
+  coverage: ({cards: number} & Record<CoverageSource, CardCoverage>) | null;
+}
+
+export interface SupplierReadinessReport {
+  year: number;
+  items: SupplierReadiness[];
+  unassigned: Record<'biketrek' | 'xtrek', number | null>;
+}
+
+export function supplierReadiness(year: number, signal: AbortSignal) {
+  return fetchJSON<SupplierReadinessReport>(`${API_BASE}/suppliers/readiness?year=${year}`, { signal });
+}

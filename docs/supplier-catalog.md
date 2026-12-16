@@ -30,6 +30,19 @@ Use **Stiahnuť feed** on the Gramino catalog to refresh the configured private 
 
 The partner XML is priced in CZK. Leave all amount bindings empty. EUR recommended retail and purchase prices come from the Slovak B2B or the active EUR price list. Refreshing this catalog does not enable a schedule, create physical inventory or publish to a shop.
 
+## Pripravenosť dodávateľov
+
+V časti **Dodávatelia → Pripravenosť** (`/suppliers/readiness`) je jeden riadok na dodávateľa tovaru zo [spoločného zoznamu](invoice-archive.md#annual-supplier-check). Hľadanie používa aj aliasy a kód. Súhrn sa prepočíta podľa filtra. Kliknutím na názov otvoríte rozpis a odkazy na podklady.
+
+- **Feed** označuje nastavený produktový zdroj vrátane uloženého mapovaného súboru. **B2B** označuje uložený prístup v Hube. Platnosť prihlásenia sa pri otvorení nekontroluje. **Parser faktúr** ukazuje podporu konkrétneho formátu dodávateľa. Formáty sú v detaile.
+- **Faktúry** sa delia na faktúry bez spracovaných položiek a s nimi. Detail odlišuje samotné údaje, priložené originály bez spracovaných položiek a dobropisy. Rok platí iba pre aktívne nákupné doklady podľa dátumu vystavenia. Archív a záznamy bez dátumu sú v kontrole faktúr.
+- **Karty** počítajú unikátne aktívne skladové karty s aktívnou dodávateľskou väzbou. Pri každom zdroji je prvé číslo počet položiek, druhé počet bez potvrdenej väzby na aktívnu kartu. Zahŕňa aj nejasnú zhodu. Pred vytvorením karty treba overiť existujúce identity.
+- Feed vychádza z posledného úspešného indexovania. Pri viacerých zdrojoch sa uvádza najstarší zahrnutý dátum. ZOOKEE vynecháva doplnky iba zo skladového feedu. Katalóg ARIGA pochádza z B2B. Pri Husky je samostatný počet B2B z kombinovaného spracovania. Pri neúplných identitách je počet bez väzby neznámy.
+- E-shopy počítajú samostatné produkty a varianty vrátane skrytých položiek podľa rozsahu uloženého exportu. BIKETREK používa lokálny katalóg Upgates. xTrek používa posledný dostupný podklad Atomeru vrátane čiastkového exportu. Dodávateľa určuje aktívna väzba karty alebo jednoznačná zhoda dostupných údajov z označenia dodávateľa, registra značiek a katalógových GTIN. Takto získané priradenie slúži iba pre štatistiku. Karta s viacerými dodávateľmi sa môže zobraziť pri každom. Nepriradené položky sú pod tabuľkou.
+- Pomlčka označuje chýbajúci podklad. Bez použiteľného exportu e-shopu údaj **Väzby** počíta len zalistované karty v lokálnej evidencii Upgates. Pri xTreku ide vtedy o prepojenia v Upgates, pokrytie Atomeru je neznáme.
+
+Chránené `GET /api/suppliers/readiness?year=2026` číta PostgreSQL a lokálne podklady. **Obnoviť** znovu načíta evidenciu Hubu. Stránka nespúšťa sťahovanie, párovanie, import ani skladové pohyby.
+
 ## API
 
 Shop settings use a per-shop, connection-scoped filesystem cache for up to 15 minutes. `GET /api/shops/{shop}/import/options?refresh=true` bypasses it; responses include `cache.checked_at`, `expires_at`, `from_cache` and `max_age_seconds`. The catalog shows these times and provides a refresh action. Execution always revalidates settings directly before writes, including VAT mode and the validation field.

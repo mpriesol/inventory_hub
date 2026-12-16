@@ -356,6 +356,13 @@ def _validate_config_syntax(cfg: Dict[str, Any]) -> ValidationResult:
 # Endpoints
 # -----------------------------------------------------------------------------
 
+@router.get("/suppliers/readiness", dependencies=[Depends(operator_access)])
+async def supplier_readiness_report(year: int = Query(ge=2000, le=2100), db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services import supplier_readiness
+    configs = await asyncio.to_thread(lambda: supplier_readiness.connections(_list_supplier_codes()))
+    return await supplier_readiness.report(db, configs, year)
+
+
 @router.get("/suppliers", response_model=List[SupplierSummary])
 def list_suppliers() -> List[SupplierSummary]:
     """List all configured suppliers with summary info"""

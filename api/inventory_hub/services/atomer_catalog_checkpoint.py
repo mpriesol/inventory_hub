@@ -150,7 +150,7 @@ def collect(client,directory,fp):
     raise export.ExportError('upgates_export_catalog_changed')
 
 
-def archived_parents(directory,fp,ids=None,previous=None,identities_only=False):
+def archived_parents(directory,fp,ids=None,previous=None,identities_only=False,*,include_supplier=False):
     """Read only the last certified local observations. Never triggers a shop request."""
     path=directory/(fp+'.sqlite3') if fp else None
     if not path or not path.is_file() or ids is not None and not ids:
@@ -174,6 +174,8 @@ def archived_parents(directory,fp,ids=None,previous=None,identities_only=False):
             parent=json.loads(payload)
             if identities_only:
                 fields=('code','product_id','product_code','variant_id','ean')
+                if include_supplier:
+                    fields += ('manufacturer', 'metas')
                 variants=parent.get('variants') or []
                 parent={k:parent.get(k) for k in (*fields,'set_yn','variants_exists_yn')}
                 parent['variants']=[{k:v.get(k) for k in fields} for v in variants]
