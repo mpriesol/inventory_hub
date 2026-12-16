@@ -1,0 +1,140 @@
+"""Authenticated readiness report across supplier files and isolated PostgreSQL."""
+import json
+from pathlib import Path
+import secrets
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
+from sqlalchemy import text
+
+from invoice_db_fixture import DATABASE_REQUIRED, TEST_URL, InvoiceDatabaseCase
+from inventory_hub import config_io
+from inventory_hub.database import get_session
+from inventory_hub.routers import suppliers
+from inventory_hub.services import invoice_archive, invoice_progress
+from inventory_hub.settings import settings
+
+
+@unittest.skipUnless(TEST_URL, DATABASE_REQUIRED)
+class SupplierReadinessTests(InvoiceDatabaseCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        migrations = Path(__file__).resolve().parents[2] / "infra/db-init"
+        async with self.engine.begin() as conn:
+            raw = await conn.get_raw_connection()
+            for name in ("021_product_feed_mapping.sql", "029_sku_policy.sql", "037_atomer_progress.sql",
+                         "055_atomer_availability.sql", "059_sku_brand_management.sql", "078_invoice_progress.sql"):
+                await raw.driver_connection.execute((migrations / name).read_text())
+
+        async def session():
+            async with self.sessions() as db:
+                yield db
+
+        app = FastAPI()
+        app.include_router(suppliers.router)
+        app.dependency_overrides[get_session] = session
+        token = secrets.token_urlsafe(24)
+        self.enterContext(patch.object(settings, "AI_CONTENT_ACCESS_TOKEN", SecretStr(token)))
+        self.enterContext(patch.object(suppliers, "DATA_ROOT", self.data_root))
+        self.client = await self.enterAsyncContext(AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test",
+            headers={"Authorization": "Bearer " + token}))
+
+    def config(self, code, data):
+        path = config_io.supplier_path(code)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+        return path
+
+    async def rows_for(self, year):
+        response = await self.client.get("/suppliers/readiness", params={"year": year})
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["year"], year)
+        return {row["code"]: row for row in body["items"]}
+
+    async def test_report_counts_current_headers_originals_parsed_and_credits_by_issue_year(self):
+        async with self.sessions.begin() as db:
+            for number in ("header", "parsed", "original", "credit", "archived", "prior", "service"):
+                await invoice_archive.ingest_invoice(
+                    db, direction="purchase", source_kind="upload", source_key=number,
+                    service_invoice=number == "service", issuer_name="Fixture service" if number == "service" else None,
+                    supplier_id=None if number == "service" else self.supplier_id,
+                    metadata={"invoice_number": number, "invoice_date": "2025-12-31" if number == "prior" else "2026-01-01",
+                              "document_type": "credit_note" if number == "credit" else "invoice"},
+                    lines=[{"line_number": 1, "quantity": "1", "product_name": "Test"}] if number == "parsed" else [],
+                    files=[{"filename": number + ".pdf", "role": "original", "content": b"%PDF-" + number.encode()}]
+                    if number in ("original", "parsed") else [])
+            await db.execute(text("UPDATE uploaded_invoices SET archived_at=now() WHERE invoice_number='archived'"))
+            await invoice_progress.add_names(db, [], invoice_progress.Roster(
+                kind="goods", names=[{"name": "Pending goods"}]), "fixture")
+            offer = await db.scalar(text("""
+                INSERT INTO supplier_products (supplier_id, supplier_sku, name)
+                VALUES (:supplier, 'OFF-1', 'Offer') RETURNING id
+            """), {"supplier": self.supplier_id})
+            await db.execute(text("""
+                INSERT INTO product_supply_sources (product_id, supplier_product_id) VALUES (:card, :offer)
+            """), {"card": self.product_id, "offer": offer})
+            await db.execute(text("""
+                INSERT INTO shop_products (shop_id, product_id, external_code)
+                SELECT id, :card, 'EXT-1' FROM shops WHERE code='biketrek'
+            """), {"card": self.product_id})
+
+        current = await self.rows_for(2026)
+        self.assertEqual(set(current), {"archive-fixture", "archive-other", None})
+        self.assertEqual(current[None]["name"], "Pending goods")
+        self.assertIsNone(current[None]["coverage"])
+        row = current["archive-fixture"]
+        self.assertEqual(row["invoices"], {"total": 3, "headers": 1, "parsed": 1, "credits": 1})
+        self.assertEqual(row["coverage"]["cards"], 1)
+        self.assertEqual(row["coverage"]["biketrek"]["linked"], 1)
+        self.assertIsNone(row["coverage"]["biketrek"]["missing"])
+        self.assertIsNone(row["feed_configured"])
+        self.assertIsNone(row["b2b_configured"])
+        prior = await self.rows_for(2025)
+        self.assertEqual(prior["archive-fixture"]["invoices"]["total"], 1)
+        self.assertEqual(prior["archive-fixture"]["coverage"], row["coverage"])
+        await self.assert_no_inventory_effects()
+
+    async def test_private_connections_and_mapped_feed_are_independent_of_indexed_totals(self):
+        denied = await self.client.get("/suppliers/readiness?year=2026", headers={"Authorization": ""})
+        self.assertEqual(denied.status_code, 401)
+        login = {"username": "private-fixture", "password": secrets.token_hex(16)}
+        self.config("ariga", {"feeds": {"sources": {"products": {
+            "mode": "ariga-b2b", "remote": {"auth": login}}}}})
+        self.config("husky", {"adapter_settings": {"husky": login}})
+        self.config("northfinder", {
+            "invoices": {"download": {"web": {"login": login}}},
+            "feeds": {"sources": {"products": {"remote": {"url": "https://private-fixture.invalid/list"}}}}})
+        self.config("lasting", {"feeds": {"sources": {
+            "stock": {"remote": {"url": "https://private-fixture.invalid/stock"}}}}})
+        self.config("broken", {}).write_text("invalid")
+        self.config("archive-fixture", {})
+        async with self.sessions.begin() as db:
+            await db.execute(text("""
+                INSERT INTO supplier_feeds (supplier_id, code, name, feed_type, mapping_config)
+                VALUES (:supplier, 'products', 'Mapped', 'products', '{"mapping_source_path":"private-fixture.feed"}')
+            """), {"supplier": self.supplier_id})
+            await db.execute(text("""
+                INSERT INTO product_feed_mappings (supplier_id, feed_key, revision, definition)
+                VALUES (:supplier, 'products', 1, '{}')
+            """), {"supplier": self.supplier_id})
+
+        rows = await self.rows_for(2026)
+        self.assertNotIn(login["username"], str(rows))
+        self.assertNotIn(login["password"], str(rows))
+        self.assertTrue(rows["archive-fixture"]["feed_configured"])
+        self.assertIsNone(rows["archive-fixture"]["coverage"]["feed"]["total"])
+        self.assertEqual(rows["broken"]["card"], "error")
+        self.assertIsNone(rows["broken"]["b2b_configured"])
+        self.assertFalse(rows["ariga"]["feed_configured"])
+        self.assertFalse(rows["lasting"]["feed_configured"])
+        self.assertTrue(rows["northfinder"]["feed_configured"])
+        for code in ("ariga", "northfinder", "husky"):
+            self.assertTrue(rows[code]["b2b_configured"])
+            self.assertIsNone(rows[code]["coverage"]["b2b"]["total"])
+        self.assertCountEqual(rows["lasting"]["formats"], ["PDF", "ISDOC"])
+        self.assertCountEqual(rows["northfinder"]["formats"], ["PDF", "XLS", "XLSX"])

@@ -23,6 +23,7 @@ const { createRoot } = require('react-dom/client');
 const { MemoryRouter } = require('react-router-dom');
 const { SuppliersPage } = require('../src/pages/SuppliersPage.tsx');
 
+const { SupplierReadinessPage } = require('../src/pages/SupplierReadinessPage.tsx');
 const fixture = {
   name: 'Fixture supplier', is_active: true,
   product_prefix: 'TEST-', product_prefix_locked: true, product_prefix_lock_reason: 'used_for_product_identity',
@@ -44,6 +45,21 @@ global.fetch = async (path, init = {}) => {
   let data;
   let status = 200;
   if (url.pathname === '/api/suppliers') data = [];
+  else if (url.pathname === '/api/suppliers/readiness') {
+    assert.equal(init.method || 'GET', 'GET');
+    const year = Number(url.searchParams.get('year'));
+    const unknown = { total: null, linked: null, missing: null, as_of: null, source: 'unavailable' };
+    data = { year, unassigned: { xtrek: null, biketrek: 5 }, items: [
+      { subject: 'goods:fixture', name: 'Acme', code: 'fixture', aliases: ['Example'], card: 'active',
+        feed_configured: true, b2b_configured: false, formats: ['PDF'],
+        invoices: { total: 3, parsed: year === 2024 ? 1 : 2, headers: 1, credits: 1 },
+        coverage: { cards: 9, feed: { total: 12, linked: 9, missing: 3, source: 'catalog', as_of: '2024-01-02' },
+          b2b: unknown, xtrek: { ...unknown, linked: 2, source: 'hub_links' },
+          biketrek: { total: 9, linked: 9, missing: 0, as_of: '2024-01-02', source: 'upgates_cache' } } },
+      { subject: 'pending:1', name: 'Pending', code: null, aliases: [], card: 'pending',
+        feed_configured: null, b2b_configured: null, formats: null, invoices: null, coverage: null },
+    ] };
+  }
   else if (['/api/suppliers/fixture/config', '/api/suppliers/sloger/config', '/api/suppliers/husky/config', '/api/suppliers/ariga/config', '/api/suppliers/paul-lange/config'].includes(url.pathname)) {
     if (init.method === 'PUT') {
       const body = JSON.parse(init.body);
@@ -320,6 +336,27 @@ async function input(element, value) {
   await mount('paul-lange-schedule-saved', 'paul-lange');
   await click(button('Feedy'));
   assert.equal(schedule().checked, false);
+  assert(document.querySelector('a[href="/suppliers/readiness"]'));
+  await act(async () => {
+    root.render(React.createElement(MemoryRouter, { key: 'readiness', initialEntries: ['/suppliers/readiness?year=2024'] },
+      React.createElement(SupplierReadinessPage)));
+    await tick();
+  });
+  const supplierRows = () => document.querySelectorAll('.sr-row');
+  assert.equal(supplierRows().length, 2);
+  assert.deepEqual([...supplierRows()[0].querySelectorAll('td')].map(cell => cell.textContent),
+    ['Áno', 'Nie', 'Áno', '2 / 1', '9', '12 / 3', '—', 'Väzby 2', '9 / 0']);
+  await input(document.querySelector('input[type=search]'), 'example');
+  assert.equal(supplierRows().length, 1);
+  await click(supplierRows()[0].querySelector('button'));
+  assert(document.querySelector('.sr-detail').textContent.includes('PDF'));
+  assert(document.querySelector('.sr-detail a[href*="date_from=2024-01-01"]'));
+  await input(document.querySelector('.sr-controls label select'), '2023');
+  assert.equal(supplierRows()[0].querySelectorAll('td')[3].textContent, '1 / 2');
+  await input(document.querySelector('input[type=search]'), '');
+  await input(document.querySelector('.sr-controls select'), 'gaps');
+  assert.equal(supplierRows().length, 1);
+  assert.equal(supplierRows()[0].querySelector('button').textContent, 'Acme');
   await act(async () => root.unmount());
   console.log('Supplier configuration UI checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

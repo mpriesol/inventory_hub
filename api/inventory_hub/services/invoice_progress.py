@@ -52,7 +52,7 @@ class Statement(BaseModel):
     checklist: lists.ChecklistRequest
 
 
-async def _owners(db, configs):
+async def supplier_roster(db, configs):
     """Key by stable identity. Working names never create an invoice owner."""
     owners = {}
     for code, name in (await db.execute(text("SELECT code, name FROM suppliers"))):
@@ -81,7 +81,7 @@ async def _owners(db, configs):
 
 
 async def add_names(db, configs, request, actor):
-    owners = await _owners(db, configs)
+    owners = await supplier_roster(db, configs)
     pairs = set()
     for item in request.names:
         key = issuer_key(item.name) if request.kind == "service" else item.name.casefold()
@@ -160,7 +160,7 @@ async def _documents(db, subject=None):
 
 async def _validate(db, configs, payload, saving):
     request = payload.checklist
-    owner = (await _owners(db, configs)).get(payload.subject)
+    owner = (await supplier_roster(db, configs)).get(payload.subject)
     if not owner or request.supplier_code != owner['code']:
         raise InvoiceArchiveError("invoice_owner_missing", 422)
     year = request.date_to.year
@@ -266,7 +266,7 @@ def _summarize(year, owners, groups, checks):
 
 
 async def report(db, configs, year):
-    owners = await _owners(db, configs)
+    owners = await supplier_roster(db, configs)
     groups = await _documents(db)
     checks = {item["subject"]: item for item in (await db.execute(text("""
         SELECT DISTINCT ON (subject) id,subject,through,entries,source,

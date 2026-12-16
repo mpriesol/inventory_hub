@@ -1,4 +1,45 @@
 {
+  "readiness": {
+    "link": "Readiness",
+    "title": "Supplier readiness",
+    "parser": "Invoice parser",
+    "feed": "Feed",
+    "b2b": "B2B",
+    "xtrek": "xTrek",
+    "biketrek": "BIKETREK",
+    "cards": "Cards",
+    "pair": "Total / unlinked",
+    "invoicePair": "Unparsed / parsed",
+    "parsed": "Parsed invoices",
+    "breakdown": "Invoices in {{year}} · Total {{total}} · Header only {{headers}} · Original without items {{original}} · Parsed {{parsed}} · Separate credit notes {{credits}}",
+    "unknown": "No data available",
+    "links": "Links {{n}}",
+    "linked": "Matched to card",
+    "missing": "Unlinked",
+    "catalog": "Catalogue",
+    "scope": "Feed and B2B show Hub configuration. Product counts show items / items without a confirmed active card match. A dash means insufficient data.",
+    "attribution": "Shop totals cover attributed variants and standalone products in saved snapshots. Items without a supplier · xTrek {{xtrek}} · BIKETREK {{biketrek}}.",
+    "sources": {
+      "catalog": "Product catalogue",
+      "catalog_partial": "Partially identified feed",
+      "b2b": "B2B catalogue",
+      "b2b_partial": "Partially identified B2B catalogue",
+      "hub_links": "Listed Hub cards for Upgates only",
+      "upgates_cache": "Saved Upgates catalogue",
+      "atomer_admin": "Atomer admin catalogue",
+      "atomer_buyers": "Partial Atomer export",
+      "unavailable": "No indexed catalogue"
+    },
+    "filters": {
+      "all": "All suppliers",
+      "gaps": "Missing card links",
+      "unparsed": "Unparsed invoices",
+      "noFeed": "No product feed",
+      "noB2b": "No B2B in Hub",
+      "noParser": "No invoice parser",
+      "unknown": "Incomplete counts"
+    }
+  },
   "workflow": {
     "tools": "Reports",
     "filters": "Search and filters",

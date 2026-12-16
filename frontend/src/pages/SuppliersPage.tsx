@@ -1745,6 +1745,7 @@ function HistoryTab({
 // Main Page Component
 // -----------------------------------------------------------------------------
 export function SuppliersPage() {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   
@@ -1784,7 +1785,7 @@ export function SuppliersPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
         <div>
           <h1
             className="text-2xl font-semibold"
@@ -1796,7 +1797,9 @@ export function SuppliersPage() {
             Správa dodávateľov a ich konfigurácií
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link className="inline-flex items-center gap-1 px-2 py-2 font-medium" style={{ color: 'var(--color-accent)' }}
+            to="/suppliers/readiness">{t('readiness.link')}<ChevronRight size={16} /></Link>
           <Button variant="secondary" onClick={loadSuppliers} icon={<RefreshCw size={16} />}>
             Obnoviť
           </Button>

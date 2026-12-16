@@ -23,6 +23,7 @@ import { createBrowserRouter, createRoutesFromElements, RouterProvider, Route, N
 // Styles
 import './styles/design-system.css';
 
+import { SupplierReadinessPage } from './pages/SupplierReadinessPage';
 import { SupplierPreordersPage } from './pages/SupplierPreordersPage';
 
 // Layout
@@ -83,6 +84,7 @@ const router = createBrowserRouter(createRoutesFromElements(
 
           {/* Suppliers */}
           <Route path="/suppliers" element={<SuppliersPage />} />
+          <Route path="/suppliers/readiness" element={<SupplierReadinessPage />} />
           <Route path="/supplier-preorders" element={<SupplierPreordersPage />} />
           <Route path="/supplier-preorders/:preorderId" element={<SupplierPreordersPage />} />
           <Route path="/suppliers/sloger/b2b-test" element={<SlogerProbePage />} />

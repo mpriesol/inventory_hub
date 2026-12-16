@@ -1,0 +1,74 @@
+"""Counts require a complete local catalogue and explicit active ownership."""
+from datetime import datetime, timezone
+import unittest
+
+from sqlalchemy import select
+
+import test_catalog_db as fixture
+from inventory_hub.db_models import (
+    FeedRunStatus, Product, Supplier, SupplierFeed, SupplierFeedRun, SupplierProduct,
+)
+from inventory_hub.db_models_ext import ProductSupplySource
+from inventory_hub.services.supplier_catalog_coverage import catalog_coverage
+
+
+@unittest.skipUnless(fixture.TEST_URL, "Dedicated localhost *_catalog_test database required")
+class SupplierCatalogCoverageTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = fixture.CatalogDatabaseTests.asyncSetUp
+    asyncTearDown = fixture.CatalogDatabaseTests.asyncTearDown
+    write_feed = fixture.CatalogDatabaseTests.write_feed
+    refresh = fixture.CatalogDatabaseTests.refresh
+
+    async def test_distinct_cards_and_active_offer_links_with_last_success_after_failure(self):
+        run = await self.refresh()
+        async with self.sessions.begin() as db:
+            feed = await db.scalar(select(SupplierFeed))
+            feed.last_run_status = FeedRunStatus.failed
+            db.add(SupplierFeedRun(feed_id=feed.id, run_number=2, status=FeedRunStatus.failed))
+            card = Product(sku="EXISTING", name="One card")
+            db.add(card)
+            await db.flush()
+            offers = list(await db.scalars(select(SupplierProduct).order_by(SupplierProduct.id)))
+            for offer in offers:
+                db.add(ProductSupplySource(product_id=card.id, supplier_product_id=offer.id,
+                                           is_active=offer != offers[-1]))
+            await db.flush()
+            data = await catalog_coverage(db, {"paul-lange", "unknown"})
+            self.assertEqual(data["paul-lange"]["cards"], 1)
+            self.assertEqual(data["paul-lange"]["feed"], {
+                "source": "catalog", "total": 3, "linked": 2, "missing": 1,
+                "as_of": run["fetched_at"].isoformat()})
+            self.assertIsNone(data["unknown"]["feed"]["total"])
+            self.assertIsNone(data["paul-lange"]["b2b"]["missing"])
+
+    async def test_stock_only_extras_b2b_and_retained_or_unmatched_rows(self):
+        async with self.sessions.begin() as db:
+            for code, total in (("zookee", 2), ("ariga", 1), ("husky", 2)):
+                supplier = Supplier(code=code, name=code)
+                feed = SupplierFeed(supplier=supplier, code="products", name="Listing",
+                                    feed_type="products", mapping_config={"catalog_parser": code})
+                run = SupplierFeedRun(feed=feed, run_number=1, status=FeedRunStatus.completed,
+                                      items_fetched=total, error_details={"husky_b2b_count": 3} if code == "husky" else {})
+                db.add(run)
+                await db.flush()
+                feed.last_run_id = run.id
+                feed.last_run_at = datetime.now(timezone.utc)
+                db.add(SupplierProduct(supplier=supplier, supplier_sku="001", name="Variant",
+                                       source_feed=feed, last_seen_run_id=run.id))
+                if code == "zookee":
+                    db.add(SupplierProduct(supplier=supplier, supplier_sku="002", name="Stock only",
+                                           source_feed=feed, last_seen_run_id=run.id,
+                                           attributes={"catalog": {"warnings": ["stock_feed_only"]}}))
+                if code == "husky":
+                    db.add(SupplierProduct(supplier=supplier, supplier_sku="003", name="Retained row",
+                                           source_feed=feed, last_seen_run_id=None))
+            await db.flush()
+            data = await catalog_coverage(db, {"zookee", "ariga", "husky"})
+            self.assertEqual(data["zookee"]["feed"]["total"], 1)
+            self.assertEqual(data["zookee"]["feed"]["missing"], 1)
+            self.assertIsNone(data["ariga"]["feed"]["total"])
+            self.assertEqual(data["ariga"]["b2b"]["missing"], 1)
+            self.assertEqual(data["husky"]["feed"]["source"], "catalog_partial")
+            self.assertIsNone(data["husky"]["feed"]["missing"])
+            self.assertEqual(data["husky"]["b2b"]["total"], 3)
+            self.assertIsNone(data["husky"]["b2b"]["missing"])

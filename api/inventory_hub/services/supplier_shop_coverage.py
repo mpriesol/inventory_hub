@@ -1,0 +1,256 @@
+"""Read-only shop coverage from dated catalogues and active Hub identities."""
+import asyncio
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+import sqlite3
+
+from sqlalchemy import select, text
+
+from inventory_hub.db_models import IdentifierType, Product, ProductIdentifier, Shop, Supplier
+from inventory_hub.db_models_ext import ShopProduct
+from inventory_hub.product_consolidation_models import ProductCanonicalAlias
+from inventory_hub.services import atomer_catalog_checkpoint, atomer_source_state
+from inventory_hub.services.ai_content_upgates import meta_value
+from inventory_hub.services.identifiers import ProductIdentifierService
+from inventory_hub.services.order_collection import target_fingerprint
+from inventory_hub.services.product_identity import (
+    IdentityIndex, RemoteIdentity, VERIFIED_BARCODE_TYPES, barcode_keys, verified_barcodes,
+)
+from inventory_hub.services.sku_policy import brand_key, list_brands
+from inventory_hub.services.supplier_catalog_coverage import active_offers
+
+
+def _biketrek(shop_id):
+    # The checkpoint reader accepts only complete local observations. Import
+    # previews also save a full listing for BIKETREK. Neither path pulls a shop.
+    from inventory_hub.routers import upgates_sync as pull
+
+    directory = pull._cache_path("biketrek").parent / "atomer-card-catalog-v1"
+    try:
+        archived, checked = atomer_catalog_checkpoint.archived_parents(
+            directory, target_fingerprint("biketrek"), identities_only=True, include_supplier=True)
+        observed = datetime.fromisoformat(checked) if checked else None
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+        archived, observed = {}, None
+    # Avoid keeping two full catalogues in memory. An import cache older
+    # than the certified checkpoint cannot improve its observation date.
+    path = pull._cache_path("biketrek")
+    old = _bike_leaves(shop_id, list(archived.values()), observed)
+    del archived
+    if old and (not path.exists() or path.stat().st_mtime <= observed.timestamp()):
+        return old
+    cache = pull._cache_load("biketrek")
+    if isinstance(cache, dict) and cache.get("products"):
+        try:
+            pulled = datetime.fromisoformat(cache["pulled_at"])
+            if pulled.tzinfo is None:
+                pulled = pulled.replace(tzinfo=timezone.utc)
+            if not old or observed < pulled:
+                return _bike_leaves(shop_id, cache["products"], pulled) or old
+        except (KeyError, ValueError, TypeError):
+            pass
+    return old
+
+
+def _bike_leaves(shop_id, products, observed):
+    from inventory_hub.routers import upgates_sync as pull
+
+    if not observed or observed > datetime.now(timezone.utc) or not products or not isinstance(products, list):
+        return None
+    leaves = []
+    for family in pull._pull_families(shop_id, products):
+        parent = family["payload"]
+        if (parent.get("variants_exists_yn") is True and not parent.get("variants")
+                or family["reasons"] & {"remote_id_duplicate", "remote_identity_invalid"}):
+            return None
+        for identity, child in family["leaves"]:
+            names = {meta_value(m, "sk") for row in (parent, child) for m in row.get("metas") or []
+                     if m.get("key") == "supplier_name"} - {None, ""}
+            brand = child.get("manufacturer") or parent.get("manufacturer") or ""
+            if not isinstance(brand, str):
+                brand = ""
+            leaves.append((identity, brand, names, "remote_code_duplicate" in family["reasons"]))
+    return "upgates_cache", observed.isoformat(), leaves
+
+
+def _atomer(source, observed, rows):
+    if source == "upload":
+        admin = atomer_source_state.parse_admin(rows)
+        rows = atomer_source_state.catalog_with_admin([], admin, complete=True)
+        source = "atomer_admin"
+    parents = {parent for row in rows if (parent := row.get("parent_code") or row.get("parent"))
+               and row["code"] != parent}
+    leaves = []
+    for row in rows:
+        code = row["code"]
+        if not code or not isinstance(code, str):
+            return None
+        if code in parents:
+            continue
+        identity = RemoteIdentity(0, code, barcodes=(row.get("ean") or "",))
+        conflict = row.get("conflict") or any(reason.startswith(("source_identity", "source_duplicate", "source_parent"))
+                                              for reason in row.get("reasons", []))
+        brand = row.get("brand")
+        leaves.append((identity, brand if isinstance(brand, str) else "", set(), conflict))
+    return (source, observed.isoformat(), leaves) if leaves else None
+
+
+async def _xtrek(db):
+    # Atomer uses its own catalogue codes, not the staging Upgates native IDs.
+    # Compare observation times, never the date of the last reprocessed report.
+    result = (await db.execute(text("""
+        SELECT * FROM (
+          (SELECT 'upload' AS source, imported_at AS observed, NULL::jsonb AS items, content, NULL::text AS admin_at
+           FROM atomer_availability_admin_sources WHERE complete)
+          UNION ALL
+          (SELECT CASE WHEN document->'coverage'->>'kind'='admin_complete' THEN 'atomer_admin'
+                       ELSE 'atomer_buyers' END, source_fetched_at, document->'source', NULL,
+                  document->'coverage'->>'admin_source_at'
+           FROM atomer_availability_runs WHERE status IN ('ready','exported') AND product_ids IS NULL
+             AND source_fetched_at IS NOT NULL AND trigger <> 'opening'
+           ORDER BY source_fetched_at DESC, created_at DESC LIMIT 1)
+          UNION ALL
+          (SELECT 'atomer_buyers', imported_at, identities, NULL, NULL FROM atomer_progress_sources
+           ORDER BY imported_at DESC LIMIT 1)
+        ) snapshots ORDER BY observed DESC LIMIT 1
+    """))).first()
+    if not result:
+        return None
+    try:
+        observed = min(result.observed, datetime.fromisoformat(result.admin_at)) if result.admin_at else result.observed
+        return await asyncio.to_thread(_atomer, result.source, observed, result.items or result.content)
+    except (AttributeError, TypeError, KeyError, ValueError):
+        return None
+
+
+async def _supplier_labels(db):
+    names = defaultdict(set)
+    for code, name in await db.execute(select(Supplier.code, Supplier.name).where(Supplier.is_active)):
+        names[brand_key(name)].add(code)
+        names[brand_key(code)].add(code)
+    exact = {name: next(iter(codes)) for name, codes in names.items() if len(codes) == 1}
+    brands = {}
+    for brand in (await list_brands(db))["brands"]:
+        if brand["kind"] == "brand" and len(brand["suppliers"]) == 1:
+            supplier = exact.get(brand_key(brand["suppliers"][0]["name"]))
+            if supplier:
+                for alias in brand["aliases"]:
+                    brands[brand_key(alias)] = supplier
+    return exact, brands
+
+
+async def _supplier_barcodes(db, snapshots):
+    # A catalogue GTIN can locate a supplier for statistics only. Never assign
+    # an ambiguous GTIN and never create a product_supply_sources relation.
+    def barcode_values():
+        return {value for _, _, leaves in snapshots.values() for identity, *_ in leaves
+                for raw in verified_barcodes(identity.barcodes)
+                for value in ProductIdentifierService.gtin_equivalents(raw)}
+
+    values = await asyncio.to_thread(barcode_values)
+    owners = defaultdict(set)
+    if values:
+        rows = await db.execute(text("""
+            SELECT DISTINCT sp.ean, s.code FROM supplier_products sp JOIN suppliers s ON s.id=sp.supplier_id
+            WHERE s.is_active AND sp.is_active AND NOT sp.is_discontinued AND sp.ean IS NOT NULL
+              AND (sp.ean=ANY(CAST(:values AS text[])) OR sp.ean ~ '[/,;[:space:]]')
+        """), {"values": list(values)})
+        for ean, code in rows:
+            for key in barcode_keys((ean,)):
+                owners[key].add(code)
+    return owners
+
+
+def _counts(leaves, index, sources, names, brands, barcodes, codes):
+    total, matched = Counter(), Counter()
+    unknown = 0
+    for identity, brand, labels, conflict in leaves:
+        resolved = index.resolve(identity)
+        card = index.products.get(resolved.product_id)
+        if card and card.item_type != "stock":
+            continue
+        suppliers = sources.get(resolved.product_id)
+        if not suppliers:
+            candidates = {names.get(brand_key(label)) for label in labels}
+            if brand and brand_key(brand) in brands:
+                candidates.add(brands[brand_key(brand)])
+            for key in barcode_keys(identity.barcodes):
+                candidates.update(barcodes.get(key, ()))
+            if len(candidates) != 1 or None in candidates:
+                unknown += 1
+                continue
+            suppliers = candidates
+        suppliers = suppliers & codes
+        if not suppliers:
+            unknown += 1
+            continue
+        total.update(suppliers)
+        if card and not conflict:
+            matched.update(suppliers)
+    return total, matched, unknown
+
+
+async def shop_coverage(db, supplier_codes: set[str]):
+    if not supplier_codes:
+        return {}, {"biketrek": None, "xtrek": None}
+    shops = dict((await db.execute(select(Shop.code, Shop.id).where(Shop.code.in_(("biketrek", "xtrek"))))).all())
+    sources = defaultdict(set)
+    links = active_offers()
+    query = (select(links.c.card_id, Supplier.code)
+             .join(Supplier, Supplier.id == links.c.supplier_id).where(Supplier.is_active).distinct())
+    for card, code in await db.execute(query):
+        sources[card].add(code)
+    result = {code: {} for code in supplier_codes}
+    unattributed = {}
+    snapshots = {}
+    for shop in ("biketrek", "xtrek"):
+        if shop == "biketrek":
+            try:
+                snapshot = await asyncio.to_thread(_biketrek, shops.get(shop, 0))
+            except (OSError, KeyError, TypeError, ValueError, AttributeError):
+                # Missing or malformed snapshots must never mean an empty shop.
+                snapshot = None
+        else:
+            snapshot = await _xtrek(db)
+        if snapshot:
+            snapshots[shop] = snapshot
+            continue
+        listed = await db.scalars(select(ShopProduct.product_id).distinct().where(
+            ShopProduct.shop_id == shops.get(shop), ShopProduct.retired_at.is_(None), ShopProduct.is_listed))
+        counts = Counter(code for card in listed for code in sources.get(card, ()))
+        unattributed[shop] = None
+        for code in supplier_codes:
+            result[code][shop] = dict(total=None, missing=None, linked=counts[code], as_of=None, source="hub_links")
+    if snapshots:
+        names, brands = await _supplier_labels(db)
+        barcodes = await _supplier_barcodes(db, snapshots)
+        # One compact projection for both identity indexes, including aliases
+        # and inactive owners so contradictory evidence remains a conflict.
+        products = (await db.execute(select(Product.id, Product.sku, Product.item_type,
+                                            Product.stock_unit, Product.is_active))).all()
+        identifiers = (await db.execute(select(ProductIdentifier.product_id, ProductIdentifier.identifier_type,
+                                                ProductIdentifier.value).where(ProductIdentifier.identifier_type.in_(
+            (*VERIFIED_BARCODE_TYPES, IdentifierType.internal_sku))))).all()
+        aliases = dict((await db.execute(select(ProductCanonicalAlias.retired_product_id,
+                                                ProductCanonicalAlias.canonical_product_id))).all())
+        for shop, (source, as_of, leaves) in snapshots.items():
+            shop_id = shops.get(shop, 0) if shop == "biketrek" else 0
+            mappings = []
+            if shop_id:
+                mappings = (await db.execute(select(
+                    ShopProduct.id, ShopProduct.shop_id, ShopProduct.product_id, ShopProduct.external_code,
+                    ShopProduct.native_id.label("native_id"), ShopProduct.is_variant, ShopProduct.parent_code,
+                    ShopProduct.external_product_id, ShopProduct.shared_stock, ShopProduct.sale_to_stock_factor,
+                    ShopProduct.sale_barcodes,
+                ).where(ShopProduct.shop_id == shop_id, ShopProduct.retired_at.is_(None)))).all()
+            index = await asyncio.to_thread(IdentityIndex, shop_id, products, mappings, identifiers,
+                                            canonical_aliases=aliases)
+            totals, matched, unknown = await asyncio.to_thread(
+                _counts, leaves, index, sources, names, brands, barcodes, supplier_codes)
+            del index
+            unattributed[shop] = unknown
+            for code in supplier_codes:
+                total = totals[code] if totals[code] or (not unknown and source != "atomer_buyers") else None
+                missing = total - matched[code] if total is not None else None
+                result[code][shop] = dict(total=total, missing=missing, linked=matched[code], as_of=as_of, source=source)
+    return result, unattributed
