@@ -157,13 +157,19 @@ The calendar displays gross and outstanding amounts by currency for each day, we
 
 ## Service invoices and completeness
 
+For supplier PDFs and scans, operators may transcribe the printed gross total and currency together under the optional document fields. The upload compares these values with parsed facts and registered headers. A matching original retains the registered settlement. A header alone does not establish product lines or a receipt.
+
 Select **Faktúra za služby** when uploading in Faktúry to record the issuer as free text without a supplier card. Supply the document number, issue date, due date, currency and gross total. The form may leave explicitly readable PDF fields blank. The archive retains the original and the service document takes part in payments, exports and the calendar. No stock or receiving lines are created.
 
 In **Kontrola úplnosti faktúr**, select an issue-date period and read a CSV, XLSX or text-based PDF checklist. Include Vystaviteľ and Číslo faktúry headers. The preview displays optional issue date, total and currency plus unparseable rows. Comparison uses the issuer and invoice number in the selected period. Findings include links to matched documents and reasons for duplicates, ambiguity or differing facts. Neither endpoint writes invoice data.
 
-## Vavrys documents
+## Activent 365 documents
 
 Activent 365 accepts Czech and English Altus VARIO EUR originals with zero-rated VAT. It validates page numbers, document identity, quantities and printed totals. Freight, payment discounts and turnover credits stay in the archive and are excluded from goods receiving. Uploading the same original can complete an unparsed record while preserving manual payments.
+
+## Vavrys documents
+
+Vavrys SK accepts item summaries split from their repeated detail SKU by the numbered continuation header. Vavrys CZ retains explicitly itemized euro postage in the invoice totals and excludes it from goods receiving.
 
 The first validated Vavrys PDF creates its supplier entry if needed. The Czech and Slovak issuers share the commercial supplier. Reconciliation and goods receiving use the issuer and number as the key, even when both issuers print the same number. The archive displays the number as printed. Both PDFs are sufficient for archive and goods receiving. The Slovak document's postage is part of the invoice gross and VAT recap and is excluded from the receiving CSV. Upload the matching ISDOC after the PDF, or include both in one upload batch. An attachment is accepted only when issuer, number, currency, totals and item quantities/net amounts agree. The source files are available from the invoice detail.
 

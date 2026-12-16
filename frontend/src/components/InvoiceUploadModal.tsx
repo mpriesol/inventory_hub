@@ -114,10 +114,11 @@ function UploadDialog({ initialSupplier = '', context, onClose, onUploaded, allo
         if (!current()) break;
         const body = new FormData(); body.append('file', item.file);
         if (historical && !item.service) body.set('historical_import', 'true');
-        Object.entries(item.fields).forEach(([key, value]) => {
-          if (value !== '' && (item.service || !key.startsWith('service_')) && (!item.isdoc || key === 'supplier_code')) {
-            body.append(key, String(value));
-          }
+        const { service_issuer, service_total, service_currency, ...common } = item.fields;
+        const fields = item.service ? { ...common, service_issuer, service_total, service_currency }
+          : { ...common, gross_total: service_total, gross_currency: service_currency };
+        Object.entries(fields).forEach(([key, value]) => {
+          if (value !== '' && (!item.isdoc || key === 'supplier_code')) body.append(key, String(value));
         });
         try {
           const result = await uploadArchivedInvoice(body);
@@ -219,12 +220,13 @@ function FileEntry({ item, single, suppliers, working, allowService, onService, 
         {(['invoice_number', 'invoice_date', 'due_date'] as const).map(key => <label key={key}>{t('invoiceArchive.' + key)}<input
           ref={key === 'invoice_number' ? number : undefined} type={key.endsWith('date') ? 'date' : 'text'} data-testid={testId('upload-' + key.replace(/_/g, '-'))}
           value={item.fields[key]} onChange={event => onChange({ ...item.fields, [key]: event.target.value })} /></label>)}
-        {item.service ? <>
-          <label>{t('invoiceArchive.total_amount')}<input inputMode="decimal" value={item.fields.service_total}
+        {(item.service || item.pdf || /\.(png|jpe?g)$/i.test(item.file.name)) && <>
+          <label>{t(item.service ? 'invoiceArchive.total_amount' : 'invoiceUpload.printedGross')}<input inputMode="decimal" value={item.fields.service_total}
             onChange={event => onChange({ ...item.fields, service_total: event.target.value })} /></label>
           <label>{t('invoiceArchive.currency')}<input maxLength={3} pattern="[A-Z]{3}" value={item.fields.service_currency}
             onChange={event => onChange({ ...item.fields, service_currency: event.target.value.toUpperCase() })} /></label>
-        </> : <label className="check"><input type="checkbox" checked={item.fields.vat_included} onChange={event => onChange({ ...item.fields, vat_included: event.target.checked })} />{t('invoiceArchive.vatIncluded')}</label>}
+        </>}
+        {!item.service && <label className="check"><input type="checkbox" checked={item.fields.vat_included} onChange={event => onChange({ ...item.fields, vat_included: event.target.checked })} />{t('invoiceArchive.vatIncluded')}</label>}
       </div></details>}
     </>}
     {result && <div role="status" className={'notice ' + (result.processing?.status === 'complete' && !dateConflict ? 'success' : 'warning')} data-testid={testId('invoice-upload-result')}>

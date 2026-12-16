@@ -707,6 +707,32 @@ class InvoiceUploadDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_files'), 0)
         await self.assert_no_inventory_effects()
 
+    async def test_manual_gross_attaches_scan_to_paid_registration_and_rejects_conflicts(self):
+        async with self.sessions() as db:
+            registered = await archive.ingest_invoice(db, direction='purchase', supplier_id=self.supplier_id,
+                source_kind='upload', source_key='register:historical-1', actor='operator',
+                metadata={'invoice_number':'HIST-1', 'invoice_date':'2026-03-01', 'currency':'EUR',
+                          'total_with_vat':'18.45', 'source_paid_amount':'18.45'},
+                source_data={'register_only': True})
+            await db.commit()
+        fields = dict(filename='scan.png', content=b'synthetic scanned document', invoice_number='HIST-1',
+                      invoice_date='2026-03-01', historical_import='true')
+        for bad in ({'gross_currency':'EUR'}, {'gross_total':'18.45'}, {'gross_total':'NaN','gross_currency':'EUR'},
+                    {'gross_total':'18.44','gross_currency':'EUR'}):
+            reply = await self.upload(**fields, **bad)
+            self.assertGreaterEqual(reply.status_code, 400, reply.text)
+        self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_files'), 0)
+        for _ in range(2):
+            reply = await self.upload(**fields, gross_total='18,45', gross_currency='EUR')
+            self.assertEqual(reply.status_code, 200, reply.text)
+            self.assertEqual(reply.json()['id'], registered['id'])
+        detail = (await self.client.get(f"/invoices/{registered['id']}")).json()
+        self.assertEqual(detail['finance']['status'], 'paid')
+        self.assertEqual(detail['finance']['outstanding_amount'], '0.00')
+        self.assertIsNone(detail['paid_at'])
+        await self.assert_original(registered['id'], fields['content'])
+        await self.assert_no_inventory_effects()
+
     async def test_historical_upload_preserves_unknown_settlement_and_explicit_payments_on_replay(self):
         response = await self.upload(historical_import='true')
         self.assertEqual(response.status_code, 200, response.text)
