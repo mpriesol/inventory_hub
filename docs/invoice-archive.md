@@ -157,6 +157,8 @@ The calendar displays gross and outstanding amounts by currency for each day, we
 
 ## Service invoices and completeness
 
+For supplier PDFs and scans, operators may transcribe the printed gross total and currency together under the optional document fields. The upload compares these values with parsed facts and registered headers. A matching original retains the registered settlement. A header alone does not establish product lines or a receipt.
+
 Select **Faktúra za služby** when uploading in Faktúry to record the issuer as free text without a supplier card. Supply the document number, issue date, due date, currency and gross total. The form may leave explicitly readable PDF fields blank. The archive retains the original and the service document takes part in payments, exports and the calendar. No stock or receiving lines are created.
 
 In **Kontrola úplnosti faktúr**, select an issue-date period and read a CSV, XLSX or text-based PDF checklist. Include Vystaviteľ and Číslo faktúry headers. The preview displays optional issue date, total and currency plus unparseable rows. Comparison uses the issuer and invoice number in the selected period. Findings include links to matched documents and reasons for duplicates, ambiguity or differing facts. Neither endpoint writes invoice data.

@@ -213,6 +213,8 @@ async def upload_invoice(
     invoice_date: Optional[str] = Form(None),
     due_date: Optional[str] = Form(None),
     vat_included: bool = Form(True),
+    gross_total: Annotated[str | None, Form(max_length=32)] = None,
+    gross_currency: Annotated[str | None, Form(max_length=3)] = None,
     service_issuer: Annotated[str | None, Form()] = None,
     service_total: Annotated[str | None, Form()] = None,
     service_currency: Annotated[str | None, Form()] = None,
@@ -228,7 +230,7 @@ async def upload_invoice(
             filename=file.filename, content=content, invoice_number=invoice_number,
             invoice_date=invoice_date, due_date=due_date, vat_included=vat_included,
             service_issuer=service_issuer, service_total=service_total, service_currency=service_currency,
-            historical_import=historical_import)
+            historical_import=historical_import, gross_total=gross_total, gross_currency=gross_currency)
     except InvoiceArchiveError as error:
         await db.rollback()
         raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None

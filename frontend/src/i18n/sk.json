@@ -6608,6 +6608,7 @@
     "operationStorageUnavailable": "Prehliadač nedokáže bezpečne uložiť rozpracovanú operáciu. Nič sa neodoslalo. Povoľte úložisko pre túto stránku a skúste to znova.",
     "operationActorChanged": "Prihlásený používateľ sa zmenil. Pôvodnú operáciu musí dokončiť ten istý používateľ.",
     "errors": {
+      "invoice_manual_gross_invalid": "Skontrolujte celkovú sumu a trojpísmenový kód meny podľa originálu.",
       "invoice_source_metadata_conflict": "Údaje vo formulári sa líšia od hodnôt na doklade. Skontrolujte číslo a dátumy alebo nechajte polia prázdne.",
       "invoice_source_changed": "Údaje sa líšia od uloženého dokladu s týmto číslom. Porovnajte oba originály vo Faktúrach.",
       "invoice_archive_existing_ambiguous": "Doklad sa nepodarilo jednoznačne priradiť. Vo Faktúrach porovnajte uložené originály a číslo dokladu.",
@@ -7512,6 +7513,7 @@
     "analyze": "Preskúmať v prevádzkových logoch (nová karta)",
     "lineCount": "Rozpoznané položky: {{parsed}}. Uložené položky: {{stored}}.",
     "ready": "Položky faktúry sú pripravené na príjem.",
+    "printedGross": "Celková suma na origináli s DPH",
     "historicalImport": "Historické dodávateľské doklady – stav úhrady ponechať na overenie",
     "alternateSaved": "Ďalšie vyhotovenie PDF je uložené pri existujúcej faktúre.",
     "reviewDueDate": "Dátum splatnosti sa líši. V detaile faktúry môžete porovnať oba dátumy a vybrať splatnosť.",
