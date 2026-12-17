@@ -48,7 +48,7 @@ Databázové testy používajú vlastnú localhost DB s názvom končiacim `_cat
 
 ## Nová prázdna databáza
 
-Repozitár obsahuje **80 SQL súborov `001`–`080`** v [infra/db-init](../infra/db-init/). `001_schema.sql` vytvára základné typy a tabuľky bez ochrany proti opakovanému vytvoreniu; patrí iba do prázdnej databázy. Neexistuje súbor `schema_v12_FINAL.sql` z pôvodného návodu a samotné `001`–`003` nie sú aktuálna schéma.
+Repozitár obsahuje **82 SQL súborov `001`–`082`** v [infra/db-init](../infra/db-init/). `001_schema.sql` vytvára základné typy a tabuľky bez ochrany proti opakovanému vytvoreniu; patrí iba do prázdnej databázy. Neexistuje súbor `schema_v12_FINAL.sql` z pôvodného návodu a samotné `001`–`003` nie sú aktuálna schéma.
 
 [Referenčný Compose](../infra/docker-compose.prod.yml) pripája celý adresár do `/docker-entrypoint-initdb.d`; inicializátor PostgreSQL ho použije iba pri prázdnom dátovom volume. Pri existujúcej databáze sa tento adresár znovu nespúšťa. Nevytvárať preto nové produkčné volume ako spôsob aktualizácie a nepúšťať `001` nad existujúcimi dátami.
 
@@ -80,13 +80,15 @@ Autoritatívne poradie je v [migrate.py](inventory_hub/migrate.py), SQL balenie 
 | Časť | Aktuálny rozsah |
 | --- | --- |
 | Základ schémy | SQL `001`–`004`; upgrade runner existujúci základ predpokladá. |
-| Upgrade runner | 64 modulov vrátane kontroly faktúr `078` a prípravy inventúry `080`. |
+| Upgrade runner | 65 modulov vrátane prípravy `080` a evidencie inventúry `081`–`082`. |
 | Spoločný Atomer krok | [atomer_review_migrate.py](inventory_hub/atomer_review_migrate.py) vykonáva SQL `038`–`045` spolu v jednej transakcii. |
-| SQL v API obraze | Všetkých 76 upgrade súborov `005`–`080`. |
+| SQL v API obraze | Všetkých 78 upgrade súborov `005`–`082`. |
 
 Modul `invoice_workflows_migrate` pokrýva SQL `060`, `077` a `079`, inventúra pokrýva `073` až `076`. Migrácia `078` pridáva pracovné názvy dodávateľov a verzie kontrolných zoznamov. Existujúce karty a účtovné doklady zostávajú bez zmeny.
 
 Po `invoice_progress_migrate` spustí runner [preparation_migrate](inventory_hub/preparation_migrate.py). [SQL 080](../infra/db-init/080_preparation.sql) vytvorí prázdny denník `preparation_revisions` pre [spoločný plán](../docs/preparation.md). Opakované spustenie zachová uložené verzie. Pri návrate k predošlému API a frontendu ponechajte tabuľku aj so záznamami v databáze a v zálohách. Sklad ani konfigurácia sa touto migráciou nemenia.
+
+Potom [stocktake_evidence_migrate](inventory_hub/stocktake_evidence_migrate.py) pridá tabuľky sekcií a ich počtov (`081`) a voliteľné údaje nálezu s jedinečným číslom v inventúre (`082`). Obe migrácie možno opakovať. Zachovávajú pôvodné riadky aj denník. Nezapínajú skladovú evidenciu ani prenosy. Pred aktualizáciou overte zálohu a po nasadení obnovte otvorené stránky počítania. Pred prvým novým záznamom možno vrátiť oba aplikačné obrazy a schému ponechať. Po použití sekcií alebo nových nálezov pozastavte počítanie a nasaďte kompatibilnú opravu. Starší klient nerozumie rozdeleniu počtov. Ponechajte tabuľky aj denník.
 
 V existujúcom release workflow sa po stiahnutí obrazov vykoná `python -m inventory_hub.migrate` v jednom dočasnom API kontajneri, pred obnovením služieb. Každý modul zachováva vlastnú transakciu a advisory lock. Nie je to jedna transakcia cez celý upgrade: pri chybe sa runner zastaví, hotové moduly zostanú potvrdené a reštart API sa nedosiahne.
 

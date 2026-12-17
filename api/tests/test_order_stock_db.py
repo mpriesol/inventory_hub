@@ -304,6 +304,23 @@ class OrderStockDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.balance("SKU-A"))[:2], (D("2"), D("0")))
         self.assertEqual(len(await self.movements()), 1)
 
+    async def test_web_pickup_processed_at_register_then_replayed_as_web_issues_once(self):
+        await self.seed("SKU-A", "3")
+        raw = raw_order(order_number="TEST-PICKUP", paid_date="2026-09-23")
+        await self.process(raw)
+        self.assertEqual((await self.balance("SKU-A"))[:2], (D("3"), D("1")))
+
+        # One handover, same upstream order and lines throughout.
+        preview = await self.preview({**raw, "origin": "cash-register", "resolved_yn": True})
+        self.assertEqual(preview["action"], "issue")
+        result = await self.apply(preview)
+        self.assertEqual(await self.apply(preview), result)
+        replay = await self.process({**raw, "status_id": 19})
+        self.assertEqual(replay["stock_state"], "issued")
+        self.assertEqual(replay["movement_ids"], result["movement_ids"])
+        self.assertEqual((await self.balance("SKU-A"))[:2], (D("2"), D("0")))
+        self.assertEqual(len(await self.movements()), 1)
+
     async def test_fractional_piece_balances_block_reserve_and_issue_but_cancel_releases_old_hold(self):
         await self.seed("SKU-A", "2")
         for on_hand, reserved in (("1.5", "0"), ("2", "0.5")):

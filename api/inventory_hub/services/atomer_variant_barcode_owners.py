@@ -11,6 +11,7 @@ from inventory_hub.services import atomer_card_batch as cards, atomer_conflict_r
 from inventory_hub.services import atomer_recode as recode, atomer_review as work, atomer_source_state as state
 from inventory_hub.services import atomer_variant_repair as repair
 from inventory_hub.services.identifiers import ProductIdentifierService
+from inventory_hub.services.new_card_tracking import add_new_cards
 from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, RemoteIdentity, barcode_keys, verified_barcodes
 from inventory_hub.services.product_publication_source import plain
 
@@ -233,8 +234,7 @@ async def verify(db,s,job,fp,actor,apply):
     name,brand=other.get('name'),other.get('brand')
     gen.require(name and len(name)<=500 and brand and len(brand)<=100,'variant_barcode_source_changed')
     sibling=Product(sku=s.sibling.code,name=name,brand=brand,group_id=None,created_from_source='atomer')
-    db.add(sibling)
-    await db.flush()
+    await add_new_cards(db, [sibling])
     former.product_id=sibling.id
     await db.flush()
     new=await ProductIdentifierService(db).add_identifier(s.card_id,s.current.ean,is_primary=True,

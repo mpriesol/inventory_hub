@@ -2,6 +2,8 @@
 
 Po migrácii `019_stock_tracking.sql` sú všetky existujúce stavy neoverené. Samotný historický pohyb, import z e-shopu ani stará testovacia príjemka nepotvrdzuje dnešnú fyzickú zásobu. Migrácia vytvorí prázdny register; nemení žiadnu bilanciu, nákupnú vrstvu ani pohyb.
 
+[Overené nuly v inventúre](stocktakes.md#overené-nuly-h6) majú samostatnú kontrolu, schválenia a obnovu. [Pravidlo pre skutočne nové karty po prechode](stocktake-h6-new.md) je predvolene vypnuté. Vznik ďalšej väzby na e-shop ani import na existujúcu kartu nezačne novú evidenciu.
+
 ## Postup pre obsluhu
 
 - **Sklad → Potvrdené položky** je predvolený pohľad. Zahŕňa aj potvrdenú nulu. Filter **Fyzicky skladom** zobrazí len potvrdené položky s kladným fyzickým množstvom. Ďalšie filtre sprístupňujú celý katalóg a neoverené položky.

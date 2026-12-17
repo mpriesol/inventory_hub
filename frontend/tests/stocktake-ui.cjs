@@ -40,7 +40,7 @@ assert.deepEqual(Object.values(totals).map(b=>[b.products,b.variants,b.units.pcs
 const meters = {...line('M','2.3','1.75',4,'p:4'),unit:'m'};
 assert.deepEqual(summarize([...rows,meters]).scanned.units,{pcs:7,m:1.75});
 const api = {...header,warehouse_code:'wh',pending_finds:[],lines:structuredClone(rows),last_scan_key:null}, events=[], starts=[];
-let loseReply=true, detailReads=0;
+let loseReply=true, detailReads=0, previewParams;
 global.fetch = async (path, init={}) => {
   const reply=(value)=>({ok:true,status:200,json:async()=>structuredClone(value)});
   if(path==='/api/product-editor/options') return reply({warehouses:[{id:1,name:'Sklad',code:'wh',is_default:true}]});
@@ -52,7 +52,11 @@ global.fetch = async (path, init={}) => {
     const body=JSON.parse(init.body); starts.push(body);
     return reply({...header,id:body.request_id,scope:body.scope,lines:[rows[0]],last_scan_key:null});
   }
-  if(path.startsWith('/api/stocktakes/preview?')) return reply({items:[rows[0]],has_more:false});
+  if(path.startsWith('/api/stocktakes/preview?')) {
+    previewParams=new URL(path,window.location.href).searchParams;
+    const card=previewParams.get('tracking')==='unconfirmed' ? line('Unverified',null,null,8,'p:8') : rows[0];
+    return reply({items:[card],has_more:false,coverage:{total:9,confirmed:7,positive:4,zero:3,unconfirmed:2}});
+  }
   if(path.startsWith('/api/stocktakes/categories?')) return reply(['Equipment']);
   if(path.endsWith('/acceptance'))return reply(null);
   if(path.includes('/journal?'))return reply({items:[{event_no:1,created_at:header.started_at,actor:'Test',action:'scan',scanned_code:'96385074',line_key:'A',sku:'SKU-A',name:'Ľahká bunda',unit:'pcs',before_count:null,after_count:'1'}],has_more:false});
@@ -166,13 +170,159 @@ async function change(el,value) {
   const setup=document.querySelector('.st-setup');
   assert(setup.querySelector('input[type=checkbox]'));assert.equal(starts.length,0);
   assert(button('Začať kontrolnú inventúru').disabled);
+  assert.equal(previewParams.get('tracking'),'all');
+  await change(setup.querySelectorAll('select')[2],'unconfirmed');
+  await act(tick);
+  assert.equal(previewParams.get('tracking'),'unconfirmed');
+  assert.equal(previewParams.get('warehouse_id'),'1');
+  assert(setup.querySelector('.st-coverage').textContent.includes('Bez evidencie ostáva 2'));
+  assert(setup.textContent.includes('Otáznik znamená neoverený stav'));
+  assert(setup.querySelector('.st-choice').textContent.includes('? ks'));
+  assert(!setup.querySelector('input[type=checkbox]').checked && button('Začať kontrolnú inventúru').disabled);
   await click(setup.querySelector('input[type=checkbox]'));assert.equal(events.length,8);
   assert(!button('Začať kontrolnú inventúru').disabled);
+  await change(setup.querySelectorAll('select')[2],'all');
+  await act(tick);
+  assert(setup.querySelector('.st-selected').textContent.includes('SKU-Unverified'));
   await change(setup.querySelectorAll('select')[1],'category');
   await change(setup.querySelectorAll('select')[2],'Equipment');
+  await act(tick);
+  assert(!previewParams.has('tracking'));
   await click(button('Začať kontrolnú inventúru'));
   assert.equal(starts.length,1);assert.deepEqual(starts[0].scope,{kind:'category',category:'Equipment',report_only:true});
   assert(document.querySelector('.st-heading').textContent.includes('Equipment'));
   await act(async()=>root.unmount());
-  console.log('Stocktake families, units, read-only search, scan recovery, last card, refresh, close and scoped setup passed.');
+  // Section-aware server fixture. Each action can either return a line delta or require a full refresh.
+  const counted={...header,warehouse_code:'wh',scope:{kind:'items',product_ids:[7,8]},pending_finds:[],
+    lines:[line('Jacket','5',null,7,'p:7'),line('Unverified',null,null,8,'p:8')],last_scan_key:null,sections:[]};
+  const jacket=counted.lines[0], requests=[], seen=new Set();
+  jacket.section_counts={};
+  let drop='';
+  global.fetch=async (path,init={})=>{
+    const reply=body=>({ok:true,status:200,json:async()=>structuredClone(body)});
+    if(path==='/api/product-editor/options') return reply({warehouses:[{id:1,name:'Sklad',code:'wh',is_default:true}]});
+    if(path==='/api/stocktakes')return reply([header]);
+    if(path.endsWith('/'+header.id))return reply(counted);
+    if(path.includes('/journal?'))return reply({items:[{event_no:9,created_at:header.started_at,actor:'Tester',action:'move_section',
+      from_section_name:'Predajňa',to_section_name:'Sklad',moved_quantity:'1',unit:'pcs',name:'Jacket'}],has_more:false});
+    assert.equal(path,'/api/stocktakes/'+header.id+'/events');
+    const job=JSON.parse(init.body); requests.push(job);
+    if(seen.has(job.request_id))return reply({revision:counted.revision,replayed:true});
+    seen.add(job.request_id);counted.revision++;
+    let row=null;
+    if(job.action==='create_section') counted.sections.push({id:job.request_id,name:job.name,closed_at:null,totals:{}});
+    if(job.action==='close_section') counted.sections.find(x=>x.id===job.section_id).closed_at=header.started_at;
+    if(job.action==='edit'){
+      row=counted.lines.find(x=>x.key===job.key);
+      row.counted=job.quantity;
+    }
+    if(job.action==='scan' && job.code && !job.ambiguous) {
+      row=jacket; row.counted=String(Number(row.counted)+1);
+      row.section_counts[job.section_id]=String(Number(row.section_counts[job.section_id]||0)+1);
+    } else if(job.action==='scan'){
+      const find={key:job.request_id,scan_id:job.request_id,actor:'user:1',ean:job.code,section_id:job.section_id,
+        find_no:counted.revision, find_kind:job.ambiguous?'ambiguous':'no_code',unit:'pcs',can_change_unit:true};
+      counted.pending_finds=[find];
+      row={...line(find.key,null,'1',null,null),...find,name:null,sku:null,section_counts:{[job.section_id]:'1'}};
+      counted.lines.push(row);
+    }
+    if(job.action==='describe_find'){
+      const [pending]=counted.pending_finds;
+      row=counted.lines.find(x=>x.scan_id===job.scan_id);
+      Object.assign(row,{counted:job.quantity,unit:job.unit,mpn:job.mpn,category:job.category,
+        note:job.note,section_counts:{[pending.section_id]:job.quantity}});
+      counted.pending_finds=[];
+    }
+    if(job.action==='move_section'){
+      row=jacket;
+      row.section_counts[job.from_section_id]=String(Number(row.section_counts[job.from_section_id])-Number(job.quantity));
+      row.section_counts[job.to_section_id]=String(Number(row.section_counts[job.to_section_id])+Number(job.quantity));
+    }
+    if(row)row.version++;
+    if(job.action==='scan')counted.last_scan_key=row.key;
+    for(const section of counted.sections)section.totals={pcs:jacket.section_counts[section.id]||'0'};
+    if(drop===job.action){drop='';throw new Error('test dropped response');}
+    return reply({line:row,revision:counted.revision,replayed:false,pending_finds:counted.pending_finds,sections:counted.sections});
+  };
+  const page=async()=>{
+    const view=createRoot(document.getElementById('root'));
+    await act(async()=>{view.render(React.createElement(MemoryRouter,null,React.createElement(StocktakePage)));await tick();});
+    await act(tick);return view;
+  };
+  window.history.replaceState(null,'','?session='+header.id);
+  let current=await page();
+  const el=sel=>document.querySelector(sel);
+  const add=async name=>{await change(el('.st-add-section input'),name);await click(el('.st-add-section button'));return requests.at(-1).request_id;};
+  const beep=async()=>{await change(el('.st-scan input'),'96385074');await click(el('.st-scan button'));};
+  const first=await add('Predajňa');
+  assert.equal(el('.st-sections select').value,first);
+  await click(el('[aria-label="Upraviť Unverified"]'));
+  assert.equal(el('.st-editor input').value,'','Unconfirmed SKU has no suggested zero');
+  await click(el('.st-editor button'));
+  assert.equal(requests.length,1,'Empty input cannot confirm the quantity');
+  await change(el('.st-editor input'),'0');await click(el('.st-editor button'));
+  assert.equal(requests.at(-1).quantity,'0');
+  assert.equal(requests.at(-1).section_id,first);
+  await beep(); await beep(); await beep();
+  assert.equal(requests.at(-1).section_id,first);
+  const second=await add('Sklad');
+  await beep(); await beep();
+  assert.equal(requests.at(-1).section_id,second);
+  await click(button('Uzavrieť sekciu'));
+  assert(el('.st-scan input').disabled);
+  await change(el('.st-sections select'),first);
+  await click(el('.st-featured [aria-label^="Upraviť"]'));
+  assert.equal(el('.st-editor input').value,'3','Editor shows local quantity, not global 5');
+  await click(button('Zrušiť'));
+  await click(el('.st-featured [aria-label^="Presunúť"]'));
+  const [from,to]=document.querySelectorAll('.st-transfer select');
+  assert.equal(from.value,first);
+  assert(to.textContent.includes('uzavretá'));
+  await change(to,second);
+  drop='move_section';
+  await click(el('.st-transfer .st-primary'));
+  await click(el('.st-transfer .st-primary'));
+  assert.deepEqual(requests.at(-1),requests.at(-2),'Lost transfer response reuses UUID and payload');
+  assert.equal(requests.at(-1).version,5);
+  assert.deepEqual(jacket.section_counts,{[first]:'2',[second]:'3'});
+  assert(el('.st-featured').textContent.includes('5 / 5 ks'));
+  assert(el('.st-featured').textContent.includes('Predajňa · 2 ks / Sklad · 3 ks'));
+  const journal=[...document.querySelectorAll('.st-evidence summary')].find(node=>node.textContent==='Denník počítania');
+  await click(journal);
+  assert(el('.st-journal').textContent.includes('Predajňa → Sklad · 1 ks'));
+  await click(journal);
+  await click(button('Nález bez čitateľného kódu'));
+  assert.equal(requests.at(-1).code,null);assert.equal(requests.at(-1).separate_find,true);
+  assert(el('.st-find').textContent.includes('Predajňa'));
+  const findNo=counted.pending_finds[0].find_no;
+  await change(el('.st-find textarea'),'Tovar bez štítka');
+  await change(el('.st-find input[type=number]'),'2');
+  await change(el('.st-find select'),'pair');
+  const inputs=document.querySelectorAll('.st-find input:not([type=number])');
+  await change(inputs[4],'Rukavice');await change(inputs[5],'KOD');
+  await act(async()=>current.unmount());
+  current=await page();
+  assert.equal(el('.st-sections select').value,first);
+  assert(el('.st-find h2').textContent.includes('#'+findNo));
+  assert.equal(el('.st-find textarea').value,'Tovar bez štítka');
+  drop='describe_find';
+  await click(el('.st-find button'));await click(el('.st-find button'));
+  assert.deepEqual(requests.at(-1),requests.at(-2),'Retry preserves the find description and count');
+  const {quantity,unit,category,mpn}=requests.at(-1);
+  assert.deepEqual({quantity,unit,category,mpn},{quantity:'2',unit:'pair',category:'Rukavice',mpn:'KOD'});
+  assert.equal(counted.lines.length,3);
+  assert(el('.st-featured').textContent.includes('#'+findNo));
+  await click(el('.st-featured [aria-label^="Upraviť"]'));
+  await change(el('.st-editor input[maxlength="500"]'),' ');
+  assert(el('.st-editor button').disabled,'A positive find must keep its note');
+  await click(button('Zrušiť'));
+  await click(el('.st-station .st-check input'));
+  await beep();
+  assert.equal(requests.at(-1).ambiguous,true);
+  assert(el('.st-find').textContent.includes('viacerým variantom'));
+  await change(el('.st-find textarea'),'Veľkosť M');await click(el('.st-find button'));
+  assert.equal(el('.st-station .st-check input').checked,false);
+  assert.equal(jacket.counted,'5','Ambiguous find did not silently count the mapped card');
+  await act(async()=>current.unmount());
+  console.log('Stocktake families, units, read-only search, scan recovery, last card, refresh, close, scoped setup, explicit zero, section transfers and find recovery passed.');
 })().catch(err=>{console.error(err);process.exitCode=1;});

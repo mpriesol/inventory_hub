@@ -240,6 +240,17 @@ class AtomerWarehouseDBTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(portal.WarehouseError, 'baseline_changed'):
                 await service.switch(db, 'fifo-receipt', revision, True, 'admin')
 
+    async def test_native_issue_after_hub_sale_requires_review_without_second_debit(self):
+        revision = await self.enable()
+        await self.apply_order(self.order(), 'issue')
+        self.remote.add('issue', 'SKU-A', Decimal(-1))
+        await self.tick(revision)
+        await self.tick(revision)
+        self.assertEqual(await self.stock(), (4, None))
+        async with self.transaction() as db:
+            event = await db.scalar(select(Event).where(Event.direction == 'inbound'))
+            self.assertEqual((event.status, event.reason), ('blocked', 'atomer_warehouse_local_movement_review'))
+
     async def test_reserved_or_other_warehouse_issues_cannot_double_debit_hub(self):
         revision = await self.enable()
         async with self.transaction() as db:

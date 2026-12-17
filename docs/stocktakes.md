@@ -10,6 +10,14 @@ V hlavnom menu otvorte **Inventúra**. Na začiatku sú rozpracované počítani
 
 Náhľad je určený na čítanie. Tlačidlom **Začať** sa uloží rozsah a východiskové fyzické množstvá vrátane rezervovanej a karanténnej zásoby. Pri cielenej kontrole sa ihneď zobrazia aj vybrané karty s nulou alebo s nepotvrdeným stavom (**?**). Známu kartu mimo výberu Hub odmietne. Neznámy EAN umožní zdokumentovať ako samostatný nález bez karty. Report porovnáva výlučne zaradené položky.
 
+## Sekcie inventúry (H1)
+
+Názvy slúžia len danému počítaniu. Sekcia nevytvára trvalé skladové miesto, rezerváciu ani pohyb zásoby. Kým sekcie nepoužívate, môžete počítať ako doteraz. Po založení prvej sekcie si každý človek na svojom zariadení vyberie otvorenú sekciu. Pracujte pod samostatnými účtami. **Uzavrieť sekciu** zastaví skenovanie aj úpravy jej počtov pre všetkých. Každý začatý nález treba najskôr opísať.
+
+**Presunúť** umožní zmeniť miesto už spočítaného tovaru aj po uzavretí niektorej sekcie. Zadajte zdroj, cieľ a množstvo. Pôvodný sken zostane v denníku. Tam uvidíte aj obe miesta, množstvo, čas a autora presunu. Skoršie kusy bez umiestnenia možno presunúť zo zdroja **Bez sekcie**. Celkový počet sa nemení. Pri súbežnej zmene rovnakého riadka ho najprv obnovte a skontrolujte.
+
+**Upraviť** mení počet iba vo vybranej sekcii. Nula v jednej sekcii nepotvrdí nulu v celom sklade. Ak opravíte posledný započítaný kus na nulu, karta zostane na preverenie. Na potvrdenie neprítomnosti v celom sklade použite osobitné počítanie bez sekcií podľa H6.
+
 ## Vyhľadanie a sken
 
 Pole **Vyhľadať položku** filtruje podľa slov v názve, SKU, ďalších evidovaných kódov a EAN vrátane alternatívnych EAN. Čítačka s klávesom Enter v ňom iba vyhľadáva. Pri zameraní tohto poľa sa zastaví aktívna kamera. V poli **EAN na započítanie** potvrďte kód klávesom Enter alebo tlačidlom **Pridať sken**. Každý nový sken cez toto pole alebo kameru pridá jednu skladovú jednotku. Viaceré jednoznačne spárované EAN tej istej karty sa sčítajú.
@@ -17,6 +25,16 @@ Pole **Vyhľadať položku** filtruje podľa slov v názve, SKU, ďalších evid
 Panel poslednej napípanej položky aj riadok v zozname zobrazujú spočítané a očakávané množstvo a stav. Zelená označuje zhodu, oranžová rozdiel alebo nález na posúdenie. **Upraviť** nastavuje konečné množstvo. Kliknutie na názov otvorí spoločnú skladovú kartu s detailom pre správny sklad. Po jej zatvorení zostáva rozpracované počítanie, filter a miesto v zozname. Pri položke bez karty sa otvorí detail zaznamenaného nálezu.
 
 Pri každom neznámom EAN Hub započíta jeden kus a hneď otvorí formulár. Povinná je poznámka, voliteľné sú názov, výrobca, veľkosť a farba. **Uložiť nález a pokračovať** odblokuje ďalší sken obsluhy. Nevybavený nález prežije obnovenie stránky a opakovanie požiadavky zachová pôvodný počet. Ďalší operátor môže počítať súčasne alebo dokončiť opustený nález. Počítanie možno ukončiť po uložení všetkých poznámok. Každý sken a uložený popis zostávajú v denníku. Záznam nevytvorí novú skladovú kartu.
+
+## Nálezy a skúška bez zápisu (H1 a H2)
+
+Pri výrobku bez štítka kliknite na **Nález bez čitateľného kódu**. Ak Hub pri skene nájde viac kandidátov, ponechá nález bez karty. Ak viete o spoločnom kóde na rôznych veľkostiach, označte pred skenom **Ďalší kód patrí viacerým variantom** aj pri jedinej známej karte. Vo formulári skontrolujte celkové množstvo vrátane prvého kusu a jednotku. Doplňte známe údaje vrátane kategórie a kódu výrobcu. Pri metroch možno zadať desatinné množstvo.
+
+Zapíšte číslo nálezu na lístok k tovaru, aby sa dal fyzicky dohľadať. Ide o poradové číslo udalosti v inventúre, preto čísla nemusia nasledovať po sebe. Samostatné nálezy sa v novom rozhraní nezlúčia ani pri rovnakom kóde. Dohľadajte ich podľa čísla, v denníku a v CSV výsledkov. Opis nenahrádza neskoršie prepojenie s kartou.
+
+1. Zvoľte **Iba preveriť stav** a **Vybrané položky**, zaškrtnite variant s jednoznačným EAN a začnite. Vytvorte Predajňu a započítajte tri kusy. Vytvorte Sklad, započítajte dva kusy rovnakého variantu a Sklad uzavrite. Presuňte jeden kus z Predajne do Skladu. Overte 2 + 3 = 5 kusov.
+2. Vyberte Predajňu. Vložte skúšobných 13 núl `0000000000000` do poľa na započítanie. Tento vstup sa nepoužije ako skutočný EAN. Zapíšte čierne tričko M s celkovým počtom 2. Ďalšie tričko L bez štítka zapíšte bez kódu, 1 kus. Pri poslednom kuse XL označte viac variantov a zopakujte pôvodný známy EAN.
+3. Po obnovení majú tri nálezy rôzne čísla, vlastné poznámky a množstvá 2, 1 a 1. Pôvodný variant má stále 5 kusov. V sekciách tak bude 6 a 3 kusy vrátane nálezov. Ukončite počítanie, skontrolujte výsledok a uložte ho bez zmeny skladu.
 
 ## Súhrn a rozpis
 
@@ -42,6 +60,16 @@ Po ukončení možno vybrať zhody, chýbajúce množstvá, prebytky s kartou, n
 
 **Denník počítania** zobrazuje poradové číslo, čas, obsluhu, SKU alebo skenovaný EAN, pôvodný a nový počet. Najnovší záznam je hore. Staršie záznamy sa dajú postupne načítať. Otvorený denník obnovuje najnovšiu stranu aj pri skenovaní kolegom. Opakovanie už prijatej požiadavky zachová jediný záznam.
 
+## Overené nuly (H6)
+
+V **Vybraných položkách** zvoľte sklad a filter **Skladová evidencia**. Prehľad uvádza počty za sklad aj pri prepnutí filtra, pokiaľ je zobrazená prvá stránka bez vyhľadávania. Karty s otáznikom nemajú potvrdené množstvo. Pozor, zaškrtnuté karty zostanú vybrané aj po zmene filtra. V skúške stačí tento náhľad.
+
+Pri skutočnom prechode v I7 spracujte najprv výsledok fyzickej inventúry. Porovnajte všetky sekcie vrátane rezervovaného a poškodeného tovaru. Skontrolujte aj karty vzniknuté počas počítania a všetky nálezy. Ak zostal nález bez karty s kladným množstvom, Hub zastaví hromadné nulovanie nenapípaných položiek. Skontrolujte prípadné [predaje a výdaje](stocktake-h4.md).
+
+Pre overené staršie karty s otáznikom založte **samostatnú** inventúru s možnosťou opravy, bez sekcií. Vyberte iba konkrétne položky, pri ktorých ste preverili všetky miesta. Cez **Upraviť** výslovne zadajte 0. Ak sa kus našiel, zadajte skutočné množstvo. Neoverené nechajte bez počtu. Náhľad skontrolujte osobitne, bez hromadného nulovania. Vyžaduje dve schválenia a má vlastnú zálohu aj obnovu. Pri zásahu počas inventúry kartu prepočítajte znova. Predchádzajúci historický pohyb sa eviduje pre porovnanie, jeho množstvo sa nepreberá.
+
+V izolovanej skúške ostali existujúce 2 kusy zachované. Preverená karta prešla z otázniku na nulu a po obnove späť na otáznik. Nedotknutá karta zostala neoverená. Samostatné [pravidlo pre skutočne nové karty](stocktake-h6-new.md) je až do schválenia prechodu vypnuté.
+
 ## Prijatie do skladu
 
 1. Ukončite počítanie a skontrolujte záverečný report. V kroku **Pripraviť náhľad zmien** rozhodnite, či výslovne potvrdzujete nulu aj pri nenapípaných položkách s kladnou evidenciou. Bez tohto výberu zostanú na riešenie. Karta bez potvrdenej zásoby môže dostať nulu iba na základe výslovného fyzického počtu.
@@ -57,6 +85,6 @@ Pri každom novom prijatí je v histórii inventúry dostupná **Záloha pred pr
 
 Obnova zapisuje kompenzačné pohyby. Pri pôvodnom úbytku vráti do pôvodných vrstiev rovnaké množstvá s pôvodnými cenami a poradím FIFO. Pri pôvodnom prebytku odoberie vrstvu vytvorenú danou inventúrou. Karta, ktorej evidencia sa začala až prijatím, sa vráti do predchádzajúceho neovereného stavu, vrátane starého neovereného zostatku, ak existoval. Pôvodný report, záloha, prijatie aj obnova zostávajú dohľadateľné. Záloha sa vzťahuje na sklad v Hube a položky tejto inventúry. Pri starších prijatiach pred zavedením záloh sú v reporte dostupné pôvodné evidované množstvá; rozhranie jasne označí chýbajúcu úplnú zálohu.
 
-Migrácia 075 dopĺňa názov rodiny, doklad očakávania, poradie a množstvá udalostí a náhľady prijatia. Migrácia 076 dopĺňa povinné poznámky, uzavretie bez zápisu, schválenia, zálohy a záznamy obnovy. Nasadenie samo nezapisuje do zásob. [Skladové opravy a FIFO](stock-adjustments.md).
+Migrácia 075 dopĺňa názov rodiny, doklad očakávania, poradie a množstvá udalostí a náhľady prijatia. Migrácia 076 dopĺňa povinné poznámky, uzavretie bez zápisu, schválenia, zálohy a záznamy obnovy. Migrácia 081 dopĺňa sekcie a rozdelenie kusov, 082 číslo nálezu, jeho typ a kód výrobcu. Staršie záznamy zostávajú použiteľné bez dopĺňania vymyslených údajov. Nasadenie samo nezapisuje do zásob. [Skladové opravy a FIFO](stock-adjustments.md).
 
 Inventúra používa tmavé plochy a typografiu Hubu. Zhoda zostáva zelená, rozdiely a neznámy nález oranžové. Textový stav zostáva pri každom výsledku a report má samostatný tlačový štýl.

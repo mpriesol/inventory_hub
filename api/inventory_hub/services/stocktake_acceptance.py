@@ -80,6 +80,14 @@ async def candidate(db, head, preview_id, row, actor):
     return prepared
 
 
+async def guard_unseen(db, identifier, include_unseen):
+    # A positive find may be a missing variant of an otherwise unseen card.
+    # Describing it does not identify it. Keep explicit physical counts usable.
+    if include_unseen and await db.scalar(text("""SELECT 1 FROM stocktake_lines
+        WHERE stocktake_id=:id AND product_id IS NULL AND counted>0 LIMIT 1"""), {'id': identifier}):
+        fail('unresolved_finds')
+
+
 async def review(db, identifier, body, actor):
     head = await header(db, identifier)
     previous = await one(db, 'SELECT * FROM stocktake_acceptances WHERE id=:id', id=body.request_id)
@@ -93,6 +101,7 @@ async def review(db, identifier, body, actor):
     if saved and saved['accepted_at']:
         return saved
     recovery.named(actor)
+    await guard_unseen(db, identifier, body.include_unseen)
     if not head['second_approval_required']:
         await db.execute(text('UPDATE stocktakes SET second_approval_required=true WHERE id=:id'), {'id':identifier})
     lines = (await db.execute(text("""SELECT l.line_key AS key,l.product_id,l.sku,l.name,l.ean,l.unit,
@@ -162,6 +171,8 @@ async def accept(db, identifier, body, actor, *, first=False):
     recent = await latest(db, identifier)
     if not recent or recent['id'] != batch['id'] or batch['expires_at'] <= fifo.now():
         fail('review_changed')
+    # Also protect still-valid previews issued before the new guard existed.
+    await guard_unseen(db, identifier, batch['include_unseen'])
     if first:
         if batch['first_approved_at']:
             return public(batch)

@@ -34,7 +34,7 @@ function State({ task, offset }: {task: TaskView; offset: number}) {
 
 const modulePaths: Record<string, string> = {
   P1:'/stocktakes', H1:'/stocktakes', H2:'/stocktakes', H3:'/stocktakes', H4:'/orders/stock',
-  H5:'/stocktakes', T1:'/stocktakes', I1:'/stocktakes', I2:'/stocktakes', I3:'/stocktakes',
+  H5:'/stocktakes', H6:'/stocktakes', T1:'/stocktakes', I1:'/stocktakes', I2:'/stocktakes', I3:'/stocktakes',
   I4:'/stocktakes', I5:'/stocktakes', I6:'/stocktakes', I7:'/stocktakes', I8:'/orders/stock',
   S1:'/orders/stock', S2:'/receiving', N1:'/product-trace', N2:'/product-trace', N3:'/product-trace', A1:'/orders/stock',
 };

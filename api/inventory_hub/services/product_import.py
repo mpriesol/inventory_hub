@@ -28,6 +28,7 @@ from inventory_hub.services.catalog_html import clean_description, publication_s
 from inventory_hub.services.catalog_identity import parent_shop_code
 from inventory_hub.services.catalog_merchandising import availability_policy, category_chain, resolve_catalog_availability
 from inventory_hub.services.identifiers import ProductIdentifierService
+from inventory_hub.services.new_card_tracking import add_new_cards
 from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK
 
 COMMON_FIELDS = {'group_name', 'brand', 'description_html', 'short_description', 'seo_title',
@@ -1032,8 +1033,7 @@ async def _save(db, draft):
                 item_type=v.get('item_type', 'stock'), stock_unit=v.get('stock_unit', 'pcs'),
                 group_id=group_id, validation_required=True, validation_reason='Hub import draft; shop publication separate',
                 created_from_source='product_import_draft', source_supplier_product_id=catalog_id)
-            db.add(product)
-            await db.flush()
+            await add_new_cards(db, [product])
             product_id = product.id
             row['created_in_draft'] = True
         await record_row_identity(db, product, row)
