@@ -1,0 +1,1298 @@
+[
+  {
+    "id": "P1",
+    "title": "Prihlásiť ľudí a vyskúšať skenery",
+    "requires": [],
+    "steps": [
+      {
+        "role": "P",
+        "min": 30,
+        "items": [
+          "Na zariadeniach, s ktorými budete počítať, sa prihláste každý pod vlastným menom. Otvorte Inventúru a skontrolujte, či vidíte rovnaký sklad. Počítanie ešte nezakladajte.",
+          "Pri ručnej čítačke otvorte obyčajnú prázdnu poznámku, naskenujte obal a porovnajte číslice s tým, čo je pod čiarovým kódom. Pri telefóne skontrolujte prístup ku kamere. Sken v Hube spolu vyskúšame v T1.",
+          "Určite, kto otvorí inventúru a ktorí dvaja ľudia s oprávnením ju schvália. Pri spoločnom prihlásení môže neuložená poznámka jedného človeka zastaviť skeny druhého."
+        ]
+      }
+    ],
+    "test": "Máte funkčné zariadenia a dva rozličné účty pre schválenie. Testom nepribudol v sklade žiadny kus.",
+    "hook": "",
+    "desc": "",
+    "goal": "Každý vie otvoriť Hub pod vlastným menom a jeho čítačka zapíše celý čiarový kód. Túto kontrolu zariadení môžete robiť počas vývoja. Žiadna úloha H na ňu nečaká.",
+    "example": "Dvaja ľudia skenujú rovnakú škatuľu na svojich zariadeniach do prázdnej poznámky. Obe zariadenia zapíšu rovnaké číslice ako na obale.",
+    "stop": "Ak čítačka vypisuje iné znaky alebo vynechá prvú nulu, skontrolujte rozloženie klávesnice a režim čítačky. Pri chýbajúcom účte mi oznámte, ktorý prístup chýba. Heslo neposielajte.",
+    "ask": "",
+    "kind": "Príprava predajne",
+    "why": ""
+  },
+  {
+    "id": "P2",
+    "title": "Rozdeliť predajňu a sklad medzi ľudí",
+    "requires": [],
+    "steps": [
+      {
+        "role": "P",
+        "min": 45,
+        "items": [
+          "Prejdite predajňu a sklad bez skenovania. Spíšte krátke názvy miest v poradí, v akom ich budete prechádzať. Priestor za pokladňou, výklad a balíky na odber zapíšte tiež.",
+          "Na začiatok každej časti dajte papierik s názvom a menom človeka. Dohodnite si smer, napríklad zľava doprava po policiach zhora nadol. Po spočítaní sa papierik označí ako hotový.",
+          "Pripravte škatuľu na neznáme veci, perá a prázdne lístky na čísla nálezov. Do Hubu zatiaľ nič nezadávajte."
+        ]
+      }
+    ],
+    "test": "Pri každom mieste je jasné, kde sa začína, kde končí a kto zaň zodpovedá. Máte pripravené lístky na označenie neznámych kusov.",
+    "hook": "",
+    "desc": "",
+    "goal": "Každé fyzické miesto prejdeme práve raz. Sekcia je dočasný názov časti predajne alebo skladu pre toto počítanie. Trvalé umiestnenie výrobkov teraz neriešite.",
+    "example": "Prvý človek má „Predajňa – ľavá stena“, druhý „Sklad 1 – pravý regál“. Výklad a zásuvky pri kase pridelíte konkrétnemu človeku zvlášť. Všetky sekcie sa zrátajú do jedného skladu.",
+    "stop": "Ak sa dvaja stretnú pri rovnakej polici, nech jeden prestane. Overte, kam až kolega došiel, a dohodnite jednu hranicu. Tovar teraz netreba reorganizovať.",
+    "ask": "",
+    "kind": "Príprava predajne",
+    "why": ""
+  },
+  {
+    "id": "P3",
+    "title": "Oddeliť odbery, poškodený a cudzí tovar",
+    "requires": [],
+    "steps": [
+      {
+        "role": "P",
+        "min": 45,
+        "items": [
+          "Prejdite balíky pripravené na odber alebo expedíciu. Ku každému, ktorý je ešte u vás, priložte číslo objednávky. Pri odložení bez objednávky použite interné číslo a dátum, dokedy ho držíte.",
+          "Naše poškodené kusy označte ako dočasne mimo predaja. Oddelene označte zákaznícke veci v servise alebo na reklamácii. Tovar môže zostať na mieste, ak ho viete jasne rozlíšiť.",
+          "Dohodnite posledný čas balenia a odovzdávania. Kým predaj beží, udržiavajte lístky aktuálne. Poslednú kontrolu urobíte pri I1."
+        ]
+      }
+    ],
+    "test": "Pri každom odloženom kuse vieme, komu patrí, prečo je bokom a či bol už vydaný. Veci zákazníkov sa nedostanú do vlastnej zásoby.",
+    "hook": "",
+    "desc": "",
+    "goal": "Rozlíšime, ktoré kusy sú naše a koľko z nich môžeme predať. Stačí sa pozrieť na tovar odložený mimo bežných regálov a na doklady k nemu.",
+    "example": "Na pulte je naša čelovka pre objednávku, náš poškodený držiak a zákazníkov bicykel na oprave. Započítame čelovku aj držiak. Na predaj z tejto trojice nezostane nič.",
+    "stop": "Ak neviete, či balík už odišiel zo skladovej evidencie alebo komu patrí reklamovaný kus, označte ho na preverenie. Rozhodnite podľa dokladu pred schválením inventúry.",
+    "ask": "",
+    "kind": "Príprava predajne",
+    "why": ""
+  },
+  {
+    "id": "H1",
+    "title": "Sekcie a presun spočítaného kusa",
+    "requires": [],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Pošlite „Začni H1“. Názvy regálov si budete voliť priamo pri počítaní. Zoznam ani vlastnú skúšku vopred nepotrebujem."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 90,
+        "items": [
+          "Skontrolujem, čo už Hub ukladá pri skenovaní. Doplním možnosť vytvárať, pomenovať a uzavrieť sekcie. Každý človek si pri počítaní vyberie svoju sekciu.",
+          "Pridám presun zvoleného počtu kusov aj do uzavretej sekcie. Uchovám pôvodný sken a históriu presunu.",
+          "Overím dva súbežné skenery, opakovanie požiadavky a presun jedného kusa z viacerých. Po nasadení vám pošlem presný postup skúšky."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Až po mojej správe otvorte skúšobné počítanie bez zápisu do skladu. Vytvorte sekcie Predajňa a Sklad.",
+          "V prvej sekcii na skúšku započítajte 3 kusy rovnakého variantu, v druhej 2. Druhú sekciu uzavrite.",
+          "V prvej sekcii vyberte 1 kus a presuňte ho do druhej. Znovu ho nepípajte. Skontrolujte obe sekcie a celkový počet."
+        ]
+      }
+    ],
+    "test": "Predajňa ukazuje 2, sklad 3 a spolu je stále 5 kusov. V zázname vidno, kto, kedy a odkiaľ kus presunul.",
+    "hook": "",
+    "desc": "",
+    "goal": "Každý bude počítať svoj regál. Ak neskôr presuniete časť spočítaného tovaru inam, budete vedieť presunúť aj záznam bez zmeny celkového množstva.",
+    "example": "Nájdete tri rovnaké tričká v predajni. Dve už sú v uzavretej sekcii skladu. Jedno tričko fyzicky prenesiete z predajne do skladu a v inventúre presuniete iba jeden kus.",
+    "stop": "Ak počet vzrastie na 6 alebo sa presunú všetky tri kusy, nič ďalšie nepípajte. Oznámte mi zdrojovú a cieľovú sekciu a počty pred presunom a po ňom.",
+    "ask": "Doplň do inventúry pomenované sekcie, ich uzavretie a presun časti spočítaných kusov aj do uzavretej sekcie. Celkový počet musí zostať rovnaký.",
+    "kind": "Vývoj a skúška",
+    "why": ""
+  },
+  {
+    "id": "H2",
+    "title": "Zapísať neznámy kód alebo tovar bez štítka",
+    "requires": [],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Pošlite „Začni H2“. Neznámy EAN je čiarový kód, ku ktorému Hub nenašiel kartu. Skúšobný kód dodám ja."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 45,
+        "items": [
+          "Hub už pri neznámom EAN vypýta poznámku. Doplním možnosť zaznamenať aj výrobok bez čitateľného kódu a prípad, keď kód zodpovedá viacerým variantom.",
+          "Doplním číslo nálezu, kategóriu, kód výrobcu, počet a jednotku. Prepojenie nálezu s miestom overím pri spojení so sekciami v H3.",
+          "Otestujem obnovenie stránky a opakované uloženie tej istej odpovede. Po nasadení pripravím dve skúšobné situácie."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Po mojej správe použite pripravený neznámy kód. Pri neznámom skene je už započítaný 1 kus. Vyplňte poznámku, značku, model, farbu, veľkosť a dostupné údaje zo štítka.",
+          "Zvoľte „Uložiť nález a pokračovať“. Skúste aj samostatný prípad bez čitateľného kódu. Skontrolujte čísla nálezov a počty po obnovení stránky."
+        ]
+      }
+    ],
+    "test": "V skúšobnej inventúre sa dajú dohľadať popisy, počty aj miesto nálezu. Po uložení sa dá hneď pokračovať. Samotné uloženie nálezu nezaloží kartu ani neprijme tovar.",
+    "hook": "",
+    "desc": "",
+    "goal": "Pri neznámom tovare uložíme všetko potrebné na jeho neskoršie dohľadanie. Hodnoty odpíšete zo štítka, kým výrobok ešte držíte.",
+    "example": "Máte dve rovnaké čierne tričká M a jedno L bez čitateľného kódu. Zapíšete jeden nález M s počtom 2 a druhý L s počtom 1. Na kusy priložíte príslušné čísla nálezov.",
+    "stop": "Ak údaje zo štítka chýbajú, zapíšte len čitateľné údaje a poznávacie znaky. Nevymýšľajte kód. Pri dvoch rôznych veľkostiach s rovnakým EAN ich nechajte oddelené na preverenie.",
+    "ask": "Rozšír zapisovanie nálezov o výrobky bez čitateľného čiarového kódu a prípady, keď kód označuje viac variantov. Priprav aj vzorku na skúšku.",
+    "kind": "Vývoj a skúška",
+    "why": ""
+  },
+  {
+    "id": "H3",
+    "title": "Posielať nálezy po desiatich a vrátiť výsledok",
+    "requires": [
+      "H1.C",
+      "H2.C"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Keď dokončím technickú časť H1 a H2, pošlite „Začni H3“. Skúšobných 12 nálezov pripravím ja. Žiadny reálny tovar vopred nehľadajte."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 105,
+        "items": [
+          "Pridám priebežný súbor po 10 rôznych nálezoch aj možnosť stiahnuť menší zvyšok. Dnešný záverečný export sám na priebežnú prácu nestačí.",
+          "Každému prípadu zachovám číslo inventúry, číslo nálezu, variant, množstvo, sekciu a čas poslednej zmeny. Pripravím návrat výsledku ku karte a stav vyriešenia.",
+          "Na skúšobných dátach overím existujúcu aj novú kartu, nejasnú zhodu, opakované načítanie a súbežnú opravu. Po nasadení pošlem postup skúšky."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "V skúške podľa môjho návodu stiahnite prvých 10 prípadov a potom zvyšné dva. Porovnajte čísla v súboroch.",
+          "Načítajte pripravený skúšobný výsledok dvakrát. Porovnajte množstvá a otvorte jeden vyriešený aj jeden sporný nález. Reálne súbory budeme riešiť až v I4."
+        ]
+      }
+    ],
+    "test": "Po druhom načítaní totožného výsledku sa počet kariet a kusov nezmení. Vyriešený prípad má prepojenú kartu a zostal v správnej sekcii. Sporný prípad vidno na dohľadanie.",
+    "hook": "",
+    "desc": "",
+    "goal": "Počas inventúry mi pošlete malé skupiny neznámych výrobkov. Výsledok sa vráti k pôvodným skenom, aby ste tovar nemuseli znova hľadať ani pípať.",
+    "example": "V skúške je 12 rôznych nálezov. Prvý súbor obsahuje 10 a posledný 2. Ak má jeden z nich 5 rovnakých kusov, je to jeden prípad s množstvom 5. Skutočné kusy sa tým nestratia.",
+    "stop": "Ak kolega po odoslaní niečo opravil, starší výsledok nesmie novšie údaje prepísať. Porovnajte číslo nálezu a aktuálny počet, potom mi pošlite len zmenený prípad.",
+    "ask": "Doplň priebežný súbor po desiatich rôznych nálezoch, stiahnutie zvyšku a priradenie výsledku naspäť ku karte bez druhého započítania.",
+    "kind": "Vývoj a skúška",
+    "why": "Pri vrátení výsledku musíme poznať sekciu z H1 aj uložený nález z H2. Na zadanie stačí, keď sú obe úpravy technicky hotové."
+  },
+  {
+    "id": "H4",
+    "title": "Overiť ručný výdaj a odpočty z oboch webov",
+    "requires": [],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Pošlite „Prever H4“. Vopred nič nepredávajte, nestornujte a nevytvárajte skúšobnú objednávku na webe."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 45,
+        "items": [
+          "Prejdem, ako pokladňa, BIKETREK a xTrek odovzdávajú údaje do Hubu. Pri dostupnom prístupe skontrolujem aktuálne nastavenia a pri xTrek aj prípadné prevzatie výdajky z Atomeru.",
+          "Na kópii prejdem rezerváciu, zrušenie pred odovzdaním, skutočný výdaj a opakované spracovanie rovnakého dokladu.",
+          "Pripravím príklady a postup pre tri spôsoby predaja. Ak nemám potvrdenú aktuálnu konfiguráciu, označím presne, čo treba ešte preveriť."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Až keď vám pošlem výsledky, prejdite dva ukážkové doklady. Na jednom ide o priamy predaj na kase, na druhom o odber webovej objednávky cez kasu.",
+          "Skontrolujte, či postup zodpovedá tomu, čo robíte pri odovzdaní. Pri zrušení rezervácie sa uvoľní kus bez fyzického príjmu. Skutočný predaj teraz nerobte."
+        ]
+      }
+    ],
+    "test": "Pre pokladňu, BIKETREK aj xTrek máte pokyn, kde overiť už zapísaný výdaj, kedy ho treba zapísať ručne a kedy ho vynechať. Opätovné spracovanie nič neodpočíta.",
+    "hook": "",
+    "desc": "",
+    "goal": "Zistíme, ako zapísať každý predaj presne raz, kým výdaje nebudú plne automatické. Výdaj znamená, že tovar fyzicky odišiel. Rezervácia ho iba odloží pre zákazníka.",
+    "example": "Na polici sú 3 bundy. Po objednaní jednej máte 3 fyzicky, 1 rezervovanú a 2 voľné. Po vyzdvihnutí máte 2 fyzicky, 0 rezervovaných a stále 2 voľné.",
+    "stop": "Ak ten istý doklad znižuje sklad dvakrát alebo ručný postup chýba, H4 nechám otvorenú. Ukážem konkrétny problém a doplním potrebnú opravu do plánu pred ostrým štartom.",
+    "ask": "Prever ručný výdaj z pokladne, BIKETREK a xTrek. Zisti, čo sa už odpočítava, a ukáž, ako zabrániť dvojitému odpisu. Nič v ostrom sklade nemeň.",
+    "kind": "Kontrola existujúceho výdaja",
+    "why": ""
+  },
+  {
+    "id": "H5",
+    "title": "Označiť rezervované a poškodené kusy",
+    "requires": [
+      "H1.C",
+      "H4.C"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Po technickej časti H1 a H4 pošlite „Začni H5“. Ukážky rezervácie pripravím ja."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 75,
+        "items": [
+          "Overím existujúce rezervácie k objednávkam. Doplním predvoľbu „Rezervované“ pri vytváraní sekcie a možnosť zmeniť stav jedného kusa.",
+          "Pri odložení k objednávke skontrolujem, či už rezervácia existuje. Pre odloženie bez objednávky pripravím interné číslo, dôvod, termín a uvoľnenie.",
+          "Preverím presun rezervovaného kusa a samostatné vyradenie poškodeného kusa z predaja. Potom pripravím skúšobný príklad."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Na pripravených piatich skúšobných kusoch vyznačte jeden rezervovaný a iný poškodený. Skontrolujte počet voľných.",
+          "Presuňte rezervovaný kus do bežného regála a overte, že zostal rezervovaný. Potom rezerváciu výslovne zrušte a pozrite, čo sa zmenilo."
+        ]
+      }
+    ],
+    "test": "Uvoľnením rezervácie sa počet voľných zmení z 3 na 4. Fyzických ostane 5. Presun prilby do inej sekcie neodstráni poškodenie ani rezerváciu.",
+    "hook": "",
+    "desc": "",
+    "goal": "Oddelíme miesto, kde kus leží, od možnosti predať ho. Pri sekcii s odbermi sa má predvoliť rezervácia. Jednotlivý kus môžete označiť aj odlišne.",
+    "example": "Na polici je 5 našich prilieb. Jedna je odložená pre zákazníka a iná má prasknutú škrupinu. Fyzicky ich je 5, na predaj sú len 3.",
+    "stop": "Ak na jednu objednávku vzniknú dve rezervácie, druhú nepotvrdzujte. Zapíšte číslo dokladu a nechajte ma overiť, či už kus nebol rezervovaný pred skenom.",
+    "ask": "Doplň rezervované sekcie a jednotlivé rezervované alebo poškodené kusy. Over prepojenie s existujúcou objednávkou a uvoľnenie rezervácie.",
+    "kind": "Vývoj a skúška",
+    "why": "Potrebujeme sekcie z H1 a výsledok kontroly odpočtov z H4. Inak by sme mohli ten istý kus rezervovať dvakrát."
+  },
+  {
+    "id": "H6",
+    "title": "Pripraviť začiatok evidencie, zálohu a nuly",
+    "requires": [],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Pošlite „Priprav H6 a vyskúšaj ju na kópii“. Tým zadávate prípravu. Zásoby sa tým v predajni nezmenia."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 60,
+        "items": [
+          "Rozdelím karty na tie, ktoré už majú evidenciu, a tie, ktoré ju ešte nemajú. Pripravím prehľad položiek, pri ktorých treba výslovne potvrdiť fyzickú nulu.",
+          "Na kópii otestujem jednorazový začiatok evidencie pre potvrdené karty, zálohu, obnovu a dve schválenia. Dodatočný zoznam núl bude mať vlastnú kontrolu a zálohu.",
+          "Pripravím pravidlo pre novú skladovú kartu po prechode. Overím, že založenie skutočne novej karty spustí evidenciu na nule a že priradenie druhého e-shopu k existujúcej karte nič nevynuluje."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "V ukážke, ktorú vám pošlem, porovnajte tri prípady uvedené nižšie. Skontrolujte aj jeden variant s otáznikom bez potvrdeného počtu. Musí zostať na preverenie.",
+          "Skontrolujte, že na existujúcej karte ostalo množstvo po pripojení druhého webu rovnaké. Prijatie skutočných zásob a schválených núl patrí až do I7."
+        ]
+      }
+    ],
+    "test": "Na kópii sa začína evidencia iba tam, kde má. Neoverené karty zostávajú na kontrolu. Nová karta po prechode dostane nulu bez príjmu a bez vymyslenej nákupnej ceny.",
+    "hook": "",
+    "desc": "",
+    "goal": "Zabezpečíme, aby po inventúre každá skladová karta ukazovala overený počet. Otáznik znamená, že ešte nevieme, koľko máme. Nula znamená, že sme potvrdili nulový stav.",
+    "example": "Karta A má 2 potvrdené kusy. Karta B má otáznik a pri fyzickej kontrole ste výslovne potvrdili 0 kusov. Karta C vznikne až po prechode. Výsledok je A = 2, B = 0, C = 0. Nový čiarový kód na A jej 2 kusy nezmení.",
+    "stop": "Karta s pôvodným kladným stavom, ktorú nikto nepípol, potrebuje kontrolu. Ak chýba potvrdenie, že ste prešli všetky miesta, nulu jej nepriradíme. Pri neoverenej zálohe sa ostrý zápis nezačne.",
+    "ask": "Priprav postup pre overené nulové stavy a pravidlo, podľa ktorého nová skladová karta po prechode začne s nulou. Skús to na kópii, bez zmeny ostrých zásob.",
+    "kind": "Vývoj a skúška",
+    "why": ""
+  },
+  {
+    "id": "T1",
+    "title": "Spoločne prejsť jednu skúšobnú inventúru",
+    "requires": [
+      "P1",
+      "P2",
+      "P3",
+      "H1",
+      "H2",
+      "H3",
+      "H4",
+      "H5",
+      "H6"
+    ],
+    "steps": [
+      {
+        "role": "C",
+        "min": 30,
+        "items": [
+          "Po overení úprav a zariadení vyberiem známy variant, pripravím neznámy kód a príklad rezervácie. Ukážem, ktoré kusy patria do skúšky.",
+          "Skontrolujem dostupnosť potrebných funkcií. Zápis do skladu a dvojité schválenie vyskúšam oddelene na kópii. Predajňa pri tejto skúške zásoby nepotvrdzuje."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 60,
+        "items": [
+          "Vedúci otvorí Inventúru, zvolí „Iba preveriť stav“, vyberie správny sklad a skúšobný rozsah so známou kartou. Zvolí „Začať“. Druhý človek otvorí tú istú rozpracovanú inventúru pod vlastným menom.",
+          "V rozličných sekciách každý pridajte jeden kus do poľa „EAN na započítanie“. Stlačte „Obnoviť“. Pole „Vyhľadať položku“ iba vyhľadáva.",
+          "Skúste presun, odložený kus a mnou dodaný neznámy kód. Doplňte poznámku, uložte nález a presvedčte sa, že môžete pokračovať.",
+          "Vedúci zvolí „Ukončiť počítanie“ a potom „Uložiť výsledky bez zmeny skladu“. Skontrolujte výsledok voči pôvodnému stavu. Rýchlosť nemeriame."
+        ]
+      }
+    ],
+    "test": "Skúšobný report je uložený bez zmeny zásob. Obaja vedia pokračovať po neznámom kóde, nájsť svoje skeny a ukončiť len vlastnú sekciu. Pri ostrej inventúre spočítate tieto výrobky znova.",
+    "hook": "",
+    "desc": "",
+    "goal": "Dvaja kolegovia si raz prejdú celý postup nanečisto. Overíme, že sa pri práci na rôznych zariadeniach počty spočítajú, nálezy sa nestratia a skúška nezmení sklad.",
+    "example": "Každý z dvoch ľudí vezme jeden kus rovnakého variantu. Prvý ho zapípa v sekcii Predajňa, druhý v sekcii Sklad. Po obnovení spolu vidia 2 kusy. Presun jedného z nich nechá súčet 2.",
+    "stop": "Ak sa počty nezhodujú, v Denníku počítania skontrolujte posledné skeny a meno obsluhy. Pošlite mi číslo skúšky a rozdiel. Pred I1 opravíme a znova vyskúšame iba chybný krok.",
+    "ask": "",
+    "kind": "Spoločná skúška",
+    "why": "Je to skúška všetkého spolu. Robíme ju po jednotlivých kontrolách H1 až H6 a fyzickej príprave predajne."
+  },
+  {
+    "id": "I1",
+    "title": "Zastaviť pohyby a otvoriť jednu inventúru",
+    "requires": [
+      "T1"
+    ],
+    "steps": [
+      {
+        "role": "P",
+        "min": 20,
+        "items": [
+          "Dokončite posledný výdaj. Zapíšte dátum, čas a čísla posledných vybavených dokladov z pokladne, BIKETREK a xTrek. Poznačte si aj posledný príjem.",
+          "Oznámte kolegom, že odteraz sa nepredáva cez kasu, nebalí, nevydáva ani nenaskladňuje. Nové objednávky na oboch weboch nechajte čakať.",
+          "Prejdite pripravené balíky a osobné odbery. Ku každému priložte číslo objednávky a overte, či už bol výdaj zapísaný. Nejasný balík označte na kontrolu.",
+          "Ak počas počítania príde dodávka, dajte ju bokom s lístkom „Prijať po inventúre“. Neotvárajte ju medzi tovarom, ktorý práve počítate."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 15,
+        "items": [
+          "Podľa posledných dokladov porovnám, čo sa už do Hubu zapísalo. Overím, či počas počítania nehrozí ďalší automatický odpočet.",
+          "Skontrolujem, či máme k dispozícii stav zásob pred inventúrou a zálohu. Ak niečo chýba, poviem vedúcemu, čo treba vyriešiť pred prvým skenom.",
+          "Overím aj rozsah. „Celý sklad“ začína kartami so začatou evidenciou. Pri skenovaní doplníme aj novonájdené položky. Nenájdené karty bez evidencie treba skontrolovať osobitne v I5 až I7."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 10,
+        "items": [
+          "Vedúci otvorí „Inventúra“, vyberie správny sklad, režim „Počítať s možnosťou opravy“ a rozsah „Celý sklad“. Až potom klikne na „Začať“ a oznámi číslo inventúry ostatným.",
+          "Prihláste sa každý pod svojím menom. Otvorte tú istú rozpracovanú inventúru a nahlas si porovnajte číslo inventúry aj názov skladu."
+        ]
+      }
+    ],
+    "test": "Každý vidí tú istú inventúru. Máte zapísaný čas zastavenia, posledné doklady a označené zásielky. Viete, ktoré kusy patria do počtu.",
+    "hook": "Začína sa až v dohodnutom čase bez výdajov.",
+    "desc": "",
+    "goal": "Určiť okamih, od ktorého tovar zostane na mieste. Predajňa aj sklad budú zapisovať do jednej inventúry, takže rovnaký výrobok na dvoch miestach dostane jeden spoločný súčet.",
+    "example": "Na osobný odber čaká prilba s číslom objednávky. Je stále naša a zákazník ju ešte neprevzal. Spočítate ju medzi rezervovanými kusmi. Prilbu z novej dodávky, ktorá prišla až počas počítania, necháte v označenej škatuli.",
+    "stop": "Ak musíte výnimočne niečo vydať, zapíšte čas, doklad, kód, počet, sekciu a či ste už kus spočítali. Prepočítajte zvyšok a odovzdajte záznam vedúcemu na kontrolu v I5.",
+    "ask": "",
+    "kind": "Inventúra",
+    "why": ""
+  },
+  {
+    "id": "I2",
+    "title": "Spočítať predajňu vrátane výkladu",
+    "requires": [
+      "I1"
+    ],
+    "steps": [
+      {
+        "role": "P",
+        "min": 690,
+        "items": [
+          "Vyberte si svoju sekciu, napríklad „Predajňa vľavo“. Skontrolujte, že na rovnakej polici nepočíta kolega. Postupujte zhora nadol a po jednej polici.",
+          "Použite pole „EAN na započítanie“. Po prvom skene skontrolujte názov, farbu, veľkosť a prírastok o jeden kus. Každý ďalší kus rovnakého variantu zapípajte raz. Pole „Vyhľadať položku“ iba filtruje zoznam.",
+          "Pri neznámom EAN je jeden kus už započítaný. Doplňte údaje zo štítka, uložte nález a priložte lístok s jeho číslom. Ak Hub ukáže nesprávny variant, overte posledný sken s vedúcim a opravte chybné započítanie skôr, ako ho zapíšete ako nález.",
+          "Prejdite aj výklad, priestor pod pultom, pokladňu, skúšobnú kabínku a osobné odbery. Pri našom odloženom kuse overte označenie rezervácie a číslo objednávky.",
+          "Po poslednej polici označte miesto ako spočítané a uzavrite len svoju sekciu. Vedúcemu oznámte, ktoré miesta ešte zostávajú."
+        ]
+      }
+    ],
+    "test": "Na zozname miest je pri každej časti predajne uvedené, kto ju dokončil. Pri nálezoch sa čísla lístkov zhodujú so záznamami v inventúre.",
+    "hook": "",
+    "desc": "Odhad 11 h 30 min je súčet práce ľudí. Rozdelenie medzi predajňu a sklad môžeme zmeniť podľa objemu.",
+    "goal": "Spočítať všetok náš tovar v predajni vrátane vystavených a odložených kusov. Započítať každú veľkosť a farbu pod správnou kartou.",
+    "example": "Na stojane sú dve modré bundy M a jedna L. Ďalšia modrá M je vo výklade. Po spočítaní oboch miest má Hub ukázať 3 kusy M a 1 kus L.",
+    "stop": "Ak skener pípol a na obrazovke nevidíte zmenu, najprv obnovte prehľad a pozrite posledné záznamy. Ďalší sken urobte až po overení, že prvý chýba.",
+    "ask": "",
+    "kind": "Inventúra",
+    "why": ""
+  },
+  {
+    "id": "I3",
+    "title": "Spočítať zázemie a sklad",
+    "requires": [
+      "I1"
+    ],
+    "steps": [
+      {
+        "role": "P",
+        "min": 690,
+        "items": [
+          "Vyberte si pridelenú sekciu, napríklad „Sklad 1 vpravo“. Postupne prejdite horné police, otvorené škatule, zásuvky a miesta za regálmi.",
+          "Pri balení overte, čo predávate ako jeden kus. Ak škatuľa obsahuje šesť samostatne predávaných fliaš, spočítajte fľaše. Pri súprave predávanej spolu spočítajte celú súpravu raz.",
+          "Započítajte aj naše poškodené a odložené kusy so správnym označením. Zákazníkov bicykel v servise a dodávku s lístkom „Prijať po inventúre“ ponechajte mimo počtu.",
+          "Ak už spočítaný kus musíte preniesť, v inventúre presuňte príslušný počet do cieľovej sekcie. Ak je už uzavretá, dohodnite zaznamenanie presunu s vedúcim. Kus druhýkrát nepípajte.",
+          "Nejasné kusy označte číslom nálezu pre I4. Na záver skontrolujte zoznam miest, označte dokončené regály a uzavrite svoje sekcie."
+        ]
+      }
+    ],
+    "test": "Všetky pridelené miesta sú uzavreté. Presuny nezmenili spoločný počet. Rezervované a poškodené kusy sa neponúkajú ako voľné.",
+    "hook": "",
+    "desc": "Môže bežať naraz s I2. Rozdeľte ľudí podľa zostávajúcich regálov.",
+    "goal": "Spočítať náš tovar v zázemí a sklade súbežne s predajňou. Rozlíšiť kusy voľné na predaj, rezervované, poškodené a veci patriace zákazníkom.",
+    "example": "V sklade ste spočítali tri tričká a v predajni dve. Jedno zo skladu presuniete do predajne. Teraz sú v sklade dve a v predajni tri. Spolu stále päť.",
+    "stop": "Ak sa nedá zistiť, komu vec patrí alebo či už je spočítaná, označte ju, zapíšte miesto a zavolajte vedúceho. Pred uzavretím sekcie rozhodnite, kam patrí.",
+    "ask": "",
+    "kind": "Inventúra",
+    "why": ""
+  },
+  {
+    "id": "I4",
+    "title": "Priebežne spracúvať nálezy po 10 prípadoch",
+    "requires": [
+      "I1"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Určite jedného človeka na odosielanie súborov. Keď pribudne 10 rôznych nálezov, stiahnite ich z rozpracovanej inventúry. Pri rovnakej položke s viacerými kusmi stačí jeden prípad s ich počtom.",
+          "Skontrolujte čísla nálezov, sekcie, opisy a množstvá. Vynechajte údaje zákazníkov. Nahrajte súbor sem do chatu a napíšte „Spracuj I4, dávka 1“.",
+          "Ostatní pokračujú v počítaní. Ďalšiu dávku označte ďalším číslom. Po dokončení predajne aj skladu pošlite posledné prípady, aj keď je ich menej ako desať."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 60,
+        "items": [
+          "Pri každom náleze porovnám čiarový kód, kód výrobcu, značku, veľkosť a farbu s kartami v Hube, dostupnými dokladmi a katalógmi.",
+          "Pri jednoznačnej zhode použijem existujúcu kartu. Ak chýba, pri overenom prístupe a oprávnení založím kartu konkrétneho variantu. Pri chýbajúcom prístupe pripravím súbor na načítanie.",
+          "Skontrolujem, že priradenie zachovalo počet a sekciu. Za vyriešený označím až nález, pri ktorom Hub potvrdil priradenie. Pri ostatných napíšem, čo treba prečítať zo štítka."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Ak dostanete súbor na načítanie, použite ho pri tej istej inventúre. Pri priamom zápise len obnovte prehľad. Skontrolujte čísla nálezov, varianty a počty voči odoslanej dávke.",
+          "Vyriešené kusy už nepípajte. Pri otvorenej otázke vyhľadajte kus podľa papierika, doplňte chýbajúci údaj alebo ho ponechajte označený na I5.",
+          "Po dokončení I2 a I3 overte, že neostal neodoslaný prípad. Ak ste nič neznáme nenašli, oznámte „I4 bez nálezov“."
+        ]
+      }
+    ],
+    "test": "Pri každom náleze vidíte priradenú kartu alebo konkrétnu otázku na I5. Všetky dávky vrátane zvyšku sú skontrolované. Žiadny kus nepribudol druhýkrát.",
+    "hook": "Prvá dávka je pripravená, prípadne ste už dopočítali aj posledný regál.",
+    "desc": "Predpoklad je jedna dávka do 10 rôznych nálezov. Každá ďalšia je samostatný zápis s odhadom 30 min tím a 1 h Codey. Prvá dávka nečaká na dokončenie I2 a I3.",
+    "finish": [
+      "I2",
+      "I3"
+    ],
+    "goal": "Dohľadávať neznámy tovar už počas počítania. Kolegovia môžu pokračovať pri regáloch a na konci riešime iba prípady, pri ktorých zostala konkrétna otázka.",
+    "example": "V škatuli je päť rovnakých tričiek M a dve L. Ide o dva nálezy a sedem kusov. Po priradení ku kartám musí v inventúre zostať tých istých sedem kusov.",
+    "stop": "Ak sa počet od odoslania zmenil alebo sa veľkosť na karte nezhoduje so štítkom, nepriraďujte starý výsledok naslepo. Pošlite číslo nálezu a aktuálne údaje.",
+    "ask": "Spracuj priloženú dávku nálezov z inventúry a odlíš vyriešené prípady od otázok na kontrolu.",
+    "kind": "Spracovanie nálezov",
+    "why": "Začíname už počas skenovania. Nečakajte, kým celý obchod dopočítate. Posledný zvyšok uzavrieme až po I2 a I3."
+  },
+  {
+    "id": "I5",
+    "title": "Doriešiť nejasné kusy a rozdiely",
+    "requires": [
+      "I2",
+      "I3",
+      "I4"
+    ],
+    "steps": [
+      {
+        "role": "C",
+        "min": 30,
+        "items": [
+          "Pripravím krátky zoznam otvorených nálezov, podozrení na dve karty pre rovnaký variant a kariet, ktoré mali mať zásobu, ale nič sme nenašli.",
+          "Ku každému prípadu doplním miesto, číslo nálezu alebo doklad a otázku pre kolegov. Pri výnimočných výdajoch označím, ktoré už vidno v napočítanom množstve."
+        ]
+      },
+      {
+        "role": "P",
+        "min": 30,
+        "items": [
+          "Podľa lístkov vezmite do ruky iba sporné kusy. Overte kód výrobcu, veľkosť, farbu, počet a to, či patrí obal jednému kusu alebo celej súprave.",
+          "Ak systém predtým ukazoval zásobu a teraz nemáte žiadny kus, skontrolujte ešte výklad, odbery, poškodený tovar a posledné doklady. Ak po fyzickej kontrole naozaj nemáte žiadny kus, výslovne zaznamenajte výsledok 0 ks.",
+          "Pri predaji počas počítania porovnajte čas výdaja so skenom. Prepočítajte dotknutý variant a overte, či už aktuálny počet výdaj zohľadňuje.",
+          "Potvrďte správnu kartu a počet pri každom prípade. Ak pri niečom chýba iba nákupná cena, označte ju na neskoršie doplnenie. Kus započítajte aj bez ceny."
+        ]
+      }
+    ],
+    "test": "Každý vlastný kus sa viaže na jednu správnu kartu. Viete vysvetliť všetky sporné nuly, rezervácie aj výnimočné výdaje. Zostávať môžu otázky k cenám.",
+    "hook": "",
+    "desc": "",
+    "goal": "Vyriešiť prípady, ktoré by po otvorení predajne spôsobili nesprávny počet alebo výdaj z nesprávnej karty.",
+    "example": "Najprv ste napípali tri bundy, potom ste jednu vydali. Zostávajú dve. Ak ste už výsledok opravili na dve, ten istý predaj už druhýkrát neodpočítavajte. Ak predaj prebehol pred skenovaním, napípali ste rovno dve.",
+    "stop": "Ak stále neviete, ktorému variantu kus patrí, ponechajte ho označený a odložte schválenie. Dve podobné karty nespájajte podľa samotného názvu.",
+    "ask": "",
+    "kind": "Inventúra",
+    "why": ""
+  },
+  {
+    "id": "I6",
+    "title": "Skontrolovať náhľad a zálohu",
+    "requires": [
+      "I5"
+    ],
+    "steps": [
+      {
+        "role": "C",
+        "min": 20,
+        "items": [
+          "Overím, že máme samostatnú zálohu pred zásahom a vieme dohľadať pôvodný stav. Pripravím porovnanie napočítaných kusov s tým, čo má Hub po schválení ukazovať.",
+          "Pri kartách bez začatej evidencie odlíšim výslovne spočítaných 0 kusov od chýbajúceho výsledku. Osobitne označím nečakané zmeny na nulu a rozdiely v rezerváciách.",
+          "Pripravím pre dvoch schvaľovateľov podklady, aby obaja posudzovali rovnaké počty."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 30,
+        "items": [
+          "Po vyriešení všetkých nálezov vedúci zvolí „Ukončiť počítanie“. Otvorte výsledky inventúry a skontrolujte ich ešte pred schválením.",
+          "Vyberte bežnú položku, rezervovaný kus a poškodený kus. Porovnajte počet v predajni a sklade s výsledkami inventúry. Skontrolujte aj počet kusov voľných na predaj.",
+          "Prejdite všetky nečakané nuly. Pri kartách bez evidencie potvrďte iba výslovne zaznamenaný fyzický počet 0 ks. Chýbajúci sken sám na nulu nestačí.",
+          "Dohodnite sa, ktorí dvaja ľudia budú schvaľovať. Overte, že sa obaja vedia prihlásiť hneď po vytvorení finálneho náhľadu."
+        ]
+      }
+    ],
+    "test": "Obaja schvaľovatelia poznajú výsledné počty a zoznam núl. Nezostala nevysvetlená zmena a záloha je dostupná.",
+    "hook": "",
+    "desc": "",
+    "goal": "Ešte pred zápisom vedieť, čo sa v sklade zmení, a mať možnosť dohľadať pôvodný stav. Osobitne skontrolovať, kde má vzniknúť nula.",
+    "example": "Máte päť vlastných čeloviek. Jedna je na osobný odber a ďalšia je poškodená. Správny výsledok je päť kusov fyzicky a tri voľné na predaj.",
+    "stop": "Ak sa nájde ďalší kus alebo chýba fyzický počet, zvoľte „Pokračovať v počítaní“. Doplňte výsledok, znova ukončite počítanie a zopakujte kontrolu. Bez dostupnej zálohy zatiaľ neschvaľujte. Pri ostrej inventúre nepoužite „Uložiť výsledky bez zmeny skladu“. Tým by ste ju natrvalo uzavreli len ako report.",
+    "ask": "",
+    "kind": "Inventúra",
+    "why": ""
+  },
+  {
+    "id": "I7",
+    "title": "Schváliť počty a začiatok evidencie",
+    "requires": [
+      "I6"
+    ],
+    "steps": [
+      {
+        "role": "P",
+        "min": 30,
+        "items": [
+          "Keď sú obaja schvaľovatelia pripravení, zvoľte „Pripraviť náhľad zmien“. Od vytvorenia tohto náhľadu máte 30 minút na obe potvrdenia. Porovnajte číslo inventúry a rozdiely s podkladmi z I6.",
+          "Prvý schvaľovateľ skontroluje údaje, zaškrtne potvrdenie a zo svojho účtu zvolí „Schváliť zobrazené rozdiely“.",
+          "Druhý schvaľovateľ vo vlastnom účte skontroluje rovnaký výsledok, zvolí „Ukončiť a prijať rozdiely“ a potvrdí upozornenie o zmene množstiev. Overte, že Hub výsledok prijal.",
+          "Osobitne potvrďte rozsah kariet bez evidencie, pri ktorých ste fyzicky skontrolovali a výslovne zapísali 0 ks. Karty bez výsledku sem nepatria."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 30,
+        "items": [
+          "Overím, že sa výsledok zapísal a v histórii pribudla „Záloha pred prijatím“. Tá vzniká pri úspešnom prijatí. Samostatnú zálohu pred operáciou sme preverili v I6.",
+          "Pri dostupnom prístupe a po vašom výslovnom pokyne doplním iba schválené nuly s fyzickým počtom 0 ks, ktoré prijatie ešte nezapísalo. Karty, pri ktorých sa stav medzičasom zmenil, predložím na kontrolu.",
+          "Skontrolujem množstvá, históriu zápisov a pravidlo, podľa ktorého nová skladová karta po prechode začína na nule až do prvého príjmu."
+        ]
+      }
+    ],
+    "test": "Schválené počty sú v sklade. Pri potvrdených fyzických nulách sa začala evidencia. Karty bez zisteného výsledku sa nevynulovali. V histórii vidno zálohu pred prijatím.",
+    "hook": "Potrebné je samostatné potvrdenie ostrého zápisu a rozsahu núl.",
+    "desc": "",
+    "goal": "Preniesť skontrolovaný výsledok inventúry do skladu. Začať evidenciu aj na kartách, pri ktorých sme overili, že nemáme ani jeden kus.",
+    "example": "Pri prilbe M ste našli dva kusy. Pri prilbe L bez začatej evidencie ste po fyzickej kontrole zapísali 0 kusov. Po schválení vidíte pri M dva kusy a pri L potvrdenú nulu. Ak ste veľkosť S vôbec nekontrolovali, nulu jej nepriradíte.",
+    "stop": "Pri vypršaní času pripravte nový náhľad a obe schválenia zopakujte po kontrole. Ak po odoslaní vypadne spojenie, pred ďalším pokusom overte výsledok. Bez prístupu na zápis zostáva príslušný krok otvorený.",
+    "ask": "",
+    "kind": "Schválenie zásob",
+    "why": "Tento krok mení sklad. Pred potvrdením skontrolujte všetky rozdiely a nuly v I6."
+  },
+  {
+    "id": "I8",
+    "title": "Spracovať čakajúce objednávky a storná",
+    "requires": [
+      "I7"
+    ],
+    "steps": [
+      {
+        "role": "P",
+        "min": 45,
+        "items": [
+          "Od času zaznamenaného v I1 prejdite na BIKETREK aj xTrek nové objednávky, zmeny množstva a storná. Skontrolujte aj staršie nevybavené osobné odbery, ktoré sa medzitým zmenili.",
+          "Pri každej položke porovnajte číslo objednávky, presný variant a počet s tým, čo je už odložené a rezervované v Hube.",
+          "Ak rezervácia existuje, použite ju. Ak chýba a kus je voľný, rezervujte ho raz a odložte s číslom objednávky. Pri storne skontrolujte uvoľnenie rezervácie.",
+          "Pri nedostatku si poznačte číslo objednávky a chýbajúci počet. Určite, kto preverí náhradné dodanie alebo kontakt so zákazníkom."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 20,
+        "items": [
+          "Porovnám doklady z oboch webov so záznamami v Hube. Upozorním na prípady, keď web už znížil svoj počet alebo sa osobný odber zobrazuje aj pri pokladni.",
+          "Skontrolujem, či sa rovnaký výdaj alebo rezervácia neodpočítali dvakrát, a odovzdám zoznam nezrovnalostí."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Tesne pred otvorením obnovte prehľad oboch webov. Doriešte objednávky a storná, ktoré prišli počas tejto kontroly.",
+          "Na položke s posledným voľným kusom porovnajte počet na polici, odložené kusy a množstvo voľné na predaj. Zapíšte čas poslednej kontroly."
+        ]
+      }
+    ],
+    "test": "Všetky objednávky po čas poslednej kontroly sú preverené. Každý odložený kus má jednu platnú rezerváciu. Pri nedostatkoch je jasné, kto ich rieši.",
+    "hook": "",
+    "desc": "",
+    "goal": "Pred otvorením pokladne odložiť zákazníkom tovar objednaný počas počítania. Predísť tomu, že rovnaký posledný kus predáte v predajni aj cez web.",
+    "example": "V inventúre máte tri bundy. Počas nej si zákazník objednal jednu. Po rezervácii máte fyzicky tri a voľné dve. Keď jednu naozaj odovzdáte zákazníkovi, zostanú fyzicky dve a obe budú voľné.",
+    "stop": "Ak si posledný kus objednali dvaja zákazníci, odložte ho len raz. Preverte časy objednávok aj staršie rezervácie a druhú objednávku označte na riešenie. Kým sa prípad vysvetlí, kus neponúkajte v predajni.",
+    "ask": "",
+    "kind": "Inventúra",
+    "why": "Z čerstvo schváleného množstva najprv odložíme kusy pre čakajúce objednávky. Až potom môže zvyšok kúpiť niekto v predajni."
+  },
+  {
+    "id": "I9",
+    "title": "Otvoriť predaj a viesť pohyby v Hube",
+    "requires": [
+      "I8"
+    ],
+    "steps": [
+      {
+        "role": "C",
+        "min": 15,
+        "items": [
+          "Skontrolujem, či obsluha môže zapísať ručný príjem a výdaj a či vie uvoľniť rezerváciu pri storne. Overím, že starý systém neprepíše potvrdené počty v Hube.",
+          "Pre predajňu, BIKETREK a xTrek zhrniem, podľa ktorého dokladu sa každý pohyb zapisuje a kto ho bude do spustenia automatizácie zadávať ručne."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 30,
+        "items": [
+          "Vedúci po poslednej kontrole potvrdí začiatok prevádzky a zapíše dátum a čas otvorenia. Oznámte kolegom, kto má na starosti výdaje z predajne, z webov a príjmy.",
+          "Ukážte kolegom, kde overia voľné množstvo a predchádzajúci zápis podľa dokladu. Predaj aj naďalej vybavte na príslušnej pokladni alebo webe. Skladový pohyb zapíšte v Hube len raz.",
+          "Obnovte predaj a balenie. Pred prvým použitím každého postupu spravte príslušnú skúšku z S1 až S4. Pri skutočnom pohybe potom overte výsledok. Dodávky odložené počas inventúry prijmite podľa S2."
+        ]
+      }
+    ],
+    "test": "Vedúci potvrdil otvorenie. Každý vie, kde skontroluje dostupné kusy a kde zapíše pohyb. Automatické odpisy a prenosy na weby zostávajú samostatnými úlohami.",
+    "hook": "Otvorenie potvrdí vedúci predajne.",
+    "desc": "",
+    "goal": "Určiť presný okamih, odkedy sa každý ďalší príjem, výdaj a vratka eviduje v Hube. Zabezpečiť, aby všetci kolegovia pracovali s tým istým stavom.",
+    "example": "Zákazník príde po objednávku z BIKETREK a zaplatí pri pokladni. Kolega skontroluje objednávku, odovzdá balík a v Hube zaeviduje jeden výdaj. Druhý kolega ten istý balík znovu neodpíše pri spracovaní webových objednávok.",
+    "stop": "Ak obsluha nedokáže zapísať výdaj alebo starý systém môže prepísať stav, otvorenie odložte. Ak pri konkrétnom doklade neviete, či sa už zapísal, najprv vyhľadajte jeho záznam v Hube.",
+    "ask": "",
+    "kind": "Inventúra",
+    "why": ""
+  },
+  {
+    "id": "S1",
+    "title": "Overiť prvý výdaj cez kasu a BIKETREK",
+    "requires": [
+      "I9"
+    ],
+    "steps": [
+      {
+        "role": "C",
+        "min": 15,
+        "items": [
+          "Na skúšobnej kópii prejdem bežný nákup pri pokladni a vyzdvihnutie už rezervovanej objednávky. Skutočný sklad sa tým nezmení.",
+          "V Hube v časti Objednávky → Skladové spracovanie ukážem, ako podľa čísla dokladu zistíte, či Hub už výdaj zapísal."
+        ]
+      },
+      {
+        "role": "P",
+        "min": 20,
+        "items": [
+          "Pri prvom nákupe cez pokladňu si poznačte číslo dokladu, presný variant a počet kusov na karte pred predajom.",
+          "Pri osobnom odbere BIKETREK nájdite aj číslo objednávky. Odložený tovar čaká na odber. Stav Predajňa / Kasa použite len pri skutočnom prevzatí zákazníkom.",
+          "V časti Objednávky → Skladové spracovanie vyberte e-shop, zadajte číslo objednávky a načítajte náhľad. Skontrolujte, či už výdaj existuje. Ak chýba, obsluha postupuje ručne a zákazník skutočne prebral všetky skladové položky objednávky, potvrďte výdaj raz."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 10,
+        "items": [
+          "Pri oboch dokladoch porovnajte počet pred výdajom a po ňom. Na karte dohľadajte pohyb, ktorým kus odišiel.",
+          "Pri osobnom odbere skontrolujte, že vydaný kus už nezostal rezervovaný."
+        ]
+      }
+    ],
+    "test": "Pri oboch predajoch sedí počet vydaných kusov s tým, čo zákazníci prevzali. Ak na druhý predaj ešte čakáte, nechajte otvorenú iba jeho kontrolu.",
+    "hook": "Pred prvým predajom si ukážeme postup. Potom čakáme na skutočný predaj cez príslušný kanál.",
+    "desc": "",
+    "goal": "Pri predaji v predajni aj pri vyzdvihnutí objednávky BIKETREK má zo skladu ubudnúť presne toľko kusov, koľko zákazník odniesol.",
+    "example": "Z troch prilieb je jedna odložená pre zákazníka. Po vyzdvihnutí sú fyzicky dve a obe sú voľné. Aj keď máte objednávku aj bloček, zákazník si odniesol jednu prilbu.",
+    "stop": "Ak výdaj vidíte pri objednávke aj pri bločku, ďalší už nezapisujte. Poznačte obe čísla a porovnajte skutočný zostatok s pohybmi v Hube.",
+    "ask": "",
+    "kind": "Overenie v praxi",
+    "why": "Pred prvým predajom si ukážeme postup. Potom čakáme na skutočný predaj cez príslušný kanál."
+  },
+  {
+    "id": "S2",
+    "title": "Vyskúšať príjem a prijať prvú dodávku",
+    "requires": [
+      "I9"
+    ],
+    "steps": [
+      {
+        "role": "C",
+        "min": 30,
+        "items": [
+          "Na skúšobnej kópii pripravím doklad na tri kusy a potvrdím príjem dvoch. Rovnaké potvrdenie zopakujem a skontrolujem, že sú stále prijaté len dva.",
+          "Tretí kus prijmem samostatne a ukážem, kde overiť celkový počet aj nákupnú cenu."
+        ]
+      },
+      {
+        "role": "P",
+        "min": 30,
+        "items": [
+          "Vyberte prvú dodávku, ktorú ste pri inventúre nepočítali. Nájdite príslušný doklad a zapíšte si doterajší počet na karte.",
+          "Porovnajte kód, veľkosť a balenie so štítkom. V časti Príjem naskenujte iba skutočne doručené kusy. Počas skenovania je dávka ešte rozpracovaná.",
+          "V súhrne celej dávky prejdite všetky riadky. Porovnajte ich s obsahom škatule a po kontrole potvrďte príjem raz.",
+          "Ak niečo chýba, poznačte si rozdiel pri doklade. Zvyšok prijmite až po doručení."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Skontrolujte, že nový stav je pôvodný počet plus doručené kusy a príjem nájdete pri správnom doklade.",
+          "Porovnajte cenu za jeden kus po zľave bez DPH a menu s faktúrou. Pri cene za balenie skontrolujte počet kusov v balení."
+        ]
+      }
+    ],
+    "test": "V skúške sa prijali spolu tri kusy. Pri reálnej dodávke pribudlo presne doručené množstvo a na karte vidíte príslušný doklad.",
+    "hook": "Postup si vyskúšame pred prvým príjmom. Reálny príjem potvrdíte až po fyzickom prevzatí dodávky.",
+    "desc": "",
+    "goal": "Naučiť sa prijať novú dodávku podľa skutočne doručených kusov, aj keď faktúra uvádza väčšie množstvo.",
+    "example": "Na karte sú štyri svetlá. Faktúra uvádza tri nové, v škatuli sú dve. Po príjme má Hub ukázať šesť svetiel. Siedme pribudne až po doručení.",
+    "stop": "Ak po potvrdení vypadne spojenie, najprv skontrolujte pohyby na karte a stav dokladu. Pri nejasnom výsledku príjem neopakujte. Chýbajúcu cenu nechajte otvorenú.",
+    "ask": "",
+    "kind": "Overenie v praxi",
+    "why": "Postup si vyskúšame pred prvým príjmom. Reálny príjem potvrdíte až po fyzickom prevzatí dodávky."
+  },
+  {
+    "id": "S3",
+    "title": "Skontrolovať vratku, storno a novú kartu",
+    "requires": [
+      "I9"
+    ],
+    "steps": [
+      {
+        "role": "C",
+        "min": 30,
+        "items": [
+          "Na oddelenej kópii vytvorím rezerváciu, ktorú zruším ešte pred výdajom. Ukážem zmenu počtu voľných kusov.",
+          "Pri inom doklade predvediem predaj a následné fyzické vrátenie kusu. Ukážem aj postup pri poškodenom tovare.",
+          "Založím skúšobnú skladovú kartu bez príjmu a skontrolujem jej počiatočný stav."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 30,
+        "items": [
+          "Pri zrušenej objednávke porovnajte fyzický počet a počet voľných kusov pred zrušením a po ňom.",
+          "Pri vratke skontrolujte, že kus pribudol až po potvrdení prevzatia. Poškodený kus nesmie byť voľný na predaj.",
+          "Na novej karte overte nulu. Na existujúcej karte skontrolujte, že doplnenie čiarového kódu zachovalo pôvodný počet."
+        ]
+      }
+    ],
+    "test": "Na vzorke viete vysvetliť všetky tri výsledky. Storno uvoľní kus, vratka po prevzatí zvýši počet a nová karta bez príjmu ukáže nulu.",
+    "hook": "",
+    "desc": "",
+    "goal": "Rozlíšiť zrušenú objednávku od fyzicky vráteného tovaru a vedieť, s akým počtom začína nová karta.",
+    "example": "Máte dve bundy, jedna je rezervovaná. Po zrušení objednávky sú obe voľné a fyzicky sú stále dve. Ak zákazník bundu už odniesol, späť ju pripočítate až vtedy, keď ju naozaj prinesie.",
+    "stop": "Ak sa zákazník iba ozve, že chce výrobok vrátiť, sklad zatiaľ nemeňte. Pri nejasnom stave prevzatého kusa ho odložte osobitne, kým rozhodnete o jeho predajnosti.",
+    "ask": "",
+    "kind": "Overenie v praxi",
+    "why": ""
+  },
+  {
+    "id": "S4",
+    "title": "Overiť prvý výdaj xTrek",
+    "requires": [
+      "I9"
+    ],
+    "steps": [
+      {
+        "role": "C",
+        "min": 10,
+        "items": [
+          "Na skúšobnej objednávke mimo ostrého skladu ukážem rozdiel medzi prijatím objednávky, odložením tovaru a odovzdaním balíka.",
+          "Ukážem, ako zistiť, či už Hub prevzal z Atomeru výdajku, teda doklad o vydaných kusoch."
+        ]
+      },
+      {
+        "role": "P",
+        "min": 10,
+        "items": [
+          "Pri prvej zásielke si poznačte číslo objednávky xTrek. Skontrolujte kód, variant, množstvo v balíku a pôvodný stav na karte Hubu.",
+          "Pri odovzdaní dopravcovi alebo zákazníkovi najprv skontrolujte, či už Hub prevzal výdajku z Atomeru a zapísal pohyb. Ak áno, ručný výdaj vynechajte.",
+          "Ak je objednávka určená na ručné spracovanie a výdaj v Hube chýba, zapíšte vydané kusy raz s číslom dokladu."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 5,
+        "items": [
+          "Porovnajte úbytok na karte s obsahom odovzdaného balíka.",
+          "Skontrolujte, že vydané kusy už nie sú rezervované. Pri neúplnej zásielke nepoužite potvrdenie výdaja celej objednávky. Zastavte sa pri náhľade a dajte mi vedieť."
+        ]
+      }
+    ],
+    "test": "Pri čísle objednávky nájdete jediný výdaj v správnom množstve. Pôvodný fyzický počet klesol presne o odovzdané kusy.",
+    "hook": "Po ukážke sa prvý skutočný výdaj overí pri odovzdaní zásielky.",
+    "desc": "",
+    "goal": "Overiť, že pri objednávke xTrek sa z Hubu odpíšu iba kusy, ktoré skutočne odovzdáte zákazníkovi alebo dopravcovi.",
+    "example": "Zákazník objednal dva spacáky. Oba ste odovzdali dopravcovi. Ak sa výdajka z Atomeru v Hube už prejavila poklesom zo 6 na 4 kusy, nič ďalšie neodpisujte.",
+    "stop": "Ak Atomer výdajku vytvoril, ale v Hube ju zatiaľ nevidíte, najprv overte stav prenosu. Pri neistote ďalší výdaj nezapisujte.",
+    "ask": "",
+    "kind": "Overenie v praxi",
+    "why": "Po ukážke sa prvý skutočný výdaj overí pri odovzdaní zásielky."
+  },
+  {
+    "id": "N1",
+    "title": "Vyhľadať kusy s chýbajúcou cenou",
+    "requires": [
+      "I9"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Pošlite kód N1. Ak poznáte konkrétny výrobok s chýbajúcou cenou, pridajte jeho kód. Inak vyberiem skúšobné prípady ja."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 90,
+        "items": [
+          "Doplním do skladu filtre pre chýbajúcu cenu na sklade a pre chýbajúcu cenu už vydaných kusov.",
+          "Rozlíšim predbežný odhad, staršiu cenu čakajúcu na kontrolu a potvrdenú cenu z overeného dokladu.",
+          "Na kópii preverím aj kartu, kde poznáme cenu len pri časti kusov, a vypredanú kartu s históriou faktúr."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "V pripravených ukážkach vyhľadajte kartu bez ceny a kartu s potvrdenou cenou. Porovnajte, kde sa každá zobrazí.",
+          "Vyberte vydané kusy bez ceny a nájdite aj vypredaný výrobok. V jeho histórii si pozrite dostupné doklady."
+        ]
+      }
+    ],
+    "test": "Viete nájsť konkrétne kusy na doplnenie aj pri nulovom stave. Chýbajúca cena sa nezobrazí ako nákup za 0 €.",
+    "hook": "",
+    "desc": "",
+    "goal": "Rýchlo nájsť tovar, pri ktorom nepoznáme nákupnú cenu. Potrebujeme vidieť aj kusy predané skôr, ako sme cenu doplnili.",
+    "example": "Pri inventúre ste našli tri čelovky. Cenu poznáte pri dvoch. V zozname na doplnenie má byť jeden kus. Ak sa tento kus predá, stále ho nájdete medzi vydanými kusmi bez ceny.",
+    "stop": "Ak vidíte iba predajnú cenu alebo cenu podobného modelu, nechajte nákupnú cenu otvorenú. Poznačte si kód a chýbajúci doklad.",
+    "ask": "Doplň filtre chýbajúcich aj potvrdených nákupných cien pri kusoch na sklade aj po predaji.",
+    "kind": "Vývoj a skúška",
+    "why": ""
+  },
+  {
+    "id": "N2",
+    "title": "Priradiť ceny zo starších faktúr na vzorke",
+    "requires": [
+      "N1"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Pošlite „Začni N2“. Ak poznáte výrobok nakúpený viackrát za rôzne ceny, pridajte presný variant a prípadne čísla faktúr. Inak vyberiem príklad ja."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 150,
+        "items": [
+          "Doplním možnosť rozdeliť množstvo z inventúry medzi viac cien. Na skúšobnej kópii odlíšim pôvodné kusy, aj tie už predané, od dodávok po inventúre.",
+          "Od poslednej prijatej dodávky pred inventúrou pôjdem dozadu, kým pokryjem potrebný počet. Overím balenie, menu, zľavy, vratky a dobropisy.",
+          "Pri každej časti ukážem zdroj a cenu bez DPH. Odhad podľa poradia dodávok označím ako predbežný. Zachovám pôvodné ceny aj záznam o oprave.",
+          "Na skúšobnom výdaji preverím pravidlo FIFO. Znamená, že zo zostávajúcich kusov odpíšeme najprv tie najstaršie."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Porovnajte rozpis s dátumami skutočného prevzatia a cenami na dokladoch. Skontrolujte príklad so štyrmi kusmi.",
+          "Overte, že samotné doplnenie ceny nezmenilo počet na sklade. Pri skúšobnom výdaji skontrolujte cenu najstaršieho zostávajúceho kusa."
+        ]
+      }
+    ],
+    "test": "Na vzorke majú štyri kusy hodnotu 42 € bez DPH. Prvý skúšobný výdaj má náklad 10 €. Pôvodné doklady aj ceny starších nákupov zostali dostupné.",
+    "hook": "",
+    "desc": "",
+    "goal": "Na jednom výrobku overiť, ako rozdeliť kusy z prvej inventúry medzi rôzne nákupné ceny bez ďalšieho naskladnenia.",
+    "example": "Našli ste štyri rovnaké termosky. Posledná dodávka obsahovala jednu za 12 €, predchádzajúca päť po 10 €. Na ocenenie stačí jedna za 12 € a tri po 10 €. Všetky ceny sú bez DPH.",
+    "stop": "Ak doklady pokryjú len tri zo štyroch kusov, pri štvrtom ponechajte cenu neznámu. Pri rozpore medzi dátumom faktúry a dodaním najprv overte prevzatie tovaru.",
+    "ask": "Doplň rozdelenie kusov z inventúry podľa cien viacerých dodávok. Na vzorke over, že sa počet nezmení a história sa zachová.",
+    "kind": "Vývoj a skúška",
+    "why": "Vo filtroch z N1 nájdete aj chýbajúcu cenu pôvodného kusa, ktorý ste už predali."
+  },
+  {
+    "id": "N3",
+    "title": "Dopĺňať chýbajúce ceny po dodávateľoch",
+    "requires": [
+      "N2"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Vyberte dodávateľa a jednu skupinu výrobkov. Uveďte obdobie alebo dostupné faktúry. Doklady už uložené v Hube netreba posielať znova."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 60,
+        "items": [
+          "Porovnám zoznam kusov bez ceny s položkami faktúr, vrátane medzičasom predaných kusov. Zohľadním opravy a dobropisy.",
+          "Pripravím prehľad navrhnutých cien s číslami dokladov. Pri nejasnostiach napíšem, ktorý údaj alebo doklad chýba.",
+          "V dohodnutom rozsahu doplním overené ceny a skontrolujem, že nevznikol ďalší príjem. Pri neoverenom zápise nechám položku otvorenú."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 30,
+        "items": [
+          "Pri jednej vyriešenej položke porovnajte cenu bez DPH s faktúrou a stav skladu pred opravou a po nej.",
+          "Prejdite otvorené prípady. Pri každom označte, čo viete dohľadať a čo zatiaľ ostane bez ceny."
+        ]
+      }
+    ],
+    "test": "Pri prvej skupine poznáte počet doplnených aj zostávajúcich cien a ich zdroje. Počet fyzických kusov sa nezmenil. Ďalšiu skupinu zapíšeme samostatne.",
+    "hook": "",
+    "desc": "Odhad platí na prvú dávku jedného dodávateľa. Úplnosť závisí od počtu dokladov.",
+    "goal": "Doplniť prvú skupinu nákupných cien od jedného dodávateľa a zistiť, ktoré doklady treba ešte dohľadať.",
+    "example": "Zo siedmich kusov bez ceny viete päť doložiť dvoma faktúrami. Pri ďalších dvoch chýba doklad. Päť cien doplníme a dva kusy ostanú v zozname na dohľadanie.",
+    "stop": "Ak kód na faktúre zodpovedá viacerým variantom alebo je cena za celé balenie, pred potvrdením overte variant a počet kusov. Ostatné jednoznačné položky môžu pokračovať.",
+    "ask": "Priprav prvú dávku nákupných cien pre dohodnutého dodávateľa a porovnaj ju s dokladmi bez nového príjmu.",
+    "kind": "Doplnenie cien",
+    "why": ""
+  },
+  {
+    "id": "K1",
+    "title": "Porovnať všetky karty oboch webov",
+    "requires": [
+      "I9"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Pošlite kód K1. Do porovnania zahrnieme oba celé katalógy vrátane vypredaných a skrytých variantov. Ručný zoznam výrobkov pripravovať nemusíte."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 90,
+        "items": [
+          "Získam dostupné exporty oboch webov a overím ich dátum, úplnosť a zahrnutie variantov. Porovnám ich s aktuálnymi kartami Hubu.",
+          "Pri každom predajnom variante skontrolujem existujúce prepojenie, čiarový kód, kód výrobcu, veľkosť, farbu a balenie.",
+          "Podľa dodávateľa a značky ukážem prepojené, neprepojené, chýbajúce a sporné varianty. Rovnaký variant z oboch webov v spoločnom súčte započítam raz.",
+          "Pripravím na kontrolu po jednom príklade z každej dostupnej skupiny. V tomto kroku karty ani sklad nemením."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Otvorte ukážku spoločnej karty a porovnajte údaje na oboch weboch s Hubom.",
+          "Pri chýbajúcom alebo spornom variante skúste dohľadať aj pôvodný kód. Overte, či sa výrobky nelíšia veľkosťou alebo balením."
+        ]
+      }
+    ],
+    "test": "Poznáte počet výrobkov na každom webe aj počet jedinečných variantov. Viete odlíšiť chýbajúcu kartu od existujúcej karty, ktorú stačí prepojiť.",
+    "hook": "",
+    "desc": "",
+    "goal": "Zistiť, ktoré výrobky z xTrek a BIKETREK už majú kartu v Hube, ktorým chýba a pri ktorých si zhodou ešte nie sme istí.",
+    "example": "Rovnaké čierne tričko M ponúkate na oboch weboch. V Hube mu stačí jedna karta s dvoma prepojeniami. Čierne tričko L potrebuje vlastnú kartu, aj keď má rovnaký názov.",
+    "stop": "Ak export vynechal skryté výrobky alebo varianty, označím výsledok ako čiastočný. Chýbajúcu časť porovnám po získaní úplných údajov.",
+    "ask": "Porovnaj kompletné exporty xTrek a BIKETREK s Hubom podľa dodávateľa a značky. Ukáž chýbajúce a sporné varianty.",
+    "kind": "Porovnanie kariet",
+    "why": ""
+  },
+  {
+    "id": "K2",
+    "title": "Priradiť alebo založiť prvú dávku kariet",
+    "requires": [
+      "K1"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Zo zoznamu K1 vyberte značku a rozsah, napríklad prvých päť chýbajúcich alebo neprepojených variantov."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 90,
+        "items": [
+          "Na prvých piatich návrhoch alebo celej menšej skupine najprv bez zápisu preverím, či už karta neexistuje pod iným kódom.",
+          "V dohodnutom rozsahu pripojím jednoznačné varianty k existujúcej karte. Chýbajúcu kartu založím s overenými údajmi a počiatočnou nulou.",
+          "Porovnám stav pred zmenou a po nej. Zostavím zoznam nových kariet, doplnených prepojení a prípadov, ktoré čakajú na rozhodnutie."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 30,
+        "items": [
+          "Na vzorke otvorte prepojené karty a skontrolujte značku, model, veľkosť, farbu a oba weby.",
+          "Skontrolujte, že stará karta si ponechala množstvo a nová ukazuje nulu. Porovnajte počet zostávajúcich variantov s prehľadom K1."
+        ]
+      }
+    ],
+    "test": "Každý vyriešený variant má jednu kartu a správne prepojenia. Nevznikla duplicita ani príjem. Poznáte rozsah ďalšej dávky.",
+    "hook": "",
+    "desc": "Odhad platí na prvú malú dávku. Ďalšie značky evidujeme samostatne.",
+    "goal": "Na prvej malej skupine doplniť prepojenia oboch webov a založiť iba tie skladové karty, ktoré skutočne chýbajú.",
+    "example": "Bunda M už má v Hube kartu s dvoma kusmi pre xTrek. Po pripojení BIKETREK zostanú dva kusy. Pre vypredanú veľkosť L bez karty založíme novú kartu s nulou.",
+    "stop": "Ak majú rôzne veľkosti rovnaký čiarový kód, nespájajte ich len podľa neho. Spornú dvojicu nechajte otvorenú a overte kód výrobcu alebo štítok.",
+    "ask": "Skontroluj dohodnutú prvú dávku a prepoj alebo založ iba jednoznačné karty v dohodnutom rozsahu.",
+    "kind": "Práca s kartami",
+    "why": ""
+  },
+  {
+    "id": "A1",
+    "title": "Porovnať automatický výdaj BIKETREK a pokladne",
+    "requires": [
+      "S1"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Po S1 mi pošlite „Prever A1“. Ak máte po ruke čísla bežného predaja a osobného odberu, uveďte ich bez mena či kontaktov zákazníka. Inak vyberiem dostupné vzorky."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 150,
+        "items": [
+          "Pri dostupnom prístupe preverím, ktoré stavy objednávok dnes v BIKETREK znamenajú prijatie, rezerváciu, odoslanie a fyzické prevzatie na kase.",
+          "Na skúšobných údajoch porovnám navrhované automatické pohyby s ručnými zápismi zo S1. Overím aj storno a opakované doručenie tej istej informácie.",
+          "Ukážem pri každom predaji počet pred a po, doklad výdaja a prípadnú chybu. Každú potrebnú úpravu označím samostatne."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Pri dvoch príkladoch porovnajte čas skutočného odovzdania s okamihom, kedy by Hub odpísal kus.",
+          "Skontrolujte, že pri osobnom odbere cez pokladňu nevzniknú dva výdaje. Oznámte mi, ktorý príklad sedí a ktorý treba upraviť."
+        ]
+      }
+    ],
+    "test": "Pre dokončený predaj sa navrhuje jediný výdaj. Pri zaplatenej, ale neprevzatej objednávke vznikne len rezervácia. Storno pred výdajom rezerváciu uvoľní. Skúška nezmenila skutočný sklad.",
+    "hook": "",
+    "desc": "",
+    "goal": "Zistiť, či môže Hub po odovzdaní tovaru sám zaúčtovať predaj z BIKETREK a pokladne. Počas tejto skúšky zostáva bežný výdaj ručný.",
+    "example": "Zákazník objedná jednu prilbu na webe a vyzdvihne si ju v predajni. Máte webovú objednávku aj bloček. Správny návrh odpíše jedinú prilbu a uvoľní jej rezerváciu.",
+    "stop": "Ak rovnaký kus odchádza podľa dvoch dokladov alebo sa nedá zistiť, či už bol prevzatý, automatiku nezapíname. Zapíšem príslušné doklady a spôsob opravy.",
+    "ask": "Prever automatický výdaj BIKETREK a pokladne na kópii. Porovnaj ho s ručnými dokladmi bez aktivácie.",
+    "kind": "Overenie automatiky",
+    "why": ""
+  },
+  {
+    "id": "A2",
+    "title": "Overiť automatický výdaj xTrek",
+    "requires": [
+      "S4"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Po S4 pošlite „Prever A2“. Ak poznáte číslo dokončenej a zrušenej objednávky xTrek, uveďte ich. Testovaciu objednávku nevytvárajte."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 120,
+        "items": [
+          "Preverím nastavenie preberania výdajok z Atomeru. Výdajka je doklad o vydanom tovare. Zistím, čo na nej vieme spojiť s konkrétnou objednávkou a kartou.",
+          "Porovnám doklad s ručne spracovanou objednávkou zo S4. Bez zápisu do skladu preverím aj zrušenú objednávku, oneskorenie a opakované načítanie výdajky.",
+          "Poviem vám, či stačí nastavenie existujúcej funkcie alebo chýba úprava Hubu. Skúška nemení aktuálne nastavenia."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 15,
+        "items": [
+          "Pri ukážke potvrďte, ktorý balík naozaj odišiel a ktorý nebol odovzdaný.",
+          "Pri odovzdanom variante porovnajte počet z dokladu s pohybom v Hube. Pri storne pred výdajom sa nesmie navrhovať fyzický úbytok."
+        ]
+      }
+    ],
+    "test": "Poznáme presný doklad, podľa ktorého sa dá bezpečne odpísať tovar, alebo je zdokumentované, čo tomu bráni. Na A5 pokračujeme iba pri úspešnej skúške.",
+    "hook": "",
+    "desc": "",
+    "goal": "Overiť, či sa dá z xTrek spoľahlivo zistiť, že tovar skutočne odišiel. Od toho závisí, či možno bezpečne vynechať ručný zápis.",
+    "example": "Objednávka na spacák je zaplatená v pondelok. Dopravcovi ho dáte v utorok. V pondelok ho len držíte pre zákazníka. Odpočet má zodpovedať jednému utorkovému odovzdaniu.",
+    "stop": "Ak doklad vzniká pred skutočným odoslaním, nemá potrebný variant alebo sa nedá spoľahlivo odlíšiť od ručného výdaja, necháme xTrek v ručnom režime. Chýbajúcu úpravu najprv odhadnem.",
+    "ask": "Prever, či z údajov xTrek vieme spoľahlivo určiť skutočné odovzdanie. Over výdajku z Atomeru bez aktivácie.",
+    "kind": "Overenie automatiky",
+    "why": ""
+  },
+  {
+    "id": "A3",
+    "title": "Prejsť na automatické výdaje BIKETREK a pokladne",
+    "requires": [
+      "A1"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Po úspešnom A1 sa rozhodnite, či chcete povoliť automatický výdaj z pokladne, BIKETREK alebo oboch.",
+          "Určite rozsah a čas, odkedy má platiť. Kým ich výslovne nepotvrdíte, nič nezapínam."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 60,
+        "items": [
+          "Overím nezávislosť zvoleného nastavenia, posledný ručne zapísaný doklad a postup návratu na ručné spracovanie. Ak sa nastavenia nedajú oddeliť, najprv vysvetlím ich spoločný dosah.",
+          "Až po potvrdení, s dostupným prístupom, aktivujem overený rozsah od dohodnutej hranice. Skontrolujem, že skoršie pohyby zostali nedotknuté."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 30,
+        "items": [
+          "Oznámte kolegom, pri ktorých výdajoch už nemajú robiť ručný zápis. Pri prvom predaji si odložte číslo dokladu a počet pred predajom.",
+          "Skontrolujte v Hube jeden výdaj, zostatok a prípadné uvoľnenie rezervácie. Ostatné spôsoby predaja sa zatiaľ riadia pôvodným postupom."
+        ]
+      }
+    ],
+    "test": "Prvý nový predaj má v Hube jeden výdaj. Staršie doklady sa nezapísali znovu. Obsluha vie, pri ktorých predajoch má prestať zapisovať ručne.",
+    "hook": "Samotné ukončenie A1 nestačí. Potrebujeme úspešný výsledok pre konkrétny predajný kanál.",
+    "desc": "Odhad platí na prvé spustenie. Ak sa pokladňa a BIKETREK zapínajú osobitne, druhé spustenie dostane vlastný riadok.",
+    "goal": "Na vybranom predajnom mieste prestať prepisovať už overené výdaje ručne. Zapneme len to, čo ste výslovne schválili a čo možno nastaviť oddelene.",
+    "example": "Ak sa dá povoliť samostatne predaj cez kasu, prvá prilba predaná po spustení zníži množstvo zo 4 na 3. Pri tejto prilbe už kolega ručne nezapíše ďalší výdaj.",
+    "stop": "Ak po predaji výdaj chýba alebo sa ukáže dvakrát, pozastavíme ďalšie automatické spracovanie daného druhu predaja podľa dohodnutého postupu. Pred ručnou opravou porovnáme doklady a posledný úspešný zápis.",
+    "ask": "Priprav kontrolu pred spustením výdajov BIKETREK alebo pokladne. Aktivácia zatiaľ nie je povolená.",
+    "kind": "Spustenie po súhlase",
+    "why": "Samotné ukončenie A1 nestačí. Potrebujeme úspešný výsledok pre konkrétny predajný kanál."
+  },
+  {
+    "id": "A4",
+    "title": "Skontrolovať prenos voľných počtov na weby",
+    "requires": [
+      "I9"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Pošlite „Prever A4 iba v náhľade“. Stačí kód. Vhodný variant predávaný na oboch weboch vyberiem ja."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 90,
+        "items": [
+          "Porovnám fyzický počet, rezervované kusy a kusy mimo predaja. Osobitne ukážem počet u dodávateľa a údaj viditeľný na každom webe.",
+          "Bez odoslania na e-shopy pripravím príklad s posledným kusom. Otestujem, čo sa stane, ak web už predaj odpočítal alebo rovnaká správa príde dvakrát."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 30,
+        "items": [
+          "Na pripravených príkladoch porovnajte, čo máte fyzicky a čo by si zákazník mohol kúpiť. Vyskúšajte aj posledný voľný kus.",
+          "Pri každom webe samostatne povedzte, či návrh sedí. Samotné zverejnenie množstiev bude osobitné rozhodnutie."
+        ]
+      }
+    ],
+    "test": "Náhľad oboch webov rešpektuje rezervácie, poškodený tovar aj zmeny už zapísané na webe. Po predaji posledného voľného kusa už návrh neukazuje vlastný kus skladom.",
+    "hook": "",
+    "desc": "",
+    "goal": "Overiť, aký počet vlastných voľných kusov by Hub poslal na BIKETREK a xTrek. Výpočet dostupnosti na webe je samostatný krok aj vtedy, keď už Hub správne odpisuje predaj.",
+    "example": "Máte 4 vlastné svetlá. Jedno je odložené a jedno poškodené. Pre zákazníkov sú voľné 2 kusy z jedného spoločného skladu. Ak má dodávateľ ďalších 20, v predajni ich tým nezískate.",
+    "stop": "Ak chýba prepojenie na správny variant alebo sa jeden kus odpočítava dvakrát, necháme prenos pre dotknutý výrobok vypnutý. Najprv doložíme rozdiel na konkrétnom príklade.",
+    "ask": "Priprav náhľad voľných množstiev pre oba weby. Na weby nič neposielaj.",
+    "kind": "Kontrola prenosu",
+    "why": ""
+  },
+  {
+    "id": "A5",
+    "title": "Prejsť na automatické výdaje xTrek",
+    "requires": [
+      "A2"
+    ],
+    "steps": [
+      {
+        "role": "Z",
+        "min": 15,
+        "items": [
+          "Po A2 si prejdite výsledok. Len pri úspešnej skúške potvrďte, ktorý doklad bude spúšťať výdaj a od akého času má spracovanie začať.",
+          "Oznámte posledný doklad zaevidovaný ručne. Samotný kód A5 na aktiváciu nestačí."
+        ]
+      },
+      {
+        "role": "C",
+        "min": 60,
+        "items": [
+          "Overím, že potrebné nastavenia a prípadná oprava prešli skúškou. Skontrolujem posledné ručné výdaje a pripravím postup pri výpadku.",
+          "Po výslovnom schválení a pri dostupnom prístupe aktivujem iba dohodnuté výdaje xTrek. Skontrolujem prvý nový doklad aj reakciu na jeho opätovné načítanie."
+        ]
+      },
+      {
+        "role": "K",
+        "min": 30,
+        "items": [
+          "Kolegom oznámte hranicu, od ktorej už overené výdaje xTrek nezapisujú ručne. Pri prvom balíku si odložte číslo výdajky a odovzdané množstvo.",
+          "Porovnajte pohyb na karte s obsahom balíka. Skontrolujte aj to, že posledný ručne spracovaný doklad sa nezapísal znova."
+        ]
+      }
+    ],
+    "test": "Prvá odovzdaná objednávka xTrek má jediný správny pohyb. Zostávajúce množstvo sedí a neskoršie načítanie rovnakého dokladu nič ďalšie neodpočíta.",
+    "hook": "A2 musí potvrdiť bezpečný postup. Ak ukáže chýbajúcu funkciu, pred spustením treba túto funkciu pripraviť a vyskúšať.",
+    "desc": "Ak chýba spoľahlivá informácia o odovzdaní, najprv doplníme a otestujeme potrebnú úpravu. Zatiaľ sa vydáva ručne.",
+    "goal": "Po úspešnej skúške prejsť na jeden spoľahlivý spôsob automatického výdaja pre xTrek. Predídeme súbežnému ručnému a automatickému odpisu rovnakého balíka.",
+    "example": "Dopravcovi dáte balík s dvoma rovnakými fľašami. Hub podľa overeného dokladu zníži počet zo 6 na 4. Opakované načítanie výdajky ho ponechá na 4.",
+    "stop": "Ak je výdajka oneskorená, ručný výdaj by mohol vytvoriť druhý odpočet. Pred opravou overíme, či bol doklad spracovaný. Pri neistote ďalšie automatické výdaje pozastavíme podľa dohody.",
+    "ask": "Priprav kontrolu pred spustením automatického výdaja xTrek. Aktivácia zatiaľ nie je povolená.",
+    "kind": "Spustenie po súhlase",
+    "why": "A2 musí potvrdiť bezpečný postup. Ak ukáže chýbajúcu funkciu, pred spustením treba túto funkciu pripraviť a vyskúšať."
+  }
+]

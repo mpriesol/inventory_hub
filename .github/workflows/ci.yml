@@ -186,6 +186,7 @@ jobs:
         run: |
           node frontend/tests/stock-card-ui.cjs
           node frontend/tests/stocktake-ui.cjs
+          node frontend/tests/preparation-ui.cjs
           node frontend/tests/stock-card-navigation-ui.cjs
           node frontend/tests/product-price-publication-ui.cjs
 
