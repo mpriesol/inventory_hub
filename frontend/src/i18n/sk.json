@@ -1,4 +1,286 @@
 {
+  "preparation": {
+    "nav": "Príprava",
+    "title": "Prechod na sklad Hubu",
+    "state": {
+      "assigned": "Zadané",
+      "running": "Práve sa spracováva",
+      "paused": "Pozastavené",
+      "done": "Dokončené",
+      "waiting": "Čaká na predošlé kroky",
+      "review": "Spracované · čaká na kontrolu",
+      "ready": "Môžeme začať",
+      "conditional": "Ďalšia podmienka"
+    },
+    "role": {
+      "Z": "Vy · zadanie",
+      "P": "Vy · práca",
+      "C": "Codey",
+      "K": "Vy · kontrola"
+    },
+    "group": {
+      "P": "Príprava predajne",
+      "H": "Úpravy Hubu a ich kontrola",
+      "T": "Spoločná skúška",
+      "I": "Inventúra a otvorenie predajne",
+      "S": "Prvé pohyby v prevádzke",
+      "N": "Nákupné ceny",
+      "K": "Úplnosť produktových kariet",
+      "A": "Automatizácia výdajov a weby"
+    },
+    "tabs": {
+      "inbox": "Čo zadať Codeymu",
+      "jobs": "Úlohy",
+      "schedule": "Tri scenáre",
+      "time": "Odhad a skutočnosť",
+      "how": "Ako zapisujeme"
+    },
+    "filter": {
+      "all": "Všetky",
+      "ready": "Môžeme začať",
+      "dev": "Vývoj",
+      "assigned": "Zadané",
+      "active": "Rozpracované",
+      "review": "Na kontrolu",
+      "waiting": "Čakajúce",
+      "done": "Dokončené"
+    },
+    "manualHelp": "Uveďte celkový čas kroku. Pri tímovej práci sčítajte časy ľudí. Neznámy čas nechajte prázdny, nulu zadajte výslovne.",
+    "minutes": "Minúty",
+    "seconds": "Sekundy",
+    "note": "Poznámka",
+    "save": "Uložiť",
+    "cancel": "Zrušiť",
+    "submit": "Označiť ako zadané",
+    "complete": "Dokončiť",
+    "pause": "Pozastaviť",
+    "resume": "Pokračovať",
+    "start": "Začať merať",
+    "correct": "Upraviť čas alebo poznámku",
+    "reopen": "Znovu otvoriť",
+    "reopenHelp": "Krok sa vráti medzi rozpracované. Zaznamenaný čas ostane uložený.",
+    "finishAfter": "Dokončiť môžete po {{ids}}.",
+    "briefIntro": "Codey, prosím, spracuj úlohy {{ids}} podľa harmonogramu na /priprava.",
+    "briefEnd": "Over aktuálny stav, vykonaj dohodnuté úpravy a otestuj ich. Do Prípravy zapíš postup, svoj čas a výsledok. Po nasadení mi napíš, čo mám vyskúšať. Skladové stavy a e-shopy nemeň.",
+    "joint": "Spoločné zadanie {{ids}}. Čas je pri {{id}}.",
+    "briefTitle": "Text zadania",
+    "close": "Zavrieť",
+    "briefCosts": "Codey približne {{codey}} · vaša kontrola {{checks}}",
+    "copy": "Kopírovať zadanie",
+    "copied": "Skopírované",
+    "manualCopy": "Označte text a skopírujte ho ručne.",
+    "briefHelp": "Text odošlite v chate. Tlačidlo „Označiť ako zadané“ uloží text aj stav do spoločného denníka. Spoločný čas sa započíta iba raz pri prvej úlohe.",
+    "timeBrief": "Merať prípravu zadania",
+    "checkSelection": "Stav sa zmenil alebo už má ďalší krok vlastný čas. Skontrolujte úlohy jednotlivo.",
+    "loadError": "Harmonogram sa nepodarilo načítať. Skontrolujte pripojenie a prihlásenie.",
+    "blocked": "Najprv skontrolujte nadväzujúce kroky. Rozpracované pozastavte, dokončené znovu otvorte.",
+    "conflict": "Medzitým pribudol iný zápis. Načítali sme aktuálny stav. Pred ďalšou zmenou ho skontrolujte.",
+    "failed": "Zmenu sa nepodarilo uložiť. Skontrolujte údaje a stav úlohy.",
+    "uncertain": "Výsledok zápisu sa nepodarilo overiť. Pred ďalšou zmenou obnovte stránku a skontrolujte denník.",
+    "refresh": "Obnoviť",
+    "loading": "Načítavam harmonogram…",
+    "tech": "Codey",
+    "prepare": "Pripraviť zadanie",
+    "detail": "Podrobnosti",
+    "first": "Najprv",
+    "you": "Vy",
+    "goal": "Cieľ",
+    "print": "Vytlačiť",
+    "planned": "Odhad",
+    "actual": "Skutočnosť",
+    "example": "Príklad",
+    "success": "Ako overíme výsledok",
+    "ifWrong": "Kedy zastaviť",
+    "module": "Otvoriť v Hube",
+    "unselect": "Odobrať zo zadania",
+    "select": "Pridať do zadania",
+    "prepTime": "Vaša príprava",
+    "grouped": "Pri dvoch spoločných zadaniach",
+    "devTime": "Codey pred inventúrou",
+    "includes": "Vrátane spoločnej skúšky",
+    "countTime": "Váš čas na inventúru",
+    "orders": "Vrátane objednávok a otvorenia",
+    "progress": "Hotové do otvorenia",
+    "afterLaunch": "Po otvorení ešte {{n}} úloh",
+    "intro": "Ako postupovať pri úlohách H",
+    "give": "1. Vy zadáte úlohu",
+    "giveHelp": "Vyberte úlohy a pošlite zadanie v chate. Zatiaľ nič netestujete.",
+    "process": "2. Codey ju spracuje",
+    "processHelp": "Overím, čo už Hub vie. Chýbajúce funkcie doplním a otestujem. Pri H4 najprv preverím existujúci výdaj.",
+    "check": "3. Vy overíte výsledok",
+    "checkHelp": "Keď vám potvrdím pripravenosť, vyskúšate jeden príklad z detailu úlohy a zapíšete výsledok.",
+    "initial": "Prvé zadanie",
+    "initialHelp": "Tieto štyri úlohy môžete zadať spolu. Medzitým sa môžete venovať príprave predajne P1 až P3.",
+    "followup": "Po prvých úpravách",
+    "followupHelp": "H3 môžete zadať po mojej časti H1 a H2. Pri H5 treba najprv dokončiť moju časť H1 a H4.",
+    "trial": "Spoločná skúška nasleduje po príprave predajne a vašej kontrole H1 až H6.",
+    "costs": "Po otvorení predajne",
+    "costsHelp": "Pri inventúre počítame kusy. Chýbajúce nákupné ceny doplníme neskôr.",
+    "other": "Ďalšie zadania v harmonograme",
+    "allGroups": "Všetky oblasti",
+    "search": "Hľadať úlohu alebo kód",
+    "openHelp": "Kliknutím na názov otvoríte postup a zápis času.",
+    "collapse": "Zbaliť všetko",
+    "expand": "Rozbaliť všetko",
+    "reports": {
+      "schedule": {
+        "title": "Koľko času si vyhradiť",
+        "intro": "Rátame s dvoma spoločnými zadaniami, {{prep}} práce tímu na prípravu a {{inventory}} na inventúru vrátane otvorenia predajne.",
+        "scenarios": "Tri možnosti podľa dostupnosti ľudí",
+        "columns": [
+          "Scenár",
+          "Príprava tímu denne",
+          "Inventúra tímu denne",
+          "Dni prípravy",
+          "Dni inventúry",
+          "Spolu dní do otvorenia"
+        ],
+        "cases": [
+          "Konzervatívny",
+          "Stredný",
+          "Optimistický"
+        ],
+        "days": "Dni prípravy a inventúry zaokrúhľujeme samostatne nahor. Otvorenie predajne je posledný krok inventúry. Pri oneskorení prístupov, vývoja, nasadenia alebo kontrol sa termín posunie.",
+        "oneDay": "Kedy stačí jeden deň inventúry?",
+        "limit": "Pri kapacite 25 človekohodín ostáva na samotné počítanie {{high}}, pri 20 človekohodinách {{low}}. Ďalšie {{other}} treba na otvorenie inventúry, nálezy a uzávierku. Odhad počítania je {{scan}}, preto aj optimistický plán ráta s dokončením na druhý deň.",
+        "sequence": "Poradie bez pevných dátumov",
+        "steps": [
+          "Krok",
+          "Čo robíte vy",
+          "Váš čas",
+          "Čo robí Codey",
+          "Čas Codeyho"
+        ],
+        "stepNames": [
+          "1 · Prvé zadanie",
+          "2 · Po prvých úpravách",
+          "3 · Pred začiatkom",
+          "4 · Počas počítania",
+          "5 · Pred otvorením",
+          "Spolu do otvorenia"
+        ],
+        "team": [
+          "Zadajte H1, H2, H4 a H6 jednou správou. P1 až P3 si rozdeľte medzi kolegov.",
+          "Skontrolujte H1, H2, H4 a H6 po 15 minút. Spolu zadajte H3 a H5.",
+          "Skontrolujte H3 a H5. Pri spoločnej skúške T1 rátajte s dvoma ľuďmi po 30 minút.",
+          "V I1 zastavte pohyby. I2 a I3 môžu bežať naraz. Nálezy I4 posielajte už počas počítania.",
+          "I5 až I9 pokrývajú rozdiely, náhľad, schválenie, objednávky a otvorenie predajne.",
+          "Dve spoločné zadania"
+        ],
+        "codey": [
+          "Pripraví sekcie, nálezy a začiatok evidencie. Overí bezpečný výdaj.",
+          "Po nasadení H1 a H2 doplní dávky nálezov. Po H1 a H4 doplní rezervácie.",
+          "Pripraví skúšku a preverí výsledok.",
+          "Overí začiatok a vyrieši prvú dávku nálezov.",
+          "Skontroluje výsledok, nuly, rezervácie a pripravenosť predajne.",
+          "Odhad aktívnej práce"
+        ],
+        "capacity": "Traja ľudia po 4 h 30 min odpracujú spolu 13 h 30 min. Za dva dni je to 27 h. Niektoré úkony musia ísť po sebe. Nechajte priestor aj na dvojité schválenie a čakajúce objednávky.",
+        "gates": "Ktoré kroky musia nasledovať po sebe",
+        "conditions": [
+          "Po technickej časti H1 a H2 môžete zadať H3, priebežné dávky nálezov.",
+          "Po technickej časti H1 a H4 môžete zadať H5, rezervované kusy.",
+          "Po príprave P1 až P3 a kontrolách H1 až H6 nasleduje spoločná skúška T1. Po nej môžete otvoriť inventúru I1.",
+          "Po dokončení I2 a I3 a spracovaní nálezov I4 môžete potvrdiť výsledok v I5 až I7. Potom spracujte objednávky I8 a otvorte predajňu I9."
+        ],
+        "exception": "Počas počítania tovar nevydávajte. Pri výnimočnom výdaji zapíšte, či už bol kus spočítaný. Pred schválením overte skutočný zostatok, aby ste ho neodpočítali dvakrát."
+      },
+      "time": {
+        "title": "Pôvodný odhad a skutočný čas",
+        "scope": "Rozdiel je skutočný čas mínus pôvodný odhad. Porovnávame iba dokončené kroky so známym časom. Pomlčka znamená chýbajúci údaj. Potvrdená nula sa počíta ako 0 min.",
+        "breakdown": "Z čoho sa skladá váš čas",
+        "columns": [
+          "Časť",
+          "Zadanie",
+          "Vlastná práca",
+          "Kontrola",
+          "Tím spolu",
+          "Codey"
+        ],
+        "groups": [
+          "Pred inventúrou",
+          "Inventúra a otvorenie",
+          "Spolu do otvorenia",
+          "Prvé príjmy a výdaje",
+          "Ceny a prvá dávka",
+          "Karty a prvá dávka",
+          "Automatizácia a skúšky",
+          "Po otvorení"
+        ],
+        "batch": "Pôvodný odhad zahŕňa šesť zadaní po 15 minút. Dvoma spoločnými zadaniami ušetríte 1 h. Výsledkom je 5 h prípravy a 32 h práce tímu do otvorenia. Čas Codeyho evidujeme osobitne.",
+        "later": "Odhad po otvorení platí pre uvedené práce a prvé dávky. Rozsah celého katalógu, všetkých faktúr a prípadného ďalšieho vývoja pre xTrek zatiaľ nepoznáme.",
+        "team": "Vy a kolegovia · človekohodiny",
+        "codey": "Codey · aktívna práca",
+        "compare": [
+          "Časť",
+          "Pôvodný odhad",
+          "Hotové kroky",
+          "Z toho s časom",
+          "Odhad porovnaných",
+          "Skutočnosť",
+          "Rozdiel"
+        ],
+        "journal": "Denník krokov",
+        "journalColumns": [
+          "Čas v Bratislave",
+          "Úloha",
+          "Krok",
+          "Zmena",
+          "Stav po zmene",
+          "Uložený čas kroku",
+          "Zapísal",
+          "Poznámka"
+        ],
+        "empty": "V Hube zatiaľ nie sú zapísané žiadne kroky.",
+        "history": "Najnovšie zápisy sú hore. Každý riadok ukazuje celkový čas kroku v okamihu zápisu. Časy jednotlivých riadkov nesčítavajte.",
+        "details": "Porovnanie jednotlivých úloh",
+        "taskColumns": [
+          "Úloha",
+          "Vy · plán",
+          "Vy · reálne",
+          "Rozdiel",
+          "Codey · plán",
+          "Codey · reálne",
+          "Rozdiel"
+        ],
+        "partial": "* Čas poznáme len pri časti krokov. Rozdiel sa vzťahuje na tie isté dokončené kroky.",
+        "actions": {
+          "assign": "Zadanie",
+          "start": "Spustenie",
+          "pause": "Pozastavenie",
+          "complete": "Dokončenie",
+          "reopen": "Opätovné otvorenie",
+          "correct": "Oprava"
+        }
+      },
+      "how": {
+        "title": "Ako budeme úlohy viesť",
+        "sections": [
+          [
+            "1. Vyberte si úlohu",
+            "V časti „Čo zadať Codeymu“ si pripravíte zadanie. Pri H1, H2, H3, H5, H6, N1 a N2 treba doplniť funkciu. H4 je kontrola existujúceho výdaja. Vy skúšate až po správe, že je zmena pripravená.",
+            "V zozname úloh otvorte názov a pozrite si kroky. Kód predchádzajúcej úlohy otvorí jej podrobnosti. Pri H3 a H5 stačí dokončená technická časť uvedených úloh."
+          ],
+          [
+            "2. Zapíšte zadanie a pošlite správu",
+            "Čas prípravy zadania môžete merať priamo v Hube alebo ho doplniť ručne. Hub nevidí, kedy začnete písať v chate. Text pošlite Codeymu v chate. Samotný zápis v Hube správu neodošle ani nespustí vývoj.",
+            "Pri spoločnom zadaní započítajte čas len raz. Ak príprava H1 a H2 spolu trvala 15 minút, na prvé zadanie môžete uviesť 15 minút a na druhé 0 minút. Pôvodný odhad oboch ostane zachovaný."
+          ],
+          [
+            "3. Sledujte postup",
+            "Zadané znamená, že úloha čaká na spracovanie. Pri začatí práce spustite meranie. Pri prestávke ho pozastavte, aby sa čakanie nezapočítalo. Pri dokončení uložte výsledok. Zápisy sú spoločné pre prihlásených kolegov.",
+            "Do poznámky pri vývoji patrí výsledok testov a overenie nasadenia. Po dokončení technickej časti nasleduje vaša kontrola. Ak skúška zlyhá, zapíšte problém a nechajte kontrolu otvorenú."
+          ],
+          [
+            "4. Porovnajte čas",
+            "Pri tímovej práci spočítajte čas všetkých ľudí. Pri P2 dvaja ľudia po 20 minútach odpracujú spolu 40 minút. V porovnaní s odhadom 45 minút uvidíte úsporu 5 minút.",
+            "Pri oprave času uveďte správny celkový čas kroku. Denník zachová aj staršiu hodnotu. Neznámy čas nechajte prázdny."
+          ]
+        ],
+        "guard": "Uloženie stavu úlohy nemení zásoby. Hromadné zápisy, začiatok skladovej evidencie a automatické prenosy sa schvaľujú osobitne."
+      }
+    }
+  },
   "readiness": {
     "link": "Pripravenosť",
     "title": "Pripravenosť dodávateľov",

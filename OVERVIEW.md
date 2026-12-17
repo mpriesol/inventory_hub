@@ -18,6 +18,7 @@ Tento prehľad opisuje aktuálnu implementáciu v repozitári. Výsledok konkré
 | Oblasť / cesta UI | Implementované | Kontrakt a hranice |
 | --- | --- | --- |
 | Dashboard `/` | Súhrny skladu, posledné pohyby a blok Vyžaduje pozornosť | [História skladu](docs/stock-history.md); neznámy alebo chybný údaj nie je nula. |
+| Príprava `/priprava` | Spoločný plán 33 úloh, zadania pre Codeyho, závislosti, meranie času a história zmien | [Príprava inventúry](docs/preparation.md). Zápis do plánu nespúšťa asistenta, inventúru ani skladový pohyb. |
 | Sklad `/stock`, karta `/products/card/:id` a pôvodné `/products/:sku` | Jedna responzívna karta zo skladu, faktúr, príjmu a histórie; dodávateľ, stock/FIFO, lokálne úpravy a publikovanie ceny do jedného či oboch e-shopov | [Karta](docs/stock-card.md), [editor](docs/product-editor.md); `/products` presmeruje na `/stock`. Uloženie v Hube je samostatné od odoslania do e-shopu. |
 | Väzby a zlučovanie kariet | Náhľad, potvrdenie, konflikty a obnova podľa UUID | [E-shopy](docs/product-links.md), [dodávatelia](docs/supplier-card-links.md), [konsolidácia](docs/product-consolidation.md). Ďalšie podporované zlúčenie nevyžaduje nový PR. |
 | Inventúra `/stocktakes` | Celý sklad alebo kontrola vybraných kariet či kategórie. Vyhľadanie a započítanie EAN, varianty a rodičia, denník a povinné poznámky k nálezom. Pokračovanie v počítaní, uloženie reportu alebo prijatie dvoma účtami so zálohou a obnovou FIFO | [Inventúra](docs/stocktakes.md). Referenčný stav zachytáva fyzický sklad pri začatí. |
@@ -112,7 +113,7 @@ Atomer náhľad rozlišuje zahrnutie do CSV od viditeľnosti, podporuje celý fi
 Migrácia 076 dopĺňa rozpracované nálezy bez karty, rozhodnutie po počítaní, dve osobné schválenia, zálohy a obnovu inventúry. Záloha a skladový zápis sú jedna transakcia.
 
 
-Repozitár obsahuje 79 SQL súborov (`001` až `079`). Upgrade runner vykoná 63 modulov. Atomer vykonáva spolu `038` až `045`, inventúra `073` až `076` a faktúry `060`, `077` a `079`. Migrácia `078` pridáva súkromné pracovné mená a verzie zoznamov pre ročnú kontrolu faktúr. API obraz obsahuje všetkých 75 upgrade SQL súborov.
+Repozitár obsahuje 80 SQL súborov (`001` až `080`). Upgrade runner vykoná 64 modulov. Atomer vykonáva spolu `038` až `045`, inventúra `073` až `076` a faktúry `060`, `077` a `079`. Migrácia `078` pridáva súkromné pracovné mená a verzie zoznamov pre ročnú kontrolu faktúr. Po nej nasleduje `080` s denníkom zmien plánu `preparation_revisions`. API obraz obsahuje všetkých 76 upgrade SQL súborov.
 
 Migrácia 067 pridáva nastavenia a audit prevzatých stavov z fakturačného skladu xTrek. Pri nasadení nevytvára pohyby ani nezapína profily.
 

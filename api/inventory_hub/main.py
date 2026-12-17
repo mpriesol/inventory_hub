@@ -301,6 +301,8 @@ if settings.USE_POSTGRES:
     app.include_router(stock_adjustments_router)
     from inventory_hub.routers.stocktakes import router as stocktakes_router
     app.include_router(stocktakes_router)
+    from inventory_hub.routers.preparation import router as preparation_router
+    app.include_router(preparation_router)
     from inventory_hub.routers.fifo_cost_sync import router as fifo_cost_sync_router
     app.include_router(fifo_cost_sync_router)
     from inventory_hub.routers.order_processing import router as order_processing_router

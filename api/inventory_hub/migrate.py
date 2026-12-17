@@ -79,6 +79,7 @@ MIGRATIONS = (
     "sales_replacement_migrate",         # 072; link reissued invoices to credited originals
     "stocktake_migrate",              # 073–076; physical counts, audit and acceptance
     "invoice_progress_migrate",       # 078; private supplier roster and year-to-date checklists
+    "preparation_migrate",            # 080; shared preparation schedule, no stock writes
 )
 
 

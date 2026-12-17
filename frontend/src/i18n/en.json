@@ -1,4 +1,286 @@
 {
+  "preparation": {
+    "nav": "Preparation",
+    "title": "Switching to Hub inventory",
+    "state": {
+      "assigned": "Assigned",
+      "running": "In progress",
+      "paused": "Paused",
+      "done": "Completed",
+      "waiting": "Waiting for earlier steps",
+      "review": "Work completed · awaiting review",
+      "ready": "Ready to start",
+      "conditional": "Additional condition"
+    },
+    "role": {
+      "Z": "You · brief",
+      "P": "You · work",
+      "C": "Codey",
+      "K": "You · review"
+    },
+    "group": {
+      "P": "Store preparation",
+      "H": "Hub changes and checks",
+      "T": "Joint trial",
+      "I": "Stocktake and reopening",
+      "S": "First live transactions",
+      "N": "Purchase prices",
+      "K": "Product card coverage",
+      "A": "Automated issues and shops"
+    },
+    "tabs": {
+      "inbox": "Briefs for Codey",
+      "jobs": "Tasks",
+      "schedule": "Three scenarios",
+      "time": "Estimates and actuals",
+      "how": "Tracking guide"
+    },
+    "filter": {
+      "all": "All",
+      "ready": "Ready",
+      "dev": "Development",
+      "assigned": "Assigned",
+      "active": "In progress or paused",
+      "review": "For review",
+      "waiting": "Waiting",
+      "done": "Completed"
+    },
+    "manualHelp": "Enter the step total. For team work, add each person’s time. Leave unknown time blank and enter zero explicitly.",
+    "minutes": "Minutes",
+    "seconds": "Seconds",
+    "note": "Note",
+    "save": "Save",
+    "cancel": "Cancel",
+    "submit": "Mark as assigned",
+    "complete": "Complete",
+    "pause": "Pause",
+    "resume": "Resume",
+    "start": "Start timer",
+    "correct": "Edit time or note",
+    "reopen": "Reopen",
+    "reopenHelp": "The step will return to work in progress. Recorded time will be kept.",
+    "finishAfter": "Complete this step after {{ids}}.",
+    "briefIntro": "Codey, please work on {{ids}} according to the plan at /priprava.",
+    "briefEnd": "Check the current state, implement the agreed changes and test them. Record progress, your time and results in Preparation. After deployment, tell me what to check. Leave stock and shops unchanged.",
+    "joint": "Joint brief for {{ids}}. Time is tracked under {{id}}.",
+    "briefTitle": "Brief",
+    "close": "Close",
+    "briefCosts": "Codey about {{codey}} · your review {{checks}}",
+    "copy": "Copy brief",
+    "copied": "Copied",
+    "manualCopy": "Select and copy the text manually.",
+    "briefHelp": "Send the text in chat. Mark as assigned saves the text and status to the shared journal. Joint time counts only once under the first task.",
+    "timeBrief": "Time the brief",
+    "checkSelection": "Status changed or another step already has its own time. Check the tasks individually.",
+    "loadError": "Could not load the plan. Check your connection and sign-in.",
+    "blocked": "Check dependent steps first. Pause active steps and reopen completed ones.",
+    "conflict": "Someone saved another change. Review the refreshed state before editing.",
+    "failed": "Unable to save. Check the details and task status.",
+    "uncertain": "Could not verify the result. Refresh and check the journal before making more changes.",
+    "refresh": "Refresh",
+    "loading": "Loading plan…",
+    "tech": "Codey",
+    "prepare": "Prepare brief",
+    "detail": "Details",
+    "first": "After",
+    "you": "You",
+    "goal": "Goal",
+    "print": "Print",
+    "planned": "Estimate",
+    "actual": "Actual",
+    "example": "Example",
+    "success": "How to check the result",
+    "ifWrong": "When to stop",
+    "module": "Open in Hub",
+    "unselect": "Remove from brief",
+    "select": "Add to brief",
+    "prepTime": "Your preparation",
+    "grouped": "With two joint briefs",
+    "devTime": "Codey before stocktake",
+    "includes": "Includes joint trial",
+    "countTime": "Your stocktake time",
+    "orders": "Includes orders and reopening",
+    "progress": "Completed before reopening",
+    "afterLaunch": "{{n}} more tasks after reopening",
+    "intro": "How to handle H tasks",
+    "give": "1. You send a brief",
+    "giveHelp": "Pick tasks and send the brief in chat. Testing comes later.",
+    "process": "2. Codey does the work",
+    "processHelp": "I’ll check what Hub supports, add missing features and test them. For H4 I’ll check the existing issue process first.",
+    "check": "3. You review the result",
+    "checkHelp": "Once I confirm readiness, try one example in the task details and record the result.",
+    "initial": "First brief",
+    "initialHelp": "These four tasks can be assigned together. Meanwhile the team can work on P1 to P3.",
+    "followup": "After the first changes",
+    "followupHelp": "Assign H3 after my work on H1 and H2. H5 needs my work on H1 and H4 first.",
+    "trial": "We’ll do the joint trial after store preparation and your review of H1 through H6.",
+    "costs": "After reopening",
+    "costsHelp": "Count units during stocktake. Missing purchase prices can be added later.",
+    "other": "Other briefs in the plan",
+    "allGroups": "All groups",
+    "search": "Find a task or code",
+    "openHelp": "Select a task to see its steps and record time.",
+    "collapse": "Collapse all",
+    "expand": "Expand all",
+    "reports": {
+      "schedule": {
+        "title": "How much time to allow",
+        "intro": "With two combined requests, allow {{prep}} of team preparation and {{inventory}} for the stocktake, including reopening the shop.",
+        "scenarios": "Three scenarios based on team availability",
+        "columns": [
+          "Scenario",
+          "Daily preparation time",
+          "Daily stocktake time",
+          "Preparation days",
+          "Stocktake days",
+          "Days until reopening"
+        ],
+        "cases": [
+          "Conservative",
+          "Mid-range",
+          "Optimistic"
+        ],
+        "days": "Preparation and the stocktake each round up to full working days. Reopening the shop is the last step. Delays with access, development, deployment or testing may push back the date.",
+        "oneDay": "Can the stocktake fit into one day?",
+        "limit": "With 25 person-hours, {{high}} are available for counting. With 20 person-hours, {{low}} are available. Allow {{other}} for starting the stocktake, matching unknown items and closing the count. Counting alone should take {{scan}}, so even the optimistic plan allows a second day.",
+        "sequence": "Order of work without fixed dates",
+        "steps": [
+          "Step",
+          "Your tasks",
+          "Your time",
+          "Codey’s tasks",
+          "Codey’s time"
+        ],
+        "stepNames": [
+          "1 · First request",
+          "2 · After the initial changes",
+          "3 · Before starting",
+          "4 · During the count",
+          "5 · Before reopening",
+          "Total until reopening"
+        ],
+        "team": [
+          "Request H1, H2, H4 and H6 together. Split P1 through P3 among the team.",
+          "Check H1, H2, H4 and H6 for 15 minutes each. Request H3 and H5 together.",
+          "Check H3 and H5. Allow 30 minutes per person for the two-person T1 trial.",
+          "Pause stock movements in I1. I2 and I3 can run together. Send I4 findings as you count.",
+          "I5 through I9 cover discrepancies, review, approval, pending orders and reopening the shop.",
+          "Two combined requests"
+        ],
+        "codey": [
+          "Prepare sections, item identification and opening balances. Verify safe stock issues.",
+          "Add findings batches after deploying H1 and H2. Add reservations after H1 and H4.",
+          "Prepare the trial and check the result.",
+          "Verify the start and process the first batch of findings.",
+          "Check the result, zero balances, reservations and readiness to reopen.",
+          "Estimated active work"
+        ],
+        "capacity": "Three people working 4 h 30 min each provide 13 h 30 min of work. Over two days that is 27 h. Some steps must run in order, so leave time for double approval and pending orders.",
+        "gates": "Steps that must run in order",
+        "conditions": [
+          "After the technical work on H1 and H2, request H3 for batches of findings.",
+          "After the technical work on H1 and H4, request H5 for reserved items.",
+          "Run trial T1 after P1 through P3 and checks H1 through H6. Then start the stocktake in I1.",
+          "Once I2 and I3 are complete and I4 findings are processed, confirm the result in I5 through I7. Then process pending orders in I8 and reopen the shop in I9."
+        ],
+        "exception": "Pause stock issues during counting. For an unavoidable issue, record whether the item had already been counted. Confirm the remaining physical quantity before approval to avoid deducting it twice."
+      },
+      "time": {
+        "title": "Original estimates and actual time",
+        "scope": "The difference equals actual time minus the original estimate. Comparisons include completed steps with known time only. A dash indicates missing data. A confirmed zero counts as 0 min.",
+        "breakdown": "Your time by activity",
+        "columns": [
+          "Stage",
+          "Request",
+          "Team tasks",
+          "Checks",
+          "Team total",
+          "Codey"
+        ],
+        "groups": [
+          "Before counting",
+          "Stocktake and reopening",
+          "Total until reopening",
+          "First receipts and issues",
+          "Costs and first batch",
+          "Product records and first batch",
+          "Automation and tests",
+          "After reopening"
+        ],
+        "batch": "The original estimate includes six 15-minute requests. Two combined requests save 1 h, bringing preparation to 5 h and total team work before reopening to 32 h. Codey’s time is separate.",
+        "later": "Estimates after reopening cover the listed tasks and first batches. The full catalog, all invoices and possible extra development for xTrek still need scoping.",
+        "team": "You and your team · person-hours",
+        "codey": "Codey · active work",
+        "compare": [
+          "Stage",
+          "Original estimate",
+          "Completed steps",
+          "With known time",
+          "Comparable estimate",
+          "Actual",
+          "Difference"
+        ],
+        "journal": "Step history",
+        "journalColumns": [
+          "Bratislava time",
+          "Task",
+          "Step",
+          "Action",
+          "Resulting status",
+          "Recorded step time",
+          "Recorded by",
+          "Note"
+        ],
+        "empty": "No steps have been recorded in the Hub yet.",
+        "history": "Newest entries appear first. Each row shows the total recorded for the step at that point. Do not add these times together.",
+        "details": "Per-task comparison",
+        "taskColumns": [
+          "Task",
+          "Team estimate",
+          "Team actual",
+          "Difference",
+          "Codey estimate",
+          "Codey actual",
+          "Difference"
+        ],
+        "partial": "* Only some steps have a known time. The difference covers those same completed steps.",
+        "actions": {
+          "assign": "Assigned",
+          "start": "Started",
+          "pause": "Paused",
+          "complete": "Completed",
+          "reopen": "Reopened",
+          "correct": "Corrected"
+        }
+      },
+      "how": {
+        "title": "Tracking tasks",
+        "sections": [
+          [
+            "1. Choose a task",
+            "Prepare a request in the Codey tab. H1, H2, H3, H5, H6, N1 and N2 involve feature development. H4 checks existing stock issues. Test only after you receive confirmation that the change is ready.",
+            "Open a task title to see its steps. A prerequisite code opens its details. H3 and H5 can start once the technical parts of the listed tasks are complete."
+          ],
+          [
+            "2. Record your request and send the message",
+            "Time your request in Hub or enter the duration manually. Hub cannot see when you start typing in a chat. Send the message to Codey in the chat. Logging a request does not send a message or start development.",
+            "Record the time for a combined request once. If H1 and H2 took 15 minutes together, you can enter 15 minutes on the first request and 0 on the second. Both retain their original estimates."
+          ],
+          [
+            "3. Track progress",
+            "Assigned means the step is awaiting work. Start the timer when work begins and pause it during breaks to exclude waiting time. Save the outcome on completion. Signed-in team members share the same records.",
+            "For technical changes, include test results and deployment checks in the note. Review the change after technical completion. If a check fails, describe the issue and leave the check open."
+          ],
+          [
+            "4. Compare time",
+            "Add the time of everyone who worked on a task. For P2, two people working 20 minutes each spent 40 minutes. Compared with the 45-minute estimate, that saves 5 minutes.",
+            "When correcting time, enter the new total for the step. The history retains the earlier value. Leave unknown time blank."
+          ]
+        ],
+        "guard": "Updating a task does not change stock. Bulk writes, the start of stock tracking and automatic transfers need separate approval."
+      }
+    }
+  },
   "readiness": {
     "link": "Readiness",
     "title": "Supplier readiness",

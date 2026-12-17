@@ -43,11 +43,15 @@ class SecurityCheckTests(unittest.TestCase):
     def test_read_only_probe_requires_both_authentication_and_private_file_denial(self):
         result, calls = self.run_probe()
         self.assertTrue(result)
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 8)
+        self.assertIn(('/api/priprava', False), calls)
+        self.assertIn(('/api/priprava', True), calls)
 
     def test_public_exposure_degraded_health_or_failed_authentication_fails_deployment(self):
         for override in ({('/api/stock/summary', False): 200},
                          {('/api/ai-content/status', True): 401},
+                         {('/api/priprava', False): 200},
+                         {('/api/priprava', True): 500},
                          {('/data/shops/biketrek/config.json', True): 200}):
             self.assertFalse(self.run_probe(override)[0])
         self.assertFalse(self.run_probe(health='degraded')[0])

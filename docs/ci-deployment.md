@@ -174,6 +174,7 @@ After successful migrations, deployment recreates `api`, `frontend-build` and
 [`inventory_hub.security_check`](../api/inventory_hub/security_check.py) runs
 inside the API container against public HTTPS. It checks healthy PostgreSQL via
 `/api/health`, anonymous HTTP 401 for stock and configuration paths,
+HTTP 401 without authentication and 200 with it for `/api/priprava`,
 authenticated HTTP 200 for `/api/ai-content/status`, and HTTP 404 for raw
 configuration even after authentication. It uses the configured token inside
 the container, never in command arguments or logs, and rejects redirects.

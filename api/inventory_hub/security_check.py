@@ -26,6 +26,8 @@ def check(base_url: str, timeout: int = 12) -> bool:
     probes = (
         ('/api/health', False, 200),
         ('/api/stock/summary', False, 401),
+        ('/api/priprava', False, 401),
+        ('/api/priprava', True, 200),
         ('/api/shops/biketrek/config', False, 401),
         ('/data/shops/biketrek/config.json', False, 401),
         ('/api/ai-content/status', True, 200),
