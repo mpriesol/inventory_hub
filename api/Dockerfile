@@ -102,6 +102,7 @@ COPY infra/db-init/079_invoice_payment_method.sql /app/inventory_hub/migrations/
 COPY infra/db-init/080_preparation.sql /app/inventory_hub/migrations/080_preparation.sql
 COPY infra/db-init/081_stocktake_sections.sql /app/inventory_hub/migrations/081_stocktake_sections.sql
 COPY infra/db-init/082_stocktake_findings.sql /app/inventory_hub/migrations/082_stocktake_findings.sql
+COPY infra/db-init/083_stocktake_batches.sql /app/inventory_hub/migrations/083_stocktake_batches.sql
 COPY api/pl_pdf_invoice_extractor.py /app/pl_pdf_invoice_extractor.py
 
 EXPOSE 8000

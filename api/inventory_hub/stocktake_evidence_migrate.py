@@ -11,12 +11,13 @@ def main():
                           user=settings.DB_USER, password=settings.DB_PASSWORD) as connection:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_xact_lock(691432181)")
-            for name in ("081_stocktake_sections.sql", "082_stocktake_findings.sql"):
+            for name in ("081_stocktake_sections.sql", "082_stocktake_findings.sql",
+                         "083_stocktake_batches.sql"):
                 sql = Path(__file__).with_name("migrations") / name
                 if not sql.exists():
                     sql = Path(__file__).resolve().parents[2] / "infra" / "db-init" / name
                 cursor.execute(sql.read_text(encoding="utf-8"))
-    print("Stocktake migrations 081–082 ready")
+    print("Stocktake migrations 081–083 ready")
 
 
 if __name__ == "__main__":

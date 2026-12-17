@@ -27,7 +27,7 @@ class StocktakeTests(unittest.IsolatedAsyncioTestCase):
         async with self.engine.begin() as conn:
             raw = await conn.get_raw_connection()
             for name in ('004_shop_product_content.sql','017_stock_adjustments.sql','020_user_sessions.sql','055_atomer_availability.sql','073_stocktakes.sql','074_stocktake_scopes.sql','075_stocktake_review.sql','076_stocktake_recovery.sql',
-                         '081_stocktake_sections.sql','082_stocktake_findings.sql'):
+                         '081_stocktake_sections.sql','082_stocktake_findings.sql','083_stocktake_batches.sql'):
                 await raw.driver_connection.execute((Path(__file__).resolve().parents[2] / 'infra/db-init' / name).read_text())
         async with self.sessions() as db:
             await ProductIdentifierService(db).add_identifier(self.product_id,'5901234123457')

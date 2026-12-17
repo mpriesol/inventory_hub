@@ -184,8 +184,10 @@
         "role": "K",
         "min": 15,
         "items": [
-          "V skúške podľa môjho návodu stiahnite prvých 10 prípadov a potom zvyšné dva. Porovnajte čísla v súboroch.",
-          "Načítajte pripravený skúšobný výsledok dvakrát. Porovnajte množstvá a otvorte jeden vyriešený aj jeden sporný nález. Reálne súbory budeme riešiť až v I4."
+          "V Inventúre zvoľte Iba preveriť stav a Vybrané položky. Označte jednu kartu s jednotkou ks a kliknite na Vyskúšať 12 nálezov. Vytvorí sa samostatná skúška bez zápisu do skladu.",
+          "V časti Nálezy na dohľadanie stiahnite najprv 10 nálezov a potom zvyšné 2. Čísla nálezov sa v súboroch nesmú opakovať.",
+          "Pri dávke 1 stiahnite skúšobný výsledok. Načítajte ho cez Načítať výsledok (JSON), skontrolujte náhľad a potvrďte. Potom načítajte ten istý výsledok znova.",
+          "Otvorte vyriešený nález s 5 ks na vybranej karte a jeden s otázkou. V sekciách má zostať 10 a 6 ks, spolu 16. Ukončite počítanie a uložte výsledky bez zmeny skladu. Skúšobné súbory mi posielať netreba."
         ]
       }
     ],

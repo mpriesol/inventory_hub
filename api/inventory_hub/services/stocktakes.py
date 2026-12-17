@@ -88,7 +88,7 @@ class Decision(Command):
 
 
 HEADER = """SELECT s.id,s.warehouse_id,w.name AS warehouse,w.code AS warehouse_code,s.started_at,s.closed_at,
-            s.report_saved_at,s.report_saved_by,s.revision,s.scope,
+            s.report_saved_at,s.report_saved_by,s.revision,s.scope,s.practice,
             (SELECT a.accepted_at FROM stocktake_acceptances a WHERE a.stocktake_id=s.id AND a.accepted_at IS NOT NULL) AS accepted_at
             FROM stocktakes s JOIN warehouses w ON w.id=s.warehouse_id"""
 LINE = """SELECT line_key AS key,product_id,sku,name,brand,category,unit,ean,size_label,colour,note,
@@ -101,7 +101,8 @@ LINE = """SELECT line_key AS key,product_id,sku,name,brand,category,unit,ean,siz
                        sum(quantity) AS assigned
                   FROM stocktake_section_counts WHERE stocktake_id=:id AND quantity>0
                  GROUP BY stocktake_id,line_key
-            ) locations USING(stocktake_id,line_key)"""
+            ) locations USING(stocktake_id,line_key)
+            WHERE resolved_key IS NULL"""
 FAMILY = """ FROM stocktake_catalog_cards c JOIN products owner ON owner.id=c.product_id
              LEFT JOIN product_groups family ON family.id=owner.group_id """
 WAREHOUSE = """
@@ -168,25 +169,32 @@ async def detail(db, identifier):
     head = await one(db, HEADER + ' WHERE s.id=:id FOR SHARE OF s', id=identifier)
     if not head:
         fail('missing', 404)
-    result = await db.execute(text(LINE + """ WHERE stocktake_id=:id
+    result = await db.execute(text(LINE + """ AND stocktake_id=:id
             ORDER BY name NULLS LAST,sku NULLS LAST,line_key"""), {'id': identifier})
-    last_key = await db.scalar(text("""SELECT line_key FROM stocktake_events
-        WHERE stocktake_id=:id AND payload->>'action'='scan' ORDER BY event_no DESC NULLS LAST,created_at DESC LIMIT 1"""), {'id': identifier})
+    last_key = await db.scalar(text("""SELECT coalesce(l.resolved_key,e.line_key) FROM stocktake_events e
+        LEFT JOIN stocktake_lines l USING(stocktake_id,line_key)
+        WHERE e.stocktake_id=:id AND e.payload->>'action'='scan'
+        ORDER BY e.event_no DESC NULLS LAST,e.created_at DESC LIMIT 1"""), {'id': identifier})
     return {**head, 'lines': result.mappings().all(), 'last_scan_key': last_key,
             'sections': await sections.overview(db, identifier),
             'pending_finds': await pending_finds(db, identifier)}
 
 
-async def create(db, body, actor):
+async def create(db, body, actor, *, practice=False):
     scope = body.scope
+    if practice and not scope.report_only:
+        fail('batch_practice')
     params = {'id': body.request_id, 'wh': body.warehouse_id}
-    inserted = await one(db, """INSERT INTO stocktakes(id,warehouse_id,started_by,scope)
-        SELECT :id,id,:actor,CAST(:scope AS jsonb) FROM warehouses WHERE id=:wh AND is_active
-        ON CONFLICT (id) DO NOTHING RETURNING id""", **params, actor=actor, scope=scope.model_dump_json(exclude_none=True))
+    inserted = await one(db, """INSERT INTO stocktakes(id,warehouse_id,started_by,scope,practice)
+        SELECT :id,id,:actor,CAST(:scope AS jsonb),:practice FROM warehouses WHERE id=:wh AND is_active
+        ON CONFLICT (id) DO NOTHING RETURNING id""", **params, actor=actor, practice=practice,
+        scope=scope.model_dump_json(exclude_none=True))
     if not inserted:
-        original = await one(db, 'SELECT warehouse_id,started_by,scope FROM stocktakes WHERE id=:id', id=body.request_id)
+        original = await one(db, 'SELECT warehouse_id,started_by,scope,practice FROM stocktakes WHERE id=:id', id=body.request_id)
         if not original:
             fail('warehouse', 422)
+        if original['practice'] != practice:
+            fail('batch_practice')
         if (original['warehouse_id'], original['started_by'], original['scope']) != (body.warehouse_id, actor, scope.model_dump(exclude_none=True)):
             fail('request_conflict')
         return await detail(db, body.request_id)
@@ -212,6 +220,19 @@ async def create(db, body, actor):
     return await detail(db, body.request_id)
 
 
+async def add_unexpected_card(db, identifier, product_id, ean, quantity):
+    # Late arrivals in a full count have no confirmed opening snapshot.
+    # Scans and explicit finding links use the same frozen card metadata.
+    created = await one(db, """INSERT INTO stocktake_lines
+        (stocktake_id,line_key,product_id,sku,name,brand,category,unit,ean,family_key,search_codes,family_name,family_code,counted,version)
+        SELECT :id,:key,c.product_id,c.sku,c.name,c.brand,c.category,c.unit,:ean,c.family_key,c.search_codes,
+               family.name,family.code,:qty,1"""
+        + FAMILY + " WHERE c.product_id=:pid AND c.is_active RETURNING line_key",
+        id=identifier, key=f'p:{product_id}', ean=ean, pid=product_id, qty=quantity)
+    if not created:
+        fail('changed')
+
+
 async def scan(db, identifier, body, scope_kind, event_no):
     code = body.code
     if not code:
@@ -219,11 +240,14 @@ async def scan(db, identifier, body, scope_kind, event_no):
             fail('find_code', 422)
         return await findings.add_find(db, identifier, body, event_no, 'no_code')
     # Preserve the first unresolved identity even when a card is added mid-count.
-    existing = await one(db, """SELECT find_kind,find_no,expected_reference,unit,counted FROM stocktake_lines
+    existing = await one(db, """SELECT find_kind,find_no,expected_reference,unit,counted,resolved_key FROM stocktake_lines
         WHERE stocktake_id=:id AND line_key=:key""", id=identifier, key='e:' + code)
-    ambiguous = body.ambiguous or (existing and existing['find_kind'] == 'ambiguous')
+    # Linking one physical finding is never an EAN assignment. Ask the live
+    # resolver again, retaining the old e: key exclusively for the journal.
+    unresolved = existing and not existing['resolved_key']
+    ambiguous = body.ambiguous or (unresolved and existing['find_kind'] == 'ambiguous')
     product = None
-    if not existing and not ambiguous and verified_barcodes((code,)):
+    if not unresolved and not ambiguous and verified_barcodes((code,)):
         identity = RemoteIdentity(0, barcodes=(code,))
         index = await load_identity_index(db, 0, [identity], local=True)
         resolution = index.resolve(identity)
@@ -248,19 +272,13 @@ async def scan(db, identifier, body, scope_kind, event_no):
         return key, updated['previous_count']
     if scope_kind != 'full':
         fail('outside_scope', 422)
-    created = await one(db, """INSERT INTO stocktake_lines
-        (stocktake_id,line_key,product_id,sku,name,brand,category,unit,ean,family_key,search_codes,family_name,family_code,counted,version)
-        SELECT :id,:key,c.product_id,c.sku,c.name,c.brand,c.category,c.unit,:ean,c.family_key,c.search_codes,family.name,family.code,1,1"""
-        + FAMILY + " WHERE c.product_id=:pid RETURNING line_key",
-        id=identifier, key=key, ean=code, pid=product.id)
-    if not created:
-        fail('changed')
+    await add_unexpected_card(db, identifier, product.id, code, 1)
     return key, None
 
 
 async def edit(db, identifier, body):
     # A transfer and an absolute edit both require the current line version.
-    line = await one(db, LINE + ' WHERE stocktake_id=:id AND line_key=:key', id=identifier, key=body.key)
+    line = await one(db, LINE + ' AND stocktake_id=:id AND line_key=:key', id=identifier, key=body.key)
     if not line or line['version'] != body.version:
         fail('changed')
     if line['unit'] != 'm' and body.quantity != body.quantity.to_integral_value():
@@ -312,14 +330,16 @@ async def expected_note(db, identifier, body):
         resolution = index.resolve(identity)
         if resolution.product_id or resolution.candidate_product_ids:
             fail('use_card', 422)
-    previous = await one(db, """SELECT counted,expected_reference FROM stocktake_lines
+    previous = await one(db, """SELECT counted,expected_reference,resolved_key FROM stocktake_lines
         WHERE stocktake_id=:id AND line_key=:key""",id=identifier,key=key)
+    if previous and previous['resolved_key']:
+        fail('find_resolved')
     if previous and previous['expected_reference']:
         fail('reference_exists')
     # ExpectedNote is in pieces. Never arbitrarily pick one of several
     # variants with this print, or compare pieces with metres/pairs/packs.
     if previous and await db.scalar(text("""SELECT 1 FROM stocktake_lines l
-        WHERE l.stocktake_id=:id AND l.product_id IS NULL AND l.ean=:ean AND
+        WHERE l.stocktake_id=:id AND l.product_id IS NULL AND l.resolved_key IS NULL AND l.ean=:ean AND
             (l.line_key<>:key OR l.find_kind='ambiguous' OR l.unit<>'pcs' OR EXISTS (
                 SELECT 1 FROM stocktake_pending_finds f WHERE f.stocktake_id=l.stocktake_id
                 AND f.line_key=l.line_key AND f.resolved_at IS NULL)) LIMIT 1"""),
@@ -338,7 +358,9 @@ async def apply(db, identifier, body, actor):
     if not head:
         fail('missing', 404)
     payload = body.model_dump(mode='json', exclude_unset=True)
-    prior = await one(db, 'SELECT payload,line_key FROM stocktake_events WHERE stocktake_id=:id AND request_id=:rid',
+    prior = await one(db, """SELECT e.payload,coalesce(l.resolved_key,e.line_key) AS line_key
+                      FROM stocktake_events e LEFT JOIN stocktake_lines l USING(stocktake_id,line_key)
+                      WHERE e.stocktake_id=:id AND e.request_id=:rid""",
                       id=identifier, rid=body.request_id)
     key = before = None
     if prior:
@@ -401,7 +423,7 @@ async def apply(db, identifier, body, actor):
                 (SELECT counted FROM stocktake_lines WHERE stocktake_id=:id AND line_key=:key))"""),
             {'id':identifier,'rid':body.request_id,'payload':json.dumps(payload),'actor':actor,'key':key,
              'seq':head['revision']+1,'before':before})
-    line = await one(db, LINE + ' WHERE stocktake_id=:id AND line_key=:key', id=identifier, key=key) if key else None
+    line = await one(db, LINE + ' AND stocktake_id=:id AND line_key=:key', id=identifier, key=key) if key else None
     return {'revision':head['revision'] + (0 if prior else 1), 'replayed':bool(prior), 'line':line,
             'sections':await sections.overview(db,identifier),
             'pending_finds':await pending_finds(db,identifier)}
@@ -413,6 +435,7 @@ async def journal(db, identifier, before, limit):
     sql = """SELECT e.event_no,e.created_at,coalesce(nullif(u.display_name,''),u.username,e.actor) AS actor,e.payload->>'action' AS action,
              e.payload->>'code' AS scanned_code,e.payload->>'reference' AS expected_reference,
              e.payload->>'note' AS note,l.find_no,l.find_kind,
+             e.payload->>'sku' AS linked_sku,e.payload->>'question' AS question,
              s.name AS section_name,src.name AS from_section_name,dst.name AS to_section_name,
              CASE WHEN e.payload->>'action'='move_section' THEN e.payload->>'quantity' END AS moved_quantity,
              CASE WHEN e.payload->>'action'='expected' THEN e.payload->>'quantity' END AS documented_quantity,e.line_key,l.sku,l.name,l.ean,l.unit,

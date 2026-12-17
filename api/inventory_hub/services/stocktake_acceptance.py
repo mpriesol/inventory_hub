@@ -84,7 +84,7 @@ async def guard_unseen(db, identifier, include_unseen):
     # A positive find may be a missing variant of an otherwise unseen card.
     # Describing it does not identify it. Keep explicit physical counts usable.
     if include_unseen and await db.scalar(text("""SELECT 1 FROM stocktake_lines
-        WHERE stocktake_id=:id AND product_id IS NULL AND counted>0 LIMIT 1"""), {'id': identifier}):
+        WHERE stocktake_id=:id AND product_id IS NULL AND resolved_key IS NULL AND counted>0 LIMIT 1"""), {'id': identifier}):
         fail('unresolved_finds')
 
 
@@ -110,7 +110,7 @@ async def review(db, identifier, body, actor):
         CASE WHEN t.product_id IS NOT NULL THEN coalesce(b.qty_on_hand,0)::text END AS current_quantity
         FROM stocktake_lines l LEFT JOIN stock_tracking t ON t.product_id=l.product_id AND t.warehouse_id=:wh
         LEFT JOIN stock_balances b ON b.product_id=l.product_id AND b.warehouse_id=:wh
-        WHERE l.stocktake_id=:id ORDER BY l.product_id NULLS LAST,l.line_key"""),
+        WHERE l.stocktake_id=:id AND l.resolved_key IS NULL ORDER BY l.product_id NULLS LAST,l.line_key"""),
         {'wh':head['warehouse_id'],'id':identifier})).mappings().all()
     plan = {'changes':[], 'exceptions':[], 'unchanged':0}
     at = fifo.now()

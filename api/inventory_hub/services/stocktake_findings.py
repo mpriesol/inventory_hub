@@ -28,6 +28,9 @@ async def add_find(db, identifier, body, event_no, kind, existing=None):
     # The first unknown EAN can still match documented evidence. Further
     # findings, even with the same code, must not inherit another size's note.
     key = 'e:' + body.code if body.code else None
+    if existing and existing['resolved_key']:
+        # A previous link classified one physical finding, never this scan.
+        key = existing = None
     if existing:
         merge_legacy = (not body.separate_find and kind == 'unknown'
                         and existing['unit'] == 'pcs' and not body.section_id)
@@ -58,7 +61,7 @@ _PENDING = """SELECT f.scan_id,f.line_key AS key,f.actor,l.ean,l.find_no,l.find_
 _UNRESOLVED = """
     FROM stocktake_pending_finds f JOIN stocktake_lines l USING(stocktake_id,line_key)
     LEFT JOIN stocktake_events e ON e.stocktake_id=f.stocktake_id AND e.request_id=f.scan_id
-    WHERE f.stocktake_id=:id AND f.resolved_at IS NULL"""
+    WHERE f.stocktake_id=:id AND f.resolved_at IS NULL AND l.resolved_key IS NULL"""
 
 
 async def pending_finds(db, identifier):

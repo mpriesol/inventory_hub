@@ -58,6 +58,7 @@ global.fetch = async (path, init={}) => {
     return reply({items:[card],has_more:false,coverage:{total:9,confirmed:7,positive:4,zero:3,unconfirmed:2}});
   }
   if(path.startsWith('/api/stocktakes/categories?')) return reply(['Equipment']);
+  if(path.endsWith('/findings'))return reply({ready:0,cases:[],batches:[]});
   if(path.endsWith('/acceptance'))return reply(null);
   if(path.includes('/journal?'))return reply({items:[{event_no:1,created_at:header.started_at,actor:'Test',action:'scan',scanned_code:'96385074',line_key:'A',sku:'SKU-A',name:'Ľahká bunda',unit:'pcs',before_count:null,after_count:'1'}],has_more:false});
   if(path.endsWith('/events')) {
@@ -202,6 +203,7 @@ async function change(el,value) {
     const reply=body=>({ok:true,status:200,json:async()=>structuredClone(body)});
     if(path==='/api/product-editor/options') return reply({warehouses:[{id:1,name:'Sklad',code:'wh',is_default:true}]});
     if(path==='/api/stocktakes')return reply([header]);
+    if(path.endsWith('/findings'))return reply({ready:0,cases:[],batches:[]});
     if(path.endsWith('/'+header.id))return reply(counted);
     if(path.includes('/journal?'))return reply({items:[{event_no:9,created_at:header.started_at,actor:'Tester',action:'move_section',
       from_section_name:'Predajňa',to_section_name:'Sklad',moved_quantity:'1',unit:'pcs',name:'Jacket'}],has_more:false});
@@ -324,5 +326,148 @@ async function change(el,value) {
   assert.equal(el('.st-station .st-check input').checked,false);
   assert.equal(jacket.counted,'5','Ambiguous find did not silently count the mapped card');
   await act(async()=>current.unmount());
-  console.log('Stocktake families, units, read-only search, scan recovery, last card, refresh, close, scoped setup, explicit zero, section transfers and find recovery passed.');
+  await testFindingBatches({page,click,el});
+  console.log('Stocktake families, units, read-only search, scan recovery, last card, refresh, close, scoped setup, explicit zero, section transfers, find recovery and 10+2 batch returns passed.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
+
+// A report-only practice count. The first file comes back with a card, questions and an outdated find.
+async function testFindingBatches({page,click,el}) {
+  window.history.replaceState(null,'','/stocktakes');
+  let path,base;
+  const items=Array.from({length:12},(_,i)=>({find_no:2*i+2,version:1,updated_at:header.started_at,find_kind:'no_code',
+    ean:null,name:'Nález '+(i+1),brand:null,category:null,mpn:null,size_label:null,colour:null,note:'Test '+i,
+    quantity:'1',unit:'pcs',sections:[{name:null,quantity:'1'}]}));
+  const card={...rows[0],counted:null};
+  const practice={...header,practice:true,scope:{kind:'items',product_ids:[card.product_id],report_only:true},
+    warehouse_code:'wh',pending_finds:[],last_scan_key:null,sections:[],lines:[card,...items.map(x=>({
+      ...line('find-'+x.find_no,null,x.quantity,null,null),...x,sku:null}))]};
+  const batches=[], practiceStarts=[], previews=[], confirms=[], downloads=[], filesById=new Map();
+  const cases=items.map(x=>({...x,status:'ready',batch_id:null,sku:null,question:null,product_id:null}));
+  const queued=()=>cases.filter(c=>c.status==='ready'||c.status==='changed');
+  const reply=body=>({ok:true,status:200,json:async()=>structuredClone(body)});
+  const firstResults=items.slice(0,10).map((x,i)=>({find_no:x.find_no,version:x.version,
+    sku:i ? null : card.sku,question:i ? 'Overte štítok '+x.find_no : null}));
+  let applied=false;
+  global.fetch=async (url,init={})=>{
+    if(url==='/api/product-editor/options')return reply({warehouses:[{id:1,name:'Sklad',code:'wh',is_default:true}]});
+    if(url==='/api/stocktakes')return reply([]);
+    if(url.startsWith('/api/stocktakes/preview?'))return reply({items:[card],has_more:false});
+    const body=init.body && JSON.parse(init.body);
+    if(url==='/api/stocktakes/findings/practice'){
+      practiceStarts.push(body);
+      practice.id=body.request_id;
+      path='/api/stocktakes/'+practice.id;
+      base=path+'/findings';
+      if(practiceStarts.length===1)throw new Error('Dropped practice response');
+      return reply(practice);
+    }
+    if(url===path)return reply(practice);
+    if(url===base)return reply({ready:queued().length,cases,batches});
+    if(url===base+'/export'){
+      if(filesById.has(body.request_id))return reply(filesById.get(body.request_id));
+      const group=queued().slice(0,10);
+      const batch={batch_id:body.request_id,number:batches.length+1,created_at:header.started_at,count:group.length,returned:false};
+      batches.push(batch);
+      for(const row of group)Object.assign(row,{status:'sent',batch_id:batch.batch_id});
+      filesById.set(body.request_id,{format:'hub-stocktake-v1',stocktake_id:practice.id,batch_id:batch.batch_id,number:batch.number,
+        items:group.map(x=>items.find(item=>item.find_no===x.find_no)),results:group.map(({find_no,version})=>({find_no,version,sku:null,question:null}))});
+      if(batch.number===1)throw new Error('Dropped export response');
+      return reply(filesById.get(body.request_id));
+    }
+    if(url===base+'/'+batches[0]?.batch_id+'/sample'){
+      return reply({...filesById.get(batches[0].batch_id),results:firstResults});
+    }
+    if(url===base+'/preview'||url===base+'/confirm'){
+      const preview=url.endsWith('/preview');
+      (preview?previews:confirms).push(body);
+      const replayed=applied;
+      if(!preview && confirms.length===1){
+        Object.assign(cases[1],{version:2,status:'changed'});
+        return {ok:false,status:409,json:async()=>({detail:{code:'stocktake_batch_changed'}})};
+      }
+      const results=firstResults.map((r,i)=>({...items[i],...r,card:i?null:card,
+        ...(cases[i].version!==r.version?{status:'changed',question:null}:{status:i?'question':'resolved'})}));
+      if(!preview && !applied){
+        applied=true;batches[0].returned=true;
+        results.forEach((result,i)=>{if(result.status!=='changed')Object.assign(cases[i],result);});
+        cases[0].product_id=card.product_id;
+        practice.lines.splice(1,1);card.counted='1';practice.revision++;
+      }
+      return reply({number:1,items:results,preview_hash:(cases[1].version===1?'a':'b').repeat(64),applied,replayed});
+    }
+    throw new Error('Unexpected request: '+url);
+  };
+  const {createObjectURL,revokeObjectURL}=URL, anchorClick=window.HTMLAnchorElement.prototype.click;
+  URL.createObjectURL=blob=>{downloads.push(blob);return 'blob:practice';};
+  URL.revokeObjectURL=()=>{};
+  window.HTMLAnchorElement.prototype.click=()=>{};
+  const root=await page();
+  try {
+    assert(!el('.st-practice')||el('.st-practice').disabled);
+    await click(el('.st-choice input'));
+    await click(el('.st-intent button:last-child'));
+    assert(!el('.st-practice'),'A stock-adjusting count cannot host practice items');
+    await click(el('.st-intent button:first-child'));
+    window.confirm=()=>false;
+    await click(el('.st-practice'));
+    assert.equal(practiceStarts.length,0,'Cancelled practice creates no report');
+    window.confirm=()=>true;
+    await click(el('.st-practice'));
+    assert.equal(practiceStarts.length,1);
+    assert.equal(practiceStarts[0].product_id,card.product_id);
+    assert.equal(practiceStarts[0].warehouse_id,1);
+    assert(practiceStarts[0].request_id);
+    await click(el('.st-practice'));
+    assert.deepEqual(practiceStarts[1],practiceStarts[0],'Retry reuses the same practice count');
+    assert(el('.st-batches').open && el('.st-batch-ready'));
+    await click(el('.st-batch-export'));
+    assert.equal(downloads.length,0);
+    assert.equal(sessionStorage.getItem('hub-stocktake-export:1:'+practice.id),batches[0].batch_id);
+    await click(el('.st-batch-export'));
+    assert.equal(sessionStorage.getItem('hub-stocktake-export:1:'+practice.id),null);
+    assert(!el('.st-batch-ready'));
+    await click(el('.st-batch-export'));
+    assert(el('.st-batch-export').disabled);
+    const files=await Promise.all(downloads.map(async blob=>JSON.parse(await blob.text())));
+    assert.deepEqual(files.map(f=>f.items.length),[10,2]);
+    assert.deepEqual(files.flatMap(f=>f.items.map(x=>x.find_no)),items.map(x=>x.find_no));
+    assert(files[0].batch_id && files[1].batch_id && files[0].batch_id!==files[1].batch_id);
+    await click(el('.st-batch-sample'));
+    const file=JSON.parse(await downloads[2].text());
+    assert.deepEqual(file,{...files[0],results:firstResults});
+    const upload=async(value=file)=>{
+      const input=el('.st-batches input[type=file]');
+      const source=new File([JSON.stringify(value)],'odpoved.json',{type:'application/json'});
+      Object.defineProperty(input,'files',{value:[source],configurable:true});
+      await act(async()=>{input.dispatchEvent(new window.Event('change',{bubbles:true}));await tick();});
+    };
+    await upload({...file,stocktake_id:header.id});
+    assert.equal(previews.length,0,'A file from another count cannot enter review');
+    assert(el('.st-batches [role=alert]'));
+    await upload();
+    assert.deepEqual(previews[0].file,file);
+    assert.equal(confirms.length,0,'Uploading a result only requests a preview');
+    assert(el('.st-batch-preview [data-status=resolved]').textContent.includes(card.sku));
+    assert(el('.st-batch-preview [data-status=question]').textContent.includes('Overte štítok'));
+    await click(el('.st-batch-confirm'));
+    assert.equal(confirms[0].preview_hash,'a'.repeat(64));
+    assert(!el('.st-batch-confirm'),'A stale preview cannot be confirmed again');
+    assert(!applied);
+    await upload();
+    assert(el('.st-batch-preview [data-status=changed]'));
+    await click(el('.st-batch-confirm'));
+    assert.deepEqual(confirms[1],{file,preview_hash:'b'.repeat(64),confirmed:true});
+    assert.equal(el('.st-batch-cases [data-status=resolved] .st-item-link').textContent,card.sku);
+    assert(el('.st-batch-cases [data-status=question]'));
+    assert(el('.st-batch-cases [data-status=changed]'));
+    await upload();
+    assert.equal(previews.length,3);
+    assert.equal(el('.st-batch-message').textContent,i18n.t('stocktake.batches.replayed',{number:1}));
+    assert(!el('.st-batch-confirm'),'Re-importing the same file must not offer a second application');
+    assert.equal(confirms.length,2);
+  } finally {
+    await act(async()=>root.unmount());
+    Object.assign(URL,{createObjectURL,revokeObjectURL});
+    window.HTMLAnchorElement.prototype.click=anchorClick;
+  }
+}

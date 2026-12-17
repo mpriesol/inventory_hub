@@ -9,7 +9,7 @@ import { StocktakeItemLink } from './StocktakeItemLink';
 
 interface Event {
   section_name?:string|null; from_section_name?:string|null; to_section_name?:string|null; moved_quantity?:string|null;
-  find_no?:number|null; find_kind?:string|null;
+  find_no?:number|null; find_kind?:string|null; linked_sku?:string|null; question?:string|null;
   event_no:number; created_at:string; actor:string; action:string; scanned_code:string|null; name:string|null;
   sku:string|null; ean:string|null; unit:string|null; before_count:string|null; after_count:string|null; expected_reference:string|null; documented_quantity:string|null; note:string|null;
 }
@@ -42,9 +42,13 @@ export function StocktakeJournal({session}:{session:CountSession}) {
         {e.find_no && <span>#{e.find_no} · {s('find_'+e.find_kind)}</span>}
         <span>{[e.name,e.sku,e.scanned_code||e.ean].filter(Boolean).join(' · ')}</span>
         {e.section_name && <span>{e.section_name}</span>}
+        {e.linked_sku && <b>{e.linked_sku}</b>}
+        {e.question && <span>{e.question}</span>}
+        {(e.linked_sku || e.question) && e.after_count!=null &&
+          <span>{Number(e.after_count).toLocaleString(i18n.language)} {s('units.'+e.unit)}</span>}
         {e.moved_quantity && <b>{e.from_section_name||s('noSection')} → {e.to_section_name} · {Number(e.moved_quantity).toLocaleString(i18n.language)} {s('units.'+e.unit)}</b>}
         {e.action==='edit' && e.after_count==null && <b>{s('notChecked')}</b>}
-        {e.after_count!=null && !e.moved_quantity && !(e.action==='scan' && e.find_no) && <b>
+        {e.after_count!=null && !e.moved_quantity && !e.linked_sku && !e.question && !(e.action==='scan' && e.find_no) && <b>
           {!(e.action==='describe_find' && e.find_no) && <>{e.before_count===null?'—':Number(e.before_count).toLocaleString(i18n.language)} → </>}
           {Number(e.after_count).toLocaleString(i18n.language)} {t('stocktake.units.'+e.unit,{defaultValue:e.unit || ''})}</b>}
         {e.expected_reference && <span>{e.expected_reference} · {e.documented_quantity} {s('units.pcs')}</span>}

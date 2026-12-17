@@ -13,6 +13,11 @@ Zmeny v pláne iba zaznamenávajú postup. Fyzické počítanie, prijatie výsle
 
 Na začatie H3 stačí dokončiť H1.C a H2.C. Spoločná skúška T1 čaká aj na vaše kontroly H1 až H6 a prípravu P1 až P3. Nálezy I4 sa dajú spracúvať od otvorenia inventúry I1, uzavrieť ich možno po dokončení I2 aj I3.
 
+## Kontrola H3 a práca počas I4
+
+- **H3.K** overíte v [samostatnej skúške nálezov](stocktakes.md#skúška-h3). V **Inventúre** vyberte **Iba preveriť stav**, **Vybrané položky**, jednu aktívnu kartu s jednotkou **ks** a **Vyskúšať 12 nálezov**. Po stiahnutí dávok po 10 a 2 nálezoch spracujte skúšobný výsledok prvej dávky dvakrát. Na karte v inventúre má zostať 5 ks, v oboch sekciách spolu 16 ks. Uložte report bez zmeny skladu. Potom v **Príprave** dokončite svoju kontrolu H3.
+- **Pri I4** pracujte v práve prebiehajúcej fyzickej inventúre. [Dávky nálezov](stocktakes.md#dávky-nálezov) posielajte v chate ako súbory JSON. Vrátený súbor načítajte do tej istej inventúry, overte návrhy a potvrďte výsledok. Pred ukončením počítania vybavte aj zvyšok a otázky. Stav nálezu v inventúre a stav úlohy I4 v pláne sa vedú samostatne.
+
 ## Čas, chyby a opravy
 
 - Ak ste meranie nespustili, zadajte pri dokončení celkový čas ručne. Prázdne pole znamená neznámy čas. Nulu uveďte výslovne. Pri jednom spoločnom zadaní viacerých úloh Hub priradí celý čas prvému kroku Z a ostatným zapíše nulu s poznámkou.
@@ -35,6 +40,8 @@ Na začatie H3 stačí dokončiť H1.C a H2.C. Spoločná skúška T1 čaká aj 
 
 [Štandardný postup](../api/POSTGRES_SETUP.md) pred obnovením API spustí po module 078 modul `preparation_migrate`. [Migrácia 080](../infra/db-init/080_preparation.sql) vytvorí prázdny denník `preparation_revisions` bez zmien skladu. Ďalšie nastavenia netreba. Po nasadení overte prihlásené načítanie `/priprava` a 33 úloh, bez skúšobných zápisov do ostrého plánu.
 
-Pri návrate nasaďte kompatibilnú predchádzajúcu verziu API aj frontendu. Zachovajte tabuľku a celý denník. Staršia verzia bez Prípravy nezastaví rozbehnuté merania. Po obnovení funkcie ich skontrolujte a prípadne opravte čas.
+Pre H3 je potrebná aj [migrácia 083](../infra/db-init/083_stocktake_batches.sql). Po prvom priradení nálezu ku karte vrátane skúšky nasadzujte iba [kompatibilné opravy H3](stocktakes.md#nasadenie-h3). Starší kód bez podpory `resolved_key` by započítal tie isté kusy dvakrát.
+
+Pri každej zmene verzie API a frontendu zachovajte tabuľku a celý denník. Nedostupnosť Prípravy nezastaví rozbehnuté merania. Po obnovení funkcie ich skontrolujte a prípadne opravte čas.
 
 Dňa 17. 12. 2026 prešlo lokálne všetkých 7 [testov prípravy](../api/tests/test_preparation.py) vrátane troch s izolovaným PostgreSQL 16 a 8 [testov poradia a správania migrácií](../api/tests/test_migration_runner.py). Pokrývajú aj opakovanie migrácie 080, súbeh zápisov, identitu, kontrolu závislostí a časovač. Výsledok nasadenia sa overuje osobitne pre konkrétny commit.
