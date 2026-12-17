@@ -16,10 +16,10 @@ interface Preview {
 }
 interface Props {
   warehouses: ProductEditorOptions['warehouses']; busy: boolean; pending: boolean;
-  onStart: (warehouse: number, scope: Scope) => void; onCancel?: () => void;
+  practicePending:boolean; onStart: (warehouse: number, scope: Scope, practiceProduct?:number) => void; onCancel?: () => void;
 }
 const pageSize = 20;
-export function StocktakeStart({warehouses, busy, pending, onStart, onCancel}: Props) {
+export function StocktakeStart({warehouses, busy, pending, practicePending, onStart, onCancel}: Props) {
   const { t, i18n } = useTranslation();
   const s = (key: string) => t('stocktake.' + key);
   const primary = warehouses.find(w => w.is_default) ?? warehouses[0];
@@ -108,8 +108,14 @@ export function StocktakeStart({warehouses, busy, pending, onStart, onCancel}: P
           <button type="button" disabled={!preview.has_more || locked} onClick={() => setPage(page + 1)}>{s('next')}</button></nav>}
       </div>}
     </>}
-    <div className="st-toolbar"><button type="button" disabled={busy || !warehouse || !ready}
-      onClick={() => { if (warehouse) onStart(warehouse, reportOnly ? {...scope, report_only: true} : scope); }}>{s(pending ? 'retry' : reportOnly ? 'startCheck' : kind === 'full' ? 'startFull' : 'startPartial')}</button>
+    <div className="st-toolbar"><button type="button" disabled={busy || !warehouse || !ready || practicePending}
+      onClick={() => { if (warehouse) onStart(warehouse, reportOnly ? {...scope, report_only: true} : scope); }}>{s(pending && !practicePending ? 'retry' : reportOnly ? 'startCheck' : kind === 'full' ? 'startFull' : 'startPartial')}</button>
+      {reportOnly && kind==='items' && selected.length===1 && selected[0].unit==='pcs' &&
+        <button type="button" className="st-practice" disabled={busy || !warehouse || (pending && !practicePending)}
+          onClick={()=>{
+            if(warehouse && (practicePending || window.confirm(t('stocktake.batches.practiceConfirm',{sku:selected[0].sku}))))
+              onStart(warehouse,{...scope,report_only:true},selected[0].product_id);
+          }}>{s(practicePending?'retry':'batches.practiceStart')}</button>}
       {onCancel && <button type="button" disabled={locked} onClick={onCancel}>{s('cancel')}</button>}</div>
   </section>;
 }

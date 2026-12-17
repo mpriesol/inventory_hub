@@ -38,7 +38,8 @@ async def overview(db, identifier):
               SELECT section_id,jsonb_object_agg(unit,amount::text) AS totals FROM (
                   SELECT c.section_id,l.unit,sum(c.quantity) AS amount
                     FROM stocktake_section_counts c JOIN stocktake_lines l USING(stocktake_id,line_key)
-                   WHERE c.stocktake_id=:id AND c.quantity>0 GROUP BY c.section_id,l.unit
+                   WHERE c.stocktake_id=:id AND c.quantity>0 AND l.resolved_key IS NULL
+                   GROUP BY c.section_id,l.unit
               ) quantities GROUP BY section_id
           ) t ON t.section_id=s.id
          WHERE s.stocktake_id=:id ORDER BY s.created_at,s.id

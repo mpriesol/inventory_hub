@@ -10,6 +10,7 @@ from inventory_hub.database import get_session
 from inventory_hub.routers.product_editor import NoStoreRoute
 from inventory_hub.routers.mixed_receiving import actor
 from inventory_hub.services import stocktake_acceptance as acceptance, stocktake_recovery as recovery, stocktakes as service
+from inventory_hub.services import stocktake_batches as batches, stocktake_practice as practice, stocktake_results as results
 
 router = APIRouter(prefix='/stocktakes', tags=['stocktakes'], route_class=NoStoreRoute,
                    dependencies=[Depends(operator_access)])
@@ -37,6 +38,45 @@ async def preview(warehouse_id: Annotated[int, Query(gt=0)], q: Annotated[str, Q
                   offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 25,
                   db: AsyncSession = Depends(get_session)):
     return await service.preview(db, warehouse_id, q, category, offset, limit, tracking)
+
+
+@router.post('/findings/practice')
+async def new_practice(body: practice.Practice, request: Request,
+                       db: AsyncSession = Depends(get_session, scope='function')):
+    return await practice.create_practice(db, body, actor(request))
+
+
+@router.get('/{identifier}/findings')
+async def finding_queue(identifier: UUID, db: AsyncSession = Depends(get_session)):
+    return await batches.overview(db, identifier)
+
+
+@router.post('/{identifier}/findings/export')
+async def export_findings(identifier: UUID, body: batches.ExportBatch, request: Request,
+                          db: AsyncSession = Depends(get_session, scope='function')):
+    return await batches.export_batch(db, identifier, body, actor(request))
+
+
+@router.post('/{identifier}/findings/preview')
+async def preview_answers(identifier: UUID, body: results.Preview, request: Request,
+                          db: AsyncSession = Depends(get_session, scope='function')):
+    return await results.process(db, identifier, body, actor(request))
+
+
+@router.post('/{identifier}/findings/confirm')
+async def confirm_answers(identifier: UUID, body: results.Confirm, request: Request,
+                          db: AsyncSession = Depends(get_session, scope='function')):
+    return await results.process(db, identifier, body, actor(request))
+
+
+@router.get('/{identifier}/findings/{batch_id}')
+async def original_file(identifier: UUID, batch_id: UUID, db: AsyncSession = Depends(get_session)):
+    return await batches.batch_file(db, identifier, batch_id)
+
+
+@router.get('/{identifier}/findings/{batch_id}/sample')
+async def sample_answers(identifier: UUID, batch_id: UUID, db: AsyncSession = Depends(get_session)):
+    return await practice.sample_file(db, identifier, batch_id)
 
 
 @router.get('/{identifier}')

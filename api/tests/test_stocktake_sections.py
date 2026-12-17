@@ -164,8 +164,11 @@ class StocktakeSectionTests(unittest.IsolatedAsyncioTestCase):
                 async def post(body):
                     return await client.post(url+'/events', json=body)
                 self.assertEqual((await post(payload)).status_code,401)
+                self.assertEqual((await client.get(url+'/findings')).status_code,401)
+                self.assertEqual((await client.post(url+'/findings/export', json={})).status_code,401)
                 client.cookies.set(auth.auth.COOKIE, 'fixture-session')
                 self.assertEqual((await post(payload)).status_code,403)
+                self.assertEqual((await client.post(url+'/findings/confirm', json={})).status_code,403)
                 client.headers.update({'X-Hub-Request':'1', 'Origin':'https://hub.test'})
                 for invalid in ({**payload, 'name':'   '}, {**payload, 'actor':'other'}):
                     self.assertEqual((await post(invalid)).status_code,422)
@@ -180,4 +183,7 @@ class StocktakeSectionTests(unittest.IsolatedAsyncioTestCase):
                 detail = await client.get(url)
                 self.assertEqual(detail.headers['Cache-Control'],'no-store')
                 self.assertEqual(detail.json()['revision'],2)
+                findings = await client.get(url+'/findings')
+                self.assertEqual(findings.headers['Cache-Control'],'no-store')
+                self.assertEqual(findings.json(), {'ready':0, 'cases':[], 'batches':[]})
                 self.assertEqual(detail.json()['sections'][0]['totals'],{'pcs':'1.000'})

@@ -7,6 +7,7 @@ import { getProductEditorOptions, type ProductEditorOptions } from '../api/produ
 import { BarcodeCamera } from '../components/BarcodeCamera';
 import { HubSection } from '../components/HubSection';
 import { StocktakeStart } from './StocktakeStart';
+import { StocktakeBatches } from './StocktakeBatches';
 import { StocktakeJournal, StocktakeOutcome } from './StocktakeEvidence';
 import { StocktakeAcceptance } from './StocktakeAcceptance';
 import { allocations, MoveCount, StocktakeSections, type SectionChange, type SectionMove } from './StocktakeSections';
@@ -63,6 +64,7 @@ function StocktakeWorkspace() {
   const [mode, setMode] = useState<'variants'|'parents'>('variants'), [familyFilter,setFamilyFilter] = useState('');
   const [query, setQuery] = useState(''), [lookupFocus, setLookupFocus] = useState(false);
   const [session, setSession] = useState<CountSession | null>(null);
+  const [refreshCount,setRefreshCount]=useState(0);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [retry, setRetry] = useState(false);
   const [code, setCode] = useState(''), [brand, setBrand] = useState(''), [category, setCategory] = useState(''), [phase, setPhase] = useState('');
   const [page, setPage] = useState(0), [group, setGroup] = useState<'brand'|'category'>('brand');
@@ -81,7 +83,8 @@ function StocktakeWorkspace() {
   const report = useRef<HTMLDialogElement>(null), scanning = useRef<HTMLInputElement>(null);
   const switching = useRef(false);
   const active = useRef(true), sequence = useRef(0), current = useRef<CountSession|null>(null);
-  const jobs = useRef<Pending[]>([]), sending = useRef(false), creation = useRef<{ request_id:string; warehouse_id:number; scope:Scope }|null>(null);
+  const jobs = useRef<Pending[]>([]), sending = useRef(false);
+  const creation = useRef<({request_id:string;warehouse_id:number} & ({scope:Scope}|{product_id:number}))|null>(null);
   const operator = hubUser()?.username;
   const userId = hubUser()?.id;
   const actor = userId == null ? 'operator-token' : 'user:'+userId;
@@ -148,12 +151,21 @@ function StocktakeWorkspace() {
     } catch (e) { if (active.current && sequence.current === ticket) setError(message(e)); }
     finally { if (active.current && sequence.current === ticket) { switching.current = false; setBusy(false); } }
   }
-  async function start(warehouse: number, scope: Scope) {
+  async function refreshAfterResults(id:string) {
+    // Keep the scanner available while fetching the new card and original section totals.
+    const result=await hubRequest<CountSession>(base+'/'+id);
+    if(active.current && current.current?.id===id && result.revision>=current.current.revision && !switching.current) {
+      accept(result);
+      setHistory(prev=>prev.map(h=>h.id===id?result:h));
+    }
+  }
+  async function start(warehouse: number, scope: Scope, practiceProduct?:number) {
     if (sending.current || switching.current || jobs.current.length) return;
-    const body = creation.current || { request_id: crypto.randomUUID(), warehouse_id: warehouse, scope };
+    const body = creation.current || { request_id: crypto.randomUUID(), warehouse_id: warehouse,
+      ...(practiceProduct ? {product_id:practiceProduct} : {scope}) };
     creation.current = body; sending.current = true; setBusy(true); setError('');
     try {
-      const result = await hubRequest<CountSession>(base,body);
+      const result = await hubRequest<CountSession>('product_id' in body ? base+'/findings/practice' : base,body);
       if (!active.current) return;
       creation.current = null; setPreparing(false); resetView(); accept(result); setHistory(prev => [result,...prev.filter(x => x.id !== result.id)]);
     } catch (err) { if (active.current) { setError(message(err)); if ((err as any)?.status < 500) creation.current = null; } }
@@ -273,9 +285,9 @@ function StocktakeWorkspace() {
   const itemProps={warehouse:session?.warehouse_code, onCard:setCardOpen, disabled:disabled || !!editing || !!moving || !!find,
     sections, onEdit:!locked&&!needsSection ? beginEdit:undefined, onMove:!locked ? setMoving:undefined};
   const unfinished = history.filter(h => !h.accepted_at && !h.report_saved_at);
-  const stage=(h:CountHeader)=>s(h.report_saved_at?'reportSaved':h.accepted_at?'acceptedResult':h.closed_at?'awaitingDecision':'active');
+  const stage=(h:CountHeader)=>(h.practice?s('batches.practice')+' · ':'')+s(h.report_saved_at?'reportSaved':h.accepted_at?'acceptedResult':h.closed_at?'awaitingDecision':'active');
   const resumeButton = (h: CountHeader) => <button key={h.id} type="button" disabled={disabled} onClick={() => void openSession(h.id)}>
-        {s(h.closed_at ? 'awaitingDecision' : 'resumeCount')} · {h.warehouse} · {scopeLabel(h.scope)} · {new Date(h.started_at).toLocaleString(i18n.language)}
+        {h.practice && s('batches.practice')+' · '}{s(h.closed_at ? 'awaitingDecision' : 'resumeCount')} · {h.warehouse} · {scopeLabel(h.scope)} · {new Date(h.started_at).toLocaleString(i18n.language)}
       </button>;
   return <main className="stocktake">
     <h1>{s('title')}</h1>
@@ -285,11 +297,14 @@ function StocktakeWorkspace() {
       {!!history.length && <label>{s('history')}<select value={session?.id || ''} disabled={disabled || !!find} onChange={e => void openSession(e.target.value)}>
         {!session && <option value="">—</option>}{history.map(h => <option key={h.id} value={h.id}>{h.warehouse} · {scopeLabel(h.scope)} · {new Date(h.started_at).toLocaleString(i18n.language)} · {stage(h)}</option>)}</select></label>}
       {session && !preparing && <><button className="st-primary" disabled={disabled || !!find} onClick={() => setPreparing(true)}>{s('newCount')}</button>
-        <button disabled={disabled} title={s('refreshHelp')} onClick={() => openSession(session.id)}>{s('refresh')}</button></>}
+        <button disabled={disabled} title={s('refreshHelp')} onClick={() => {
+          setRefreshCount(n=>n+1);void openSession(session.id);
+        }}>{s('refresh')}</button></>}
     </div>
     {error && <p role="alert" className="st-error">{error} {retry && <button disabled={busy} onClick={flush}>{s('retry')}</button>}</p>}
     {(!session || preparing) && !!warehouses.length && <StocktakeStart warehouses={warehouses} busy={busy || retry}
-      pending={!!creation.current} onStart={start} onCancel={session ? () => setPreparing(false) : undefined}/>}
+      pending={!!creation.current} practicePending={!!creation.current && 'product_id' in creation.current}
+      onStart={start} onCancel={session ? () => setPreparing(false) : undefined}/>}
     {session && !preparing && <>
       <div className="st-heading"><h2>{session.warehouse} · {scopeLabel(session.scope)} · {stage(session)}</h2>
         {!locked && <button disabled={disabled||!!editing||!!find} onClick={() => enqueue({action:'close', revision:session.revision})}>{s('close')}</button>}</div>
@@ -332,6 +347,8 @@ function StocktakeWorkspace() {
         {!editing.product_id && fields.map(k=><label key={k}>{s(k==='note'&&noteRequired?'requiredFindNote':k)}
           <input required={k==='note'&&noteRequired} maxLength={k==='note'?500:160} value={notes[k]} onChange={e=>setNotes({...notes,[k]:e.target.value})}/></label>)}
         <button disabled={disableEdit}>{s('save')}</button><button type="button" onClick={()=>setEditing(null)}>{s('cancel')}</button></form>}
+      <StocktakeBatches key={'batches'+session.id} session={session} refreshCount={refreshCount} disabled={itemProps.disabled || cardOpen}
+        onCard={setCardOpen} onApplied={refreshAfterResults}/>
       <HubSection title={s('items')}><div className="st-toolbar">
         <label className="st-lookup">{s('lookup')}<input type="search" value={query} maxLength={200} placeholder={s('countLookupPlaceholder')}
           onFocus={() => setLookupFocus(true)} onBlur={() => setLookupFocus(false)}
@@ -367,7 +384,7 @@ function StocktakeWorkspace() {
           <label>{s('documentQty')}<input name="qty" type="number" step={1} min={1} max={999999999} required/></label>
           <button disabled={disabled}>{s('recordMissing')}</button></form>}</details>}
       <StocktakeJournal key={'journal'+session.id} session={session}/>
-      {session.closed_at && <><StocktakeOutcome key={'outcome'+session.id} session={session} scope={scopeLabel(session.scope)}/>
+      {session.closed_at && <><StocktakeOutcome key={'outcome'+session.id} session={session} scope={(session.practice?s('batches.practice')+' · ':'')+scopeLabel(session.scope)}/>
         {!session.report_saved_at && (showAcceptance || session.accepted_at) && <div ref={acceptancePanel}><StocktakeAcceptance key={'accept'+session.id}
           session={session} onAccepted={()=>void openSession(session.id)}/></div>}</>}
       <dialog ref={report} className="st-dialog" aria-label={s('report')} onClose={()=>setReportOpen(false)}>

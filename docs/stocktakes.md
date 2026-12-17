@@ -36,6 +36,37 @@ Zapíšte číslo nálezu na lístok k tovaru, aby sa dal fyzicky dohľadať. Id
 2. Vyberte Predajňu. Vložte skúšobných 13 núl `0000000000000` do poľa na započítanie. Tento vstup sa nepoužije ako skutočný EAN. Zapíšte čierne tričko M s celkovým počtom 2. Ďalšie tričko L bez štítka zapíšte bez kódu, 1 kus. Pri poslednom kuse XL označte viac variantov a zopakujte pôvodný známy EAN.
 3. Po obnovení majú tri nálezy rôzne čísla, vlastné poznámky a množstvá 2, 1 a 1. Pôvodný variant má stále 5 kusov. V sekciách tak bude 6 a 3 kusy vrátane nálezov. Ukončite počítanie, skontrolujte výsledok a uložte ho bez zmeny skladu.
 
+## Dávky nálezov
+
+Počas počítania rozbaľte **Nálezy na dohľadanie**. Počítadlo sa zvýši po uložení opisu očíslovaného nálezu bez karty s kladným množstvom. Päť rovnakých tričiek v jednom náleze zaberie jedno miesto v dávke. Staršie záznamy bez čísla a podklady o chýbajúcom tovare skontrolujte samostatne.
+
+1. Pri desiatich prípadoch zvoľte **Stiahnuť ďalších 10 nálezov**. Menšiu skupinu môžete poslať kedykoľvek cez **Stiahnuť zvyšok**. Pri spoločnom počítaní najprv stlačte **Obnoviť**. Hub vyberie ďalšie pripravené nálezy zo spoločného zoznamu.
+2. Priložte stiahnutý súbor JSON k správe pre Codeyho v chate. Stav **Stiahnuté** znamená, že Hub vytvoril dávku. Súbor odošlete vy. Obsahuje aj poznámky, preto do nich nepíšte osobné údaje. Medzitým môžete ďalej počítať.
+3. V tej istej inventúre zvoľte **Načítať výsledok (JSON)** a vyberte vrátený súbor. V **Náhľade výsledku** rozbaľte návrhy, kliknite na SKU a porovnajte veľkosť, farbu, jednotku a množstvo s označeným tovarom. Ak niektoré priradenie nesedí, zvoľte **Zrušiť** a vyžiadajte opravu súboru.
+4. Tlačidlom **Potvrdiť výsledok dávky** priradíte spočítané kusy v inventúre. Pôvodné rozdelenie vrátane uzavretých sekcií zostane zachované. Tovar znova neskenujte. V časti **Nálezy a ich stav** uvidíte výsledok aj po obnovení.
+
+| Stav | Čo urobiť |
+| --- | --- |
+| Vyriešené | Cez SKU otvorte kartu. Pôvodný nález zostal v histórii, do súčtu sa započíta len na karte. |
+| Na preverenie | Prečítajte otázku. V zozname položiek vyhľadajte pôvodné číslo nálezu, zvoľte **Upraviť**, doplňte poznámku a uložte. Pri počítaní po sekciách potrebujete otvorenú sekciu. Pri doplnení opisu zachovajte jej miestny počet. |
+| Zmenené po odoslaní | Starší výsledok tento nález preskočí. Overte aktuálny opis, umiestnenie a počet. Novú verziu s kladným množstvom stiahnite v ďalšej dávke. |
+
+**Pred ukončením počítania** pošlite aj zvyšok a skontrolujte otvorené otázky aj dávky bez výsledku. Po ukončení ostáva prístup k histórii a pôvodným súborom. Ak ešte potrebujete zapracovať výsledok, pred definitívnym uložením reportu alebo prijatím zvoľte **Pokračovať v počítaní**.
+
+### Ako vrátiť súbor a riešiť chyby
+
+- V pôvodnom JSON sa dopĺňa iba `results`. Pre každú dvojicu `find_no` a `version` vyplňte práve raz buď presné aktuálne `sku`, alebo otázku `question`. Druhá hodnota ostáva `null`. Identifikátory inventúry a dávky, číslo dávky a celé `items` vrátane množstiev musia zostať pôvodné.
+- Výsledok môže odkazovať na aktívnu skladovú kartu s rovnakou jednotkou. Ak už EAN patrí známym kartám, vybraná karta musí byť medzi nimi. Pri kontrole vybraných položiek alebo kategórie musí byť karta v pôvodnom rozsahu. Pri celoskladovej inventúre možno priradiť aj dodatočne založenú kartu. Vytvorenie karty riešte samostatne. Import nemení kartu, EAN, fyzický sklad ani e-shopy.
+- Pri strate odpovede použite **Znova načítať tú istú dávku**. Pôvodný súbor nájdete aj pri čísle dávky cez **Stiahnuť znova**. Ak neviete, či sa potvrdenie uložilo, načítajte rovnaký výsledok. Opakovanie nepripočíta kusy druhýkrát. Už potvrdený výsledok sa nedá prepísať iným súborom.
+- Ak sa údaje zmenili po zobrazení náhľadu, Hub zastaví potvrdenie. Súbor načítajte znova a skontrolujte nový náhľad. Ak sa uložil výsledok, ale chýbajú nové počty, stlačte **Obnoviť** v hornej časti inventúry.
+
+## Skúška H3
+
+1. V **Inventúre** zvoľte **Iba preveriť stav** a **Vybrané položky**. Zaškrtnite jednu aktívnu skladovú kartu s jednotkou **ks**. Stlačte **Vyskúšať 12 nálezov** a potvrďte. V histórii vznikne samostatná **Skúška nálezov**. Hub pripraví všetky záznamy, nič nemusíte skenovať.
+2. V časti **Nálezy na dohľadanie** zvoľte **Stiahnuť ďalších 10 nálezov** a potom **Stiahnuť zvyšok (2)**. V riadku **Dávka 1** kliknite na **Stiahnuť skúšobný výsledok**. Tento súbor vyberte cez **Načítať výsledok (JSON)**. Na skúšku nepotrebujete chat.
+3. Overte, že prvý nález má 5 ks a SKU vybranej karty. Pri ďalších deviatich čakajte otázku. Zvoľte **Potvrdiť výsledok dávky**. Rozbaľte jeden nález **Vyriešené** a jeden **Na preverenie**. Druhá dávka s dvoma nálezmi zostane v stave **Stiahnuté**.
+4. Načítajte ten istý skúšobný výsledok ešte raz. Hub oznámi, že je už uložený. Pri vybranej karte má byť stále 5 ks. V uzavretej sekcii **Skúška - Predajňa** má zostať 10 ks a v **Skúška - Sklad** 6 ks, spolu 16 ks. Zvoľte **Ukončiť počítanie** a **Uložiť výsledky bez zmeny skladu**.
+
 ## Súhrn a rozpis
 
 Pripnutá horná lišta, filtrované výsledky a rozpis podľa značky či kategórie používajú napríklad **1 prod / 3 var / 8 ks**. Každá metrika ráta rôzne lokálne materské produkty, príslušné skladové varianty a množstvo. Karta bez rodiny predstavuje jeden produkt s jedným predajným variantom. Viaceré predajné kanály tej istej karty počet nezvyšujú. Pokladňové zoskupenie v e-shope neurčuje lokálnu rodinu. Neidentifikovaný nález má iba množstvo. Metre, páry a balenia majú vlastné jednotky. Na menšej obrazovke možno lištu posúvať vodorovne.
@@ -88,3 +119,9 @@ Obnova zapisuje kompenzačné pohyby. Pri pôvodnom úbytku vráti do pôvodnýc
 Migrácia 075 dopĺňa názov rodiny, doklad očakávania, poradie a množstvá udalostí a náhľady prijatia. Migrácia 076 dopĺňa povinné poznámky, uzavretie bez zápisu, schválenia, zálohy a záznamy obnovy. Migrácia 081 dopĺňa sekcie a rozdelenie kusov, 082 číslo nálezu, jeho typ a kód výrobcu. Staršie záznamy zostávajú použiteľné bez dopĺňania vymyslených údajov. Nasadenie samo nezapisuje do zásob. [Skladové opravy a FIFO](stock-adjustments.md).
 
 Inventúra používa tmavé plochy a typografiu Hubu. Zhoda zostáva zelená, rozdiely a neznámy nález oranžové. Textový stav zostáva pri každom výsledku a report má samostatný tlačový štýl.
+
+## Nasadenie H3
+
+[Migrácia 083](../infra/db-init/083_stocktake_batches.sql) rozširuje existujúce tabuľky o `practice` a `resolved_key` a pridáva nemenné dávky a výsledky. Spúšťa ju [modul migrácií inventúry](../api/inventory_hub/stocktake_evidence_migrate.py) po 082. Pôvodným nálezom spätne nepriraďuje karty.
+
+**Po prvom priradení nasadzujte iba opravy, ktoré rozumejú `resolved_key`.** [Priradenie](../api/inventory_hub/services/stocktake_link.py) uchová pôvodný riadok aj jeho množstvá v sekciách ako doklad a pridá ich k cieľovej karte. Staršia aplikácia by započítala oba riadky. Zachovajte schému aj históriu a nasaďte kompatibilnú opravu API a rozhrania podľa [postupu aktualizácie](../api/POSTGRES_SETUP.md).

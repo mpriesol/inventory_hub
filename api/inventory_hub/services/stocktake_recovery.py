@@ -35,7 +35,8 @@ async def start_backup(db, head, acceptance_id):
             'before',CASE WHEN t.product_id IS NOT NULL THEN coalesce(b.qty_on_hand,0)::text END)
             ORDER BY l.line_key),'[]'::jsonb)
         FROM stocktake_lines l LEFT JOIN stock_tracking t ON t.product_id=l.product_id AND t.warehouse_id=:wh
-        LEFT JOIN stock_balances b ON b.product_id=l.product_id AND b.warehouse_id=:wh WHERE l.stocktake_id=:id"""),
+        LEFT JOIN stock_balances b ON b.product_id=l.product_id AND b.warehouse_id=:wh
+        WHERE l.stocktake_id=:id AND l.resolved_key IS NULL"""),
         {'id':head['id'],'aid':acceptance_id,'wh':head['warehouse_id']})
 
 

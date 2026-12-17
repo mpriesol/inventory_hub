@@ -16,7 +16,7 @@ export type Scope = {report_only?: true} & ({kind: 'full'} | {kind: 'items'; pro
 export interface CountHeader {
   id: string; warehouse_id: number; warehouse: string; warehouse_code:string; started_at: string; closed_at: string | null;
   report_saved_at:string|null; report_saved_by:string|null; accepted_at:string|null;
-  revision: number; scope: Scope;
+  revision: number; scope: Scope; practice?:boolean;
 }
 export interface PendingFind {
   scan_id:string; key:string; actor:string; ean:string|null;
