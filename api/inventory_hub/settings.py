@@ -4,6 +4,7 @@ Inventory Hub Settings - v12 FINAL with PostgreSQL support.
 """
 from __future__ import annotations
 from pathlib import Path
+from uuid import UUID
 import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, AliasChoices, SecretStr
@@ -17,6 +18,8 @@ class Settings(BaseSettings):
         default=False,
         description="Start automatic Atomer catalog and source-card workers; requires explicit opt-in",
     )
+    NEW_CARD_ZERO_STOCKTAKE_ID: UUID | None = None
+    NEW_CARD_ZERO_WAREHOUSE: str = ""
     STOCK_PUBLICATION_WRITE_ENABLED: bool = False
     STOCK_SYNC_WRITE_ENABLED: bool = False
     FIFO_COST_SYNC_WRITE_ENABLED: bool = False

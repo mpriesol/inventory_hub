@@ -24,6 +24,7 @@ from inventory_hub.fifo_models import FifoLayer, FifoState
 from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, RemoteIdentity, load_identity_index
 from inventory_hub.services.upgates import variant_attributes
 from inventory_hub.services.identifiers import ProductIdentifierService
+from inventory_hub.services.new_card_tracking import add_new_cards
 from inventory_hub.services.supplier_availability import project as supplier_availability_projection
 from inventory_hub.services.stock_evidence import physical_stock_evidence
 from inventory_hub.services.stock_tracking import confirmed_stock, current_layer
@@ -557,7 +558,7 @@ def _audit_values(row):
 
 
 async def create_card(db, payload: ProductCardCreateRequest, *, actor="manual-card", commit=True):
-    """Resolve first; create only a reviewed local identity, never stock or a listing."""
+    """Resolve a reviewed local identity without posting receipts or creating listings."""
     from inventory_hub.services.sku_policy import preview_sku, record_sku_identity, SkuPolicyError
     from inventory_hub.services.supplier_links import bind_explicit_supplier_source
     from inventory_hub.services.supplier_availability_source import AvailabilityError
@@ -609,8 +610,7 @@ async def create_card(db, payload: ProductCardCreateRequest, *, actor="manual-ca
         product = Product(sku=sku, name=payload.name, brand=payload.sku_identity.brand if payload.sku_identity else None,
             item_type=payload.item_type, stock_unit=payload.stock_unit,
             is_active=True, created_from_source="manual:sku-policy")
-        db.add(product)
-        await db.flush()
+        await add_new_cards(db, [product])
         db.add(ProductEditorOverride(product_id=product.id, revision=1, data={}))
     try:
         if payload.sku_identity is not None:

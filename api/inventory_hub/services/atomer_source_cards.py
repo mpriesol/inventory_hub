@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from inventory_hub.db_models import Product, ProductIdentifier, Shop
 from inventory_hub.services import atomer_review as review
 from inventory_hub.services.identifiers import ProductIdentifierService
+from inventory_hub.services.new_card_tracking import add_new_cards
 from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, RemoteIdentity, barcode_keys
 
 _ARCHIVE_LOCK=Lock()
@@ -275,8 +276,7 @@ async def source_cards(db,run_id,details_by_code,*,actor,scopes=None,barcode_cor
                 cards.require(len(name)<=500 and (not brand or len(brand)<=100) and
                               (weight is None or type(weight) is int and 0<=weight<2**31),'source_card_metadata_invalid')
                 product=Product(sku=code,name=name,brand=brand,weight_g=weight,group_id=None,created_from_source='atomer')
-                db.add(product)
-                await db.flush()
+                await add_new_cards(db, [product])
                 if source.get('ean'):
                     await ProductIdentifierService(db).add_identifier(product.id,source['ean'],is_primary=True)
             claims[code]=product.id

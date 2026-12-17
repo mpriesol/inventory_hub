@@ -7,6 +7,13 @@ import type { Scope } from './stocktakeReport';
 interface PreviewCard {
   product_id: number; sku: string; name: string; ean: string | null; unit: string; expected: string | null;
 }
+const views = ['all', 'confirmed', 'positive', 'zero', 'unconfirmed'] as const;
+type Tracking = typeof views[number];
+interface Preview {
+  items: PreviewCard[];
+  has_more: boolean;
+  coverage?: Record<'total' | Exclude<Tracking, 'all'>, number>;
+}
 interface Props {
   warehouses: ProductEditorOptions['warehouses']; busy: boolean; pending: boolean;
   onStart: (warehouse: number, scope: Scope) => void; onCancel?: () => void;
@@ -23,7 +30,8 @@ export function StocktakeStart({warehouses, busy, pending, onStart, onCancel}: P
   const [query, setQuery] = useState(''), [category, setCategory] = useState('');
   const [categories, setCategories] = useState<string[]>([]), [selected, setSelected] = useState<PreviewCard[]>([]);
   const [page, setPage] = useState(0), [reload, setReload] = useState(0);
-  const [preview, setPreview] = useState<{items: PreviewCard[]; has_more: boolean} | null>(null);
+  const [tracking, setTracking] = useState<Tracking>('all');
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState(false), [categoryError, setCategoryError] = useState(false);
   const locked = busy || pending;
   useEffect(() => {
@@ -41,15 +49,16 @@ export function StocktakeStart({warehouses, busy, pending, onStart, onCancel}: P
     const abort = new AbortController();
     const params = new URLSearchParams({warehouse_id:String(warehouse), q:query, offset:String(page * pageSize), limit:String(pageSize)});
     if (kind === 'category') params.set('category', category);
+    if (kind === 'items') params.set('tracking', tracking);
     const timer = window.setTimeout(() => {
-      hubRequest<{items: PreviewCard[]; has_more: boolean}>('/api/stocktakes/preview?' + params, undefined, abort.signal)
+      hubRequest<Preview>('/api/stocktakes/preview?' + params, undefined, abort.signal)
         .then(data => { if (!abort.signal.aborted) setPreview(data); })
         .catch(() => { if (!abort.signal.aborted) setError(true); });
     }, query ? 180 : 0);
     return () => { abort.abort(); window.clearTimeout(timer); };
-  }, [warehouse, kind, category, query, page, reload]);
+  }, [warehouse, kind, category, query, page, reload, tracking]);
 
-  function clearSelection() { setSelected([]); setQuery(''); setCategory(''); setPage(0); }
+  function clearSelection() { setTracking('all'); setSelected([]); setQuery(''); setCategory(''); setPage(0); }
   function toggle(card: PreviewCard) {
     setSelected(current => current.some(c => c.product_id === card.product_id)
       ? current.filter(c => c.product_id !== card.product_id) : [...current, card]);
@@ -69,9 +78,17 @@ export function StocktakeStart({warehouses, busy, pending, onStart, onCancel}: P
         {warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
       <label>{s('scope')}<select value={kind} disabled={locked} onChange={e => { setKind(e.target.value as Scope['kind']); clearSelection(); }}>
         {(['items','category','full'] as const).map(value => <option key={value} value={value}>{s('scope_' + value)}</option>)}</select></label>
+      {kind === 'items' && <label>{s('trackingChecks.label')}<select value={tracking} disabled={locked}
+        onChange={e => { setTracking(e.target.value as Tracking); setPage(0); }}>
+        {views.map(key => <option key={key} value={key}>{s('trackingChecks.' + key)}</option>)}
+      </select></label>}
       {kind === 'category' && <label>{s('category')}<select value={category} disabled={locked} onChange={e => { setCategory(e.target.value); setPage(0); }}>
         <option value="">{s('chooseCategory')}</option>{categories.map(c => <option key={c}>{c}</option>)}</select></label>}
     </div>
+    {kind === 'items' && preview?.coverage && <p className="st-coverage">
+      {t('stocktake.trackingChecks.summary', preview.coverage)}
+    </p>}
+    {kind === 'items' && tracking === 'unconfirmed' && <p>{s('trackingChecks.warning')}</p>}
     {kind === 'items' && <label className="st-lookup">{s('lookup')}<input type="search" value={query} maxLength={200} disabled={locked}
       placeholder={s('lookupPlaceholder')} onChange={e => { setQuery(e.target.value); setPage(0); }}/></label>}
     {selected.length > 0 && <div className="st-selected">{selected.map(card =>

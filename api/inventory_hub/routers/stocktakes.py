@@ -33,9 +33,10 @@ async def categories(warehouse_id: Annotated[int, Query(gt=0)], db: AsyncSession
 @router.get('/preview')
 async def preview(warehouse_id: Annotated[int, Query(gt=0)], q: Annotated[str, Query(max_length=200)] = '',
                   category: Annotated[str | None, Query(max_length=255)] = None,
+                  tracking: service.TrackingFilter = 'all',
                   offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 25,
                   db: AsyncSession = Depends(get_session)):
-    return await service.preview(db, warehouse_id, q, category, offset, limit)
+    return await service.preview(db, warehouse_id, q, category, offset, limit, tracking)
 
 
 @router.get('/{identifier}')
@@ -50,8 +51,11 @@ async def journal(identifier: UUID, before: Annotated[int | None, Query(gt=0)] =
 
 
 @router.post('/{identifier}/events')
-async def event(identifier: UUID, body: Annotated[service.Scan | service.Edit | service.DescribeFind | service.ExpectedNote | service.Close | service.Decision, Body(discriminator='action')],
-                request: Request, db: AsyncSession = Depends(get_session)):
+async def event(identifier: UUID, body: Annotated[
+                    service.Scan | service.Edit | service.DescribeFind | service.ExpectedNote | service.Close |
+                    service.Decision | service.CreateSection | service.CloseSection | service.MoveSection,
+                    Body(discriminator='action')],
+                request: Request, db: AsyncSession = Depends(get_session, scope='function')):
     return await service.apply(db, identifier, body, actor(request))
 
 

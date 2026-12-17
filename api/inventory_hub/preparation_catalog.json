@@ -99,9 +99,9 @@
         "role": "K",
         "min": 15,
         "items": [
-          "Až po mojej správe otvorte skúšobné počítanie bez zápisu do skladu. Vytvorte sekcie Predajňa a Sklad.",
-          "V prvej sekcii na skúšku započítajte 3 kusy rovnakého variantu, v druhej 2. Druhú sekciu uzavrite.",
-          "V prvej sekcii vyberte 1 kus a presuňte ho do druhej. Znovu ho nepípajte. Skontrolujte obe sekcie a celkový počet."
+          "V časti Inventúra zvoľte „Iba preveriť stav“ a „Vybrané položky“. Vyhľadajte a zaškrtnite jeden variant s jednoznačným EAN. Začnite skúšobné počítanie.",
+          "V časti Sekcie inventúry vytvorte Predajňu. Naskenujte tento variant trikrát. Vytvorte Sklad, naskenujte rovnaký variant dvakrát a zvoľte „Uzavrieť sekciu“.",
+          "Pri variante zvoľte „Presunúť“. Z Predajne do uzavretého Skladu presuňte 1 kus bez ďalšieho skenu. Obnovte stránku a pozrite denník. Máte 2 + 3 = 5 kusov. V Predajni môžete pokračovať skúškou H2."
         ]
       }
     ],
@@ -140,8 +140,9 @@
         "role": "K",
         "min": 15,
         "items": [
-          "Po mojej správe použite pripravený neznámy kód. Pri neznámom skene je už započítaný 1 kus. Vyplňte poznámku, značku, model, farbu, veľkosť a dostupné údaje zo štítka.",
-          "Zvoľte „Uložiť nález a pokračovať“. Skúste aj samostatný prípad bez čitateľného kódu. Skontrolujte čísla nálezov a počty po obnovení stránky."
+          "V režime „Iba preveriť stav“ vyberte otvorenú sekciu. Do poľa „EAN na započítanie“ vložte 0000000000000 (13 núl, iba na skúšku). Zadajte poznámku „Skúška – čierne tričko M“, veľkosť M a celkové množstvo 2. Prvý kus je už v týchto dvoch. Zvoľte „Uložiť nález a pokračovať“.",
+          "Zvoľte „Nález bez čitateľného kódu“. Zapíšte čierne tričko L, jeden kus a poznámku. Potom označte „Ďalší kód patrí viacerým variantom“ a naskenujte kód známeho variantu zo skúšky H1. Popíšte tretí nález, napríklad tričko XL, jeden kus.",
+          "Po obnovení máte tri rôzne čísla nálezov s množstvami 2, 1 a 1. Pôvodný variant má stále 5 kusov. Ukončite počítanie a zvoľte „Uložiť výsledky bez zmeny skladu“."
         ]
       }
     ],
@@ -223,8 +224,9 @@
         "role": "K",
         "min": 15,
         "items": [
-          "Až keď vám pošlem výsledky, prejdite dva ukážkové doklady. Na jednom ide o priamy predaj na kase, na druhom o odber webovej objednávky cez kasu.",
-          "Skontrolujte, či postup zodpovedá tomu, čo robíte pri odovzdaní. Pri zrušení rezervácie sa uvoľní kus bez fyzického príjmu. Skutočný predaj teraz nerobte."
+          "Bez nového predaja prejdite dva príklady. KASA-01 zo 3 kusov vydá 1, ostanú 2 aj po zopakovaní. WEB-02 z 3 kusov rezervuje 1, voľné sú 2. Po prevzatí sú fyzicky 2, pri zrušení pred prevzatím zostanú 3.",
+          "V Histórii pohybov skontrolujte pôvodný doklad aj variant. Pri osobnom odbere overte, či pokladňa zachová pôvodnú objednávku. Druhý samostatný predaj môže odpočítať ďalší kus. Ak už výdaj vidno, ďalší nezapisujte.",
+          "Pri xTrek samotné načítanie objednávky z Atomeru cez XML nič neodpočíta. Overte výdajku v xTrek → Sklad v smere Atomer → Hub. Kým nie je jasné, ktorý doklad výdaj zabezpečí, nič nepotvrdzujte. Pred spustením treba doriešiť ručný výdaj bez prevzatej výdajky a ochranu pri dvoch dokladoch."
         ]
       }
     ],
@@ -306,8 +308,9 @@
         "role": "K",
         "min": 15,
         "items": [
-          "V ukážke, ktorú vám pošlem, porovnajte tri prípady uvedené nižšie. Skontrolujte aj jeden variant s otáznikom bez potvrdeného počtu. Musí zostať na preverenie.",
-          "Skontrolujte, že na existujúcej karte ostalo množstvo po pripojení druhého webu rovnaké. Prijatie skutočných zásob a schválených núl patrí až do I7."
+          "V časti Inventúra zvoľte „Vybrané položky“ a prepnite filter „Skladová evidencia“ medzi „Bez evidencie (?)“ a „Potvrdená nula“. Stačí náhľad. Skutočné počítanie ani prijatie teraz nespúšťajte.",
+          "Na skúšobnej databáze ostali karte A po pripojení druhého webu 2 kusy. Overená karta B prešla po dvoch schváleniach z otázniku na 0 a po obnove späť na otáznik. Neoverená karta D ostala s otáznikom.",
+          "Až po zapnutí pravidla pri prechode začne nová skladová karta C s nulou. Príjem 2 kusov po 5 € bez DPH dal v skúške 2 kusy za 10 € aj po zopakovaní tej istej príjemky. Prijatie skutočných zásob a schválených núl patrí až do I7."
         ]
       }
     ],

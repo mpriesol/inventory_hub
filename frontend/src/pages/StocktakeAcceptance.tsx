@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { hubRequest, hubUser } from '../api/access';
 import { StocktakeBackup } from './StocktakeBackup';
+import { itemTitle } from './StocktakeItemLink';
 import type { CountSession } from './stocktakeReport';
 
 interface Entry {
@@ -50,6 +51,7 @@ export function StocktakeAcceptance({session,onAccepted}:{session:CountSession;o
   const number=(n:string|null|undefined)=>n==null?'?':Number(n).toLocaleString(i18n.language);
   const expired=!!review && Date.parse(review.expires_at)<=Date.now();
   const reason=(key:string)=>t('stocktake.reasons.'+key,{defaultValue:s('needsCheck')+' ('+key+')'});
+  const finds=useMemo(()=>new Map(session.lines.filter(line=>line.find_no).map(line=>[line.key,line])),[session.lines]);
   return <section className="st-evidence st-accept"><h2>{s('acceptTitle')}</h2>
     {!review?.accepted_at && <><label className="st-check"><input type="checkbox" checked={include} disabled={busy || !!pending.current}
       onChange={e=>changeOptions(e.target.checked)}/>{s('includeUnseen')}</label>
@@ -63,7 +65,10 @@ export function StocktakeAcceptance({session,onAccepted}:{session:CountSession;o
         {review.plan.changes.map(row=><tr key={row.key}><td>{row.name}</td><td>{row.sku}</td><td>{number(row.expected)}</td>
           <td>{number(row.target)}{row.starts_tracking && ' · '+s('startsTracking')}</td><td>{number(row.delta)}</td><td>{s('units.'+row.unit)}</td></tr>)}</tbody></table></div>
       {!!review.plan.exceptions.length && <details><summary>{s('exceptions')} ({review.plan.exceptions.length})</summary>
-        <ul>{review.plan.exceptions.map(row=><li key={row.key}>{row.name || row.ean} · {row.sku || row.ean} · {reason(row.reason!)}</li>)}</ul></details>}
+        <ul>{review.plan.exceptions.map(row=>{
+          const find=finds.get(row.key);
+          return <li key={row.key}>{find ? itemTitle(find,s('unknown')) : [row.name,row.sku || row.ean].filter(Boolean).join(' · ')} · {reason(row.reason!)}</li>;
+        })}</ul></details>}
       {review.first_approved_by && <p>{s('firstApprovedBy')} {review.first_approved_by} · {new Date(review.first_approved_at!).toLocaleString(i18n.language)}</p>}
       {review.accepted_at ? <><p>{s('acceptedBy')} {review.accepted_by} · {new Date(review.accepted_at).toLocaleString(i18n.language)}</p>
         <StocktakeBackup session={session} onRestored={onAccepted}/></> :

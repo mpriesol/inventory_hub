@@ -1,4 +1,4 @@
-"""Explicit stock start. Call activate only from confirmed count/receipt writers.
+"""Explicit stock start. For confirmed counts, receipts and approved post-cutover new cards.
 
 The caller holds the warehouse gate and the product's balance row lock and owns
 the transaction. Archival closing movements preserve ledger continuity; old FIFO

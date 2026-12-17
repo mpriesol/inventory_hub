@@ -1,4 +1,11 @@
+export interface CountSection {
+  id:string; name:string; closed_at:string|null; closed_by:string|null; created_at:string; created_by:string;
+  totals:Record<string,string>;
+}
+export type FindKind = 'unknown'|'ambiguous'|'no_code';
 export interface CountLine {
+  section_counts?:Record<string,string>; unassigned?:string;
+  find_no?:number|null; find_kind?:FindKind|null; mpn?:string|null;
   key: string; product_id: number | null; sku: string | null; ean: string | null;
   name: string | null; brand: string | null; category: string | null; unit: string;
   size_label: string | null; colour: string | null; note: string | null;
@@ -11,8 +18,11 @@ export interface CountHeader {
   report_saved_at:string|null; report_saved_by:string|null; accepted_at:string|null;
   revision: number; scope: Scope;
 }
-export interface PendingFind {scan_id:string; key:string; actor:string; ean:string}
-export interface CountSession extends CountHeader { lines: CountLine[]; last_scan_key: string | null; pending_finds:PendingFind[] }
+export interface PendingFind {
+  scan_id:string; key:string; actor:string; ean:string|null;
+  find_no?:number|null; find_kind?:FindKind|null; section_id?:string|null; unit?:string; can_change_unit?:boolean;
+}
+export interface CountSession extends CountHeader { sections?:CountSection[]; lines: CountLine[]; last_scan_key: string | null; pending_finds:PendingFind[] }
 export const metricKeys = ['scanned', 'expected', 'missing', 'extraKnown', 'extraUnknown', 'unconfirmed'] as const;
 export type Metric = typeof metricKeys[number];
 export type Bucket = { products: number; variants: number; units: Record<string, number> };
@@ -34,7 +44,8 @@ export function lookupTokens(value: string) {
 }
 export function matchesLookup(row: CountLine, tokens: string[]) {
   if (!tokens.length) return true;
-  const haystack = fold([row.name, row.family_name, row.family_code, row.sku, row.ean, ...row.search_codes, row.size_label, row.colour].filter(Boolean).join(' '));
+  const haystack = fold([row.name, row.family_name, row.family_code, row.sku, row.ean, ...row.search_codes, row.size_label, row.colour, row.mpn, row.note,
+    row.find_no && "#"+row.find_no].filter(Boolean).join(' '));
   return tokens.every(word => haystack.includes(word));
 }
 

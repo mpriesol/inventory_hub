@@ -26,7 +26,8 @@ class StocktakeTests(unittest.IsolatedAsyncioTestCase):
         await fixture.ReceivingDatabaseTests.asyncSetUp(self)
         async with self.engine.begin() as conn:
             raw = await conn.get_raw_connection()
-            for name in ('004_shop_product_content.sql','017_stock_adjustments.sql','020_user_sessions.sql','055_atomer_availability.sql','073_stocktakes.sql','074_stocktake_scopes.sql','075_stocktake_review.sql','076_stocktake_recovery.sql'):
+            for name in ('004_shop_product_content.sql','017_stock_adjustments.sql','020_user_sessions.sql','055_atomer_availability.sql','073_stocktakes.sql','074_stocktake_scopes.sql','075_stocktake_review.sql','076_stocktake_recovery.sql',
+                         '081_stocktake_sections.sql','082_stocktake_findings.sql'):
                 await raw.driver_connection.execute((Path(__file__).resolve().parents[2] / 'infra/db-init' / name).read_text())
         async with self.sessions() as db:
             await ProductIdentifierService(db).add_identifier(self.product_id,'5901234123457')
@@ -445,6 +446,19 @@ class StocktakeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM stock_tracking WHERE product_id=ANY(:ids)'),{'ids':[zid,lid,absent]}),0)
             self.assertEqual((await db.execute(text('SELECT product_id,qty_on_hand,total_value FROM stock_balances WHERE product_id=ANY(:ids)'),{'ids':[zid,lid,absent]})).all(),[(lid,8,18)])
             self.assertEqual((await db.execute(text("SELECT quantity,balance_after FROM stock_movements WHERE product_id=:id ORDER BY id"),{'id':lid})).all(),[(-8,0),(2,2),(-2,0),(8,8)])
+        # A previous restore left an audit marker. It predates the new count.
+        self.id=uuid4()
+        await self.post_count({lid:0})
+        async with self.sessions.begin() as db:
+            line=(await db.execute(text('''SELECT expected,opening_movement,movement_changed FROM stocktake_lines
+                WHERE stocktake_id=:id AND product_id=:pid'''),{'id':self.id,'pid':lid})).one()
+            self.assertIsNone(line.expected)
+            self.assertIsNotNone(line.opening_movement)
+            self.assertFalse(line.movement_changed)
+            self.assertEqual(await db.scalar(text('SELECT qty_on_hand FROM stock_balances WHERE product_id=:id'),{'id':lid}),0)
+        undo,_=await self.restore_preview()
+        async with self.sessions.begin() as db:
+            await recovery.confirm_restore(db,self.id,undo,'user:3')
         await self.physical_adjustment(lid,'3')
         async with self.sessions.begin() as db:
             self.assertEqual(await db.scalar(text('SELECT qty_on_hand FROM stock_balances WHERE product_id=:id'),{'id':lid}),3)

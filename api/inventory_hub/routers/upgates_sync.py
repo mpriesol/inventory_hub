@@ -18,7 +18,8 @@ Import scope (per approved design):
   validated EAN/UPC. Contradictory evidence is reported per family.
 - NEW products and EXISTING products (update_existing=true): product data
   only. Remote stock remains a shop snapshot, never a physical receipt or
-  an acquisition cost. Opening stock needs a separate audited workflow.
+  an acquisition cost. A separate post-cutover policy may confirm an initial
+  zero for brand-new physical cards without using the imported quantities.
 - Legacy include_stock=true requests are rejected before any import work.
 
 Endpoints:
@@ -55,6 +56,7 @@ from inventory_hub.db_models_ext import (
     StockBalance,
 )
 from inventory_hub.services.identifiers import ProductIdentifierService
+from inventory_hub.services.new_card_tracking import add_new_cards, new_card_zero_configured
 from inventory_hub.services.product_identity import (
     IDENTITY_WRITE_LOCK, RemoteIdentity, load_identity_index, verified_barcodes,
 )
@@ -293,6 +295,12 @@ def _mark_resolved_duplicates(families: list[dict], index) -> None:
 def _family_resolution(family: dict, index) -> tuple[list, Optional[dict]]:
     resolutions = [index.resolve(identity) for identity, _ in family["leaves"]]
     reasons = set(family["reasons"])
+    if new_card_zero_configured() and any(r.status == "unresolved" for r in resolutions):
+        # Never turn a bundle or an incomplete variant parent into a tracked SKU.
+        raw = family["payload"]
+        variants = bool(raw.get("variants"))
+        if raw.get("set_yn", False) is not False or raw.get("variants_exists_yn", variants) is not variants:
+            reasons.add("remote_identity_invalid")
     candidates = set()
     for resolution in resolutions:
         reasons.update(resolution.reasons)
@@ -512,9 +520,7 @@ async def register_observed_products(db, shop, products, *, selected_leaves, wan
                         product = index.products[resolution.product_id]
                     leaf_products.append(product)
                 if created_rows:
-                    db.add_all(created_rows)
-                    # Obtain IDs in one batched ORM flush, not once per leaf.
-                    await db.flush()
+                    await add_new_cards(db, created_rows)
                 from inventory_hub.product_editor_models import ProductEditorOverride
                 leaf_ids = [product.id for product in leaf_products]
                 attributed = set(await db.scalars(select(ProductVariantAttribute.product_id)
