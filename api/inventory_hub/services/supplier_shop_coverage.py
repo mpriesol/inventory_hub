@@ -191,13 +191,13 @@ async def _supplier_barcodes(db, snapshots):
     owners = defaultdict(set)
     if values:
         rows = await db.execute(text("""
-            SELECT DISTINCT sp.ean, s.code FROM supplier_products sp JOIN suppliers s ON s.id=sp.supplier_id
+            SELECT DISTINCT sp.ean, s.code, sp.brand FROM supplier_products sp JOIN suppliers s ON s.id=sp.supplier_id
             WHERE s.is_active AND sp.is_active AND NOT sp.is_discontinued AND sp.ean IS NOT NULL
               AND (sp.ean=ANY(CAST(:values AS text[])) OR sp.ean ~ '[/,;[:space:]]')
         """), {"values": list(values)})
-        for ean, code in rows:
+        for ean, code, brand in rows:
             for key in barcode_keys((ean,)):
-                owners[key].add(code)
+                owners[key].add((code, brand))
     return owners
 
 
@@ -220,11 +220,20 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop):
                 candidates.add(detail.owners[label])
             if card_brand in detail.owners:
                 candidates.add(detail.owners[card_brand])
-            for key in barcode_keys(identity.barcodes):
-                candidates.update(barcodes.get(key, ()))
+            # An EAN shared by different manufacturers cannot by itself
+            # attribute the shop row (or its stock card) to this supplier.
+            independent = bool(candidates)
+            offers = {offer for key in barcode_keys(identity.barcodes) for offer in barcodes.get(key, ())}
+            candidates.update(code for code, _ in offers)
             if len(candidates) != 1 or None in candidates:
                 unknown += 1
                 continue
+            brands = {detail.brand(value) for _, value in offers} - {""}
+            if not independent and brands and (len(brands) > 1 or (label and label not in brands)):
+                unknown += 1
+                continue
+            if not label and len(brands) == 1 and not conflict:
+                label = next(iter(brands))
             suppliers = candidates
         suppliers = suppliers & codes
         if not suppliers:

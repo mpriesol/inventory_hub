@@ -110,14 +110,14 @@ type GapQuery = { snapshot: string; supplier: string; source: CoverageSource; br
 function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   const { t } = useTranslation();
   const [offset, setOffset] = useState(0);
-  const [page, setPage] = useState<GapPage>();
+  const [result, setResult] = useState<{offset: number; page: GapPage}>();
+  const page = result?.offset === offset ? result.page : undefined;
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    setPage(undefined);
     setFailed(false);
     readinessGaps(query.snapshot, query.supplier, query.source, query.brand, offset, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setPage(data); })
+      .then(data => { if (!controller.signal.aborted) setResult({ offset, page: data }); })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
   }, [query, offset]);

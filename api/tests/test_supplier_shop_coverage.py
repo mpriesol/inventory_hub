@@ -12,6 +12,7 @@ from inventory_hub.atomer_availability_models import AtomerAvailabilityAdminSour
 from inventory_hub.db_models import Product, Shop, Supplier, SupplierProduct
 from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct
 from inventory_hub.routers import upgates_sync
+from inventory_hub.services.supplier_readiness_detail import Breakdown
 from inventory_hub.services.supplier_shop_coverage import shop_coverage
 
 
@@ -48,6 +49,32 @@ class SupplierShopCoverageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data["receipt-test"]["biketrek"],
                              dict(source="hub_links", total=None, missing=None, as_of=None, linked=1))
             self.assertEqual(unknown, {"biketrek": None, "xtrek": None})
+
+    async def test_catalog_brand_only_fills_blanks_and_rejects_conflicting_gtin_attribution(self):
+        async with self.sessions.begin() as db:
+            detail = Breakdown()
+            detail.brands["peak"] = "Peak Sports"
+            detail.brands["peak sports"] = "Peak Sports"
+            for sku, ean, brand in (("A", "4006381333931", "Peak Sports"), ("B", "5901234123457", "Peak"),
+                                    ("C", "5901234123457", "Other")):
+                db.add(SupplierProduct(supplier_id=self.supplier_id, supplier_sku=sku,
+                                       name=sku, ean=ean, brand=brand))
+            rows = [
+                {"code": "NO-BRAND", "ean": "4006381333931"},
+                {"code": "ALIAS", "ean": "4006381333931", "brand": "Peak"},
+                {"code": "MISMATCH", "ean": "4006381333931", "brand": "Other"},
+                {"code": "AMBIGUOUS", "ean": "5901234123457"},
+            ]
+            db.add(AtomerAvailabilityRun(id="by-gtin", status="ready", trigger="manual", request_hash="hash",
+                                         warehouse_id=self.warehouse_id, source_fetched_at=datetime.now(timezone.utc),
+                                         document={"source": rows, "coverage": {"kind": "buyers_only"}}))
+            await db.flush()
+            data, unknown = await shop_coverage(db, {"receipt-test"}, detail=detail)
+            self.assertEqual(unknown["xtrek"], 2)
+            self.assertEqual(data["receipt-test"]["xtrek"]["total"], 2)
+            group = detail.gaps["receipt-test", "Peak Sports", "xtrek"]
+            self.assertCountEqual([item[0] for item in group], ["NO-BRAND", "ALIAS"])
+            self.assertEqual(len((await db.scalars(select(ProductSupplySource))).all()), 2)
 
     async def test_partial_bike_snapshot_and_hidden_atomer_variant_with_inactive_card(self):
         upgates_sync._cache_save("biketrek", [{"code": "PARENT", "product_id": 1, "variants_exists_yn": True}])
