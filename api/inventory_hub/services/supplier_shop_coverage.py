@@ -16,7 +16,8 @@ from inventory_hub.services.order_collection import target_fingerprint
 from inventory_hub.services.product_identity import (
     IdentityIndex, RemoteIdentity, VERIFIED_BARCODE_TYPES, barcode_keys, verified_barcodes,
 )
-from inventory_hub.services.sku_policy import brand_key, list_brands
+from inventory_hub.services.sku_policy import brand_key
+from inventory_hub.services.supplier_readiness_detail import Breakdown
 from inventory_hub.services.supplier_catalog_coverage import active_offers
 
 
@@ -69,15 +70,22 @@ def _bike_leaves(shop_id, products, observed):
             brand = child.get("manufacturer") or parent.get("manufacturer") or ""
             if not isinstance(brand, str):
                 brand = ""
-            leaves.append((identity, brand, names, "remote_code_duplicate" in family["reasons"]))
+            title = next((d.get("name") for d in (child.get("descriptions") or parent.get("descriptions") or [])
+                          if isinstance(d, dict) and d.get("language") == "sk"), None)
+            leaves.append((identity, brand, names, "remote_code_duplicate" in family["reasons"], title or ""))
     return "upgates_cache", observed.isoformat(), leaves
 
 
-def _atomer(source, observed, rows):
+def _atomer(source, observed, rows, refs=None):
     if source == "upload":
         admin = atomer_source_state.parse_admin(rows)
+        if refs is not None:
+            refs.update(atomer_source_state._admin_refs(admin))
         rows = atomer_source_state.catalog_with_admin([], admin, complete=True)
+        inherited = {key: item.get("brand") for key, item in admin.items() if not item.get("conflict")}
         source = "atomer_admin"
+    else:
+        inherited = {row["code"]: row.get("brand") for row in rows if not row.get("conflict")}
     parents = {parent for row in rows if (parent := row.get("parent_code") or row.get("parent"))
                and row["code"] != parent}
     leaves = []
@@ -87,56 +95,88 @@ def _atomer(source, observed, rows):
             return None
         if code in parents:
             continue
-        identity = RemoteIdentity(0, code, barcodes=(row.get("ean") or "",))
+        parent = row.get("parent_code") or row.get("parent") or ""
+        identity = RemoteIdentity(0, code, parent_code=parent, barcodes=(row.get("ean") or "",))
         conflict = row.get("conflict") or any(reason.startswith(("source_identity", "source_duplicate", "source_parent"))
                                               for reason in row.get("reasons", []))
-        brand = row.get("brand")
-        leaves.append((identity, brand if isinstance(brand, str) else "", set(), conflict))
+        brand = row.get("brand") or inherited.get(parent)
+        leaves.append((identity, brand if isinstance(brand, str) else "", set(), conflict, row.get("name") or ""))
     return (source, observed.isoformat(), leaves) if leaves else None
 
 
-async def _xtrek(db):
-    # Atomer uses its own catalogue codes, not the staging Upgates native IDs.
-    # Compare observation times, never the date of the last reprocessed report.
+def _overlay(full, latest, refs):
+    # A buyers export omits hidden products. Keep the last complete universe,
+    # adding new leaves but never overriding contradictory identifiers.
+    merged = {row[0].code: row for row in full[2]}
+    parents = {item[0].parent_code for item in full[2] if item[0].parent_code}
+    for incoming in latest[2]:
+        item, brand, labels, conflict, name = incoming
+        if refs.get(item.code, item.code) in parents:
+            continue
+        old = merged.get(item.code)
+        if old:
+            prior, old_brand, _, blocked, previous_name = old
+            left, right = barcode_keys(prior.barcodes), barcode_keys(item.barcodes)
+            conflict = (blocked or conflict or bool(left and right and not left.intersection(right))
+                        or bool(brand and old_brand and brand_key(brand) != brand_key(old_brand))
+                        or bool(prior.parent_code and item.parent_code
+                                and prior.parent_code != refs.get(item.parent_code, item.parent_code)))
+            if conflict or (not right and left):
+                item = prior
+            brand, name = old_brand or brand, name or previous_name
+        merged[item.code] = (item, brand, labels, conflict, name)
+    return "atomer_combined", full[1], list(merged.values())
+
+
+async def _xtrek(db, archive=None):
+    # Keep the older full export even after a later buyers refresh. Cached
+    # identities contain no descriptions, prices or supplier credentials.
     result = (await db.execute(text("""
         SELECT * FROM (
-          (SELECT 'upload' AS source, imported_at AS observed, NULL::jsonb AS items, content, NULL::text AS admin_at
-           FROM atomer_availability_admin_sources WHERE complete)
-          UNION ALL
           (SELECT CASE WHEN document->'coverage'->>'kind'='admin_complete' THEN 'atomer_admin'
-                       ELSE 'atomer_buyers' END, source_fetched_at, document->'source', NULL,
-                  document->'coverage'->>'admin_source_at'
+                       ELSE 'atomer_buyers' END AS source, source_fetched_at AS observed,
+                  document->'source' AS items, document->'coverage'->>'admin_source_at' AS admin_at
            FROM atomer_availability_runs WHERE status IN ('ready','exported') AND product_ids IS NULL
-             AND source_fetched_at IS NOT NULL AND trigger <> 'opening'
+             AND source_fetched_at IS NOT NULL AND trigger <> 'opening' AND document ? 'source'
            ORDER BY source_fetched_at DESC, created_at DESC LIMIT 1)
           UNION ALL
-          (SELECT 'atomer_buyers', imported_at, identities, NULL, NULL FROM atomer_progress_sources
+          (SELECT 'atomer_buyers', imported_at, identities, NULL FROM atomer_progress_sources
            ORDER BY imported_at DESC LIMIT 1)
         ) snapshots ORDER BY observed DESC LIMIT 1
     """))).first()
-    if not result:
-        return None
-    try:
-        observed = min(result.observed, datetime.fromisoformat(result.admin_at)) if result.admin_at else result.observed
-        return await asyncio.to_thread(_atomer, result.source, observed, result.items or result.content)
-    except (AttributeError, TypeError, KeyError, ValueError):
-        return None
-
-
-async def _supplier_labels(db):
-    names = defaultdict(set)
-    for code, name in await db.execute(select(Supplier.code, Supplier.name).where(Supplier.is_active)):
-        names[brand_key(name)].add(code)
-        names[brand_key(code)].add(code)
-    exact = {name: next(iter(codes)) for name, codes in names.items() if len(codes) == 1}
-    brands = {}
-    for brand in (await list_brands(db))["brands"]:
-        if brand["kind"] == "brand" and len(brand["suppliers"]) == 1:
-            supplier = exact.get(brand_key(brand["suppliers"][0]["name"]))
-            if supplier:
-                for alias in brand["aliases"]:
-                    brands[brand_key(alias)] = supplier
-    return exact, brands
+    upload = (await db.execute(text("""
+        SELECT imported_at, source_sha256 FROM atomer_availability_admin_sources WHERE complete
+    """))).first()
+    latest = full = None
+    if result:
+        try:
+            observed = min(result.observed, datetime.fromisoformat(result.admin_at)) if result.admin_at else result.observed
+            latest = await asyncio.to_thread(_atomer, result.source, observed, result.items)
+        except (AttributeError, TypeError, KeyError, ValueError):
+            pass
+    if upload and (not latest or result.source != "atomer_admin" or observed < upload.imported_at):
+        key = (upload.imported_at, upload.source_sha256)
+        refs = {}
+        if archive is not None:
+            full, refs = archive.get(key, (None, refs))
+        if not full:
+            raw = await db.scalar(text("""
+                SELECT content FROM atomer_availability_admin_sources
+                WHERE complete AND source_sha256=:sha AND imported_at=:observed
+            """), dict(sha=upload.source_sha256, observed=upload.imported_at))
+            if raw:
+                try:
+                    full = await asyncio.to_thread(_atomer, "upload", upload.imported_at, raw, refs)
+                except (AttributeError, TypeError, KeyError, ValueError):
+                    pass
+                if full and archive is not None:
+                    archive.clear()
+                    archive[key] = full, refs
+        if full and (not latest or observed <= upload.imported_at):
+            return full
+        if full:
+            return await asyncio.to_thread(_overlay, full, latest, refs)
+    return latest
 
 
 async def _supplier_barcodes(db, snapshots):
@@ -161,19 +201,25 @@ async def _supplier_barcodes(db, snapshots):
     return owners
 
 
-def _counts(leaves, index, sources, names, brands, barcodes, codes):
+def _counts(leaves, index, sources, detail, barcodes, codes, shop):
     total, matched = Counter(), Counter()
     unknown = 0
-    for identity, brand, labels, conflict in leaves:
+    for identity, brand, labels, conflict, name in leaves:
         resolved = index.resolve(identity)
         card = index.products.get(resolved.product_id)
         if card and card.item_type != "stock":
             continue
+        card_brand = detail.brand(card.brand) if card else ""
+        label = detail.brand(brand) or card_brand
+        if label and card_brand and label != card_brand:
+            conflict = True
         suppliers = sources.get(resolved.product_id)
         if not suppliers:
-            candidates = {names.get(brand_key(label)) for label in labels}
-            if brand and brand_key(brand) in brands:
-                candidates.add(brands[brand_key(brand)])
+            candidates = {detail.names.get(brand_key(key)) for key in labels}
+            if label in detail.owners:
+                candidates.add(detail.owners[label])
+            if card_brand in detail.owners:
+                candidates.add(detail.owners[card_brand])
             for key in barcode_keys(identity.barcodes):
                 candidates.update(barcodes.get(key, ()))
             if len(candidates) != 1 or None in candidates:
@@ -185,14 +231,24 @@ def _counts(leaves, index, sources, names, brands, barcodes, codes):
             unknown += 1
             continue
         total.update(suppliers)
-        if card and not conflict:
+        linked = bool(card and not conflict)
+        if linked:
             matched.update(suppliers)
+        issue = "conflict" if conflict or resolved.status == "conflict" else "unresolved"
+        for code in suppliers:
+            if linked:
+                detail.card(code, label, card.id, code in sources.get(card.id, ()))
+            gap = (identity.code, name, next(iter(identity.barcodes), ""), issue)
+            detail.record(code, label, shop, 1, int(linked), () if linked else (gap,))
     return total, matched, unknown
 
 
-async def shop_coverage(db, supplier_codes: set[str]):
+async def shop_coverage(db, supplier_codes: set[str], *, detail=None, archive=None):
     if not supplier_codes:
         return {}, {"biketrek": None, "xtrek": None}
+    if detail is None:
+        detail = Breakdown()
+        await detail.register(db, supplier_codes)
     shops = dict((await db.execute(select(Shop.code, Shop.id).where(Shop.code.in_(("biketrek", "xtrek"))))).all())
     sources = defaultdict(set)
     links = active_offers()
@@ -200,6 +256,17 @@ async def shop_coverage(db, supplier_codes: set[str]):
              .join(Supplier, Supplier.id == links.c.supplier_id).where(Supplier.is_active).distinct())
     for card, code in await db.execute(query):
         sources[card].add(code)
+    products = (await db.execute(select(Product.id, Product.sku, Product.item_type, Product.brand,
+                                        Product.stock_unit, Product.is_active))).all()
+    aliases = dict((await db.execute(select(ProductCanonicalAlias.retired_product_id,
+                                            ProductCanonicalAlias.canonical_product_id))).all())
+    for card in products:
+        if not card.is_active or card.item_type != "stock" or card.id in aliases:
+            continue
+        label = detail.brand(card.brand)
+        direct = sources.get(card.id, set())
+        for code in (direct or {detail.owners.get(label)}) & supplier_codes:
+            detail.card(code, label, card.id, code in direct)
     result = {code: {} for code in supplier_codes}
     unattributed = {}
     snapshots = {}
@@ -211,7 +278,7 @@ async def shop_coverage(db, supplier_codes: set[str]):
                 # Missing or malformed snapshots must never mean an empty shop.
                 snapshot = None
         else:
-            snapshot = await _xtrek(db)
+            snapshot = await _xtrek(db, archive)
         if snapshot:
             snapshots[shop] = snapshot
             continue
@@ -222,17 +289,12 @@ async def shop_coverage(db, supplier_codes: set[str]):
         for code in supplier_codes:
             result[code][shop] = dict(total=None, missing=None, linked=counts[code], as_of=None, source="hub_links")
     if snapshots:
-        names, brands = await _supplier_labels(db)
         barcodes = await _supplier_barcodes(db, snapshots)
         # One compact projection for both identity indexes, including aliases
         # and inactive owners so contradictory evidence remains a conflict.
-        products = (await db.execute(select(Product.id, Product.sku, Product.item_type,
-                                            Product.stock_unit, Product.is_active))).all()
         identifiers = (await db.execute(select(ProductIdentifier.product_id, ProductIdentifier.identifier_type,
                                                 ProductIdentifier.value).where(ProductIdentifier.identifier_type.in_(
             (*VERIFIED_BARCODE_TYPES, IdentifierType.internal_sku))))).all()
-        aliases = dict((await db.execute(select(ProductCanonicalAlias.retired_product_id,
-                                                ProductCanonicalAlias.canonical_product_id))).all())
         for shop, (source, as_of, leaves) in snapshots.items():
             shop_id = shops.get(shop, 0) if shop == "biketrek" else 0
             mappings = []
@@ -246,11 +308,12 @@ async def shop_coverage(db, supplier_codes: set[str]):
             index = await asyncio.to_thread(IdentityIndex, shop_id, products, mappings, identifiers,
                                             canonical_aliases=aliases)
             totals, matched, unknown = await asyncio.to_thread(
-                _counts, leaves, index, sources, names, brands, barcodes, supplier_codes)
+                _counts, leaves, index, sources, detail, barcodes, supplier_codes, shop)
             del index
             unattributed[shop] = unknown
             for code in supplier_codes:
                 total = totals[code] if totals[code] or (not unknown and source != "atomer_buyers") else None
                 missing = total - matched[code] if total is not None else None
-                result[code][shop] = dict(total=total, missing=missing, linked=matched[code], as_of=as_of, source=source)
+                result[code][shop] = dict(total=total, missing=missing, linked=matched[code], as_of=as_of, source=source,
+                                          partial=bool(unknown or source == "atomer_buyers"))
     return result, unattributed

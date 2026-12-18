@@ -40,6 +40,7 @@ let stored = structuredClone(fixture);
 let failSave = false;
 let lockOnSave = false;
 const writes = [];
+let finishReadiness, failReport = false;
 global.fetch = async (path, init = {}) => {
   const url = new URL(path, 'https://hub.example.test');
   let data;
@@ -49,16 +50,25 @@ global.fetch = async (path, init = {}) => {
     assert.equal(init.method || 'GET', 'GET');
     const year = Number(url.searchParams.get('year'));
     const unknown = { total: null, linked: null, missing: null, as_of: null, source: 'unavailable' };
-    data = { year, unassigned: { xtrek: null, biketrek: 5 }, items: [
+    if (!url.searchParams.has('cached') && year === 2024) {
+      if (failReport) throw Error('offline');
+      await new Promise(resolve => { finishReadiness = resolve; });
+    }
+    data = { year, snapshot: 'abc', as_of: '2026-02-01T11:00:00Z', unassigned: { xtrek: null, biketrek: 5 }, items: [
       { subject: 'goods:fixture', name: 'Acme', code: 'fixture', aliases: ['Example'], card: 'active',
         feed_configured: true, b2b_configured: false, formats: ['PDF'],
         invoices: { total: 3, parsed: year === 2024 ? 1 : 2, headers: 1, credits: 1 },
-        coverage: { cards: 9, feed: { total: 12, linked: 9, missing: 3, source: 'catalog', as_of: '2024-01-02' },
+        availability: {source:'products'}, coverage: { cards: 9, linked_cards: 7, feed: { total: 12, linked: 9, missing: 3, source: 'catalog', as_of: '2024-01-02' },
           b2b: unknown, xtrek: { ...unknown, linked: 2, source: 'hub_links' },
           biketrek: { total: 9, linked: 9, missing: 0, as_of: '2024-01-02', source: 'upgates_cache' } } },
       { subject: 'pending:1', name: 'Pending', code: null, aliases: [], card: 'pending',
         feed_configured: null, b2b_configured: null, formats: null, invoices: null, coverage: null },
     ] };
+    data.items[0].brands = [{name: 'North Peak', invoices: 1, coverage: data.items[0].coverage}];
+  } else if (url.pathname === '/api/suppliers/readiness/gaps') {
+    assert.equal(url.searchParams.get('brand'), 'North Peak');
+    assert.equal(url.searchParams.get('source'), 'feed');
+    data = { total: 1, items: [{code: '00052', name: 'Peak M', ean: '', reason: 'unlinked'}] };
   }
   else if (['/api/suppliers/fixture/config', '/api/suppliers/sloger/config', '/api/suppliers/husky/config', '/api/suppliers/ariga/config', '/api/suppliers/paul-lange/config'].includes(url.pathname)) {
     if (init.method === 'PUT') {
@@ -342,17 +352,34 @@ async function input(element, value) {
       React.createElement(SupplierReadinessPage)));
     await tick();
   });
-  const supplierRows = () => document.querySelectorAll('.sr-row');
+  const supplierRows = () => document.querySelectorAll('.sr-row:not(.sr-brand)');
   assert.equal(supplierRows().length, 2);
   assert.deepEqual([...supplierRows()[0].querySelectorAll('td')].map(cell => cell.textContent),
-    ['Áno', 'Nie', 'Áno', '2 / 1', '9', '12 / 3', '—', 'Väzby 2', '9 / 0']);
+    ['Načítaný', 'Z produktov', 'Nie', 'Áno', '2 / 1', '9', '7', '12 / 3', '—', 'Väzby 2', '9 / 0']);
+  assert(document.querySelector('.sr-spin'), 'Cached result renders before refresh finishes');
+  await act(async () => { finishReadiness(); await tick(); });
+  assert.equal(document.querySelector('.sr-spin'), null);
+  const info = document.querySelector('.sr-scroll .help-hint button');
+  await click(info);
+  assert.equal(info.getAttribute('aria-expanded'), 'true');
+  await click(info);
+  await input(document.querySelector('input[type=search]'), 'north peak');
+  assert.equal(supplierRows().length, 1);
   await input(document.querySelector('input[type=search]'), 'example');
   assert.equal(supplierRows().length, 1);
   await click(supplierRows()[0].querySelector('button'));
   assert(document.querySelector('.sr-detail').textContent.includes('PDF'));
   assert(document.querySelector('.sr-detail a[href*="date_from=2024-01-01"]'));
+  assert(document.querySelector('.sr-detail').textContent.includes('Zabezpečuje produktový feed'));
+  assert(document.querySelector('.sr-brand').textContent.includes('North Peak'));
+  await click(document.querySelector('.sr-brand .sr-gap-button'));
+  assert(document.querySelector('.sr-gaps').textContent.includes('00052'));
+  await click(document.querySelector('[aria-label="Close modal"]'));
+  failReport = true;
+  await click(document.querySelector('header button'));
+  assert(document.querySelector('[role=alert]') && document.querySelector('.sr-brand'), 'Failed refresh retains expanded rows');
   await input(document.querySelector('.sr-controls label select'), '2023');
-  assert.equal(supplierRows()[0].querySelectorAll('td')[3].textContent, '1 / 2');
+  assert.equal(supplierRows()[0].querySelectorAll('td')[4].textContent, '1 / 2');
   await input(document.querySelector('input[type=search]'), '');
   await input(document.querySelector('.sr-controls select'), 'gaps');
   assert.equal(supplierRows().length, 1);

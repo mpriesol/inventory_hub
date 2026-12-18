@@ -2,7 +2,7 @@ import React, { useId, useRef, useState } from 'react';
 import './HelpHint.css';
 
 /** Mouse, keyboard and touch help. Essential status/errors stay outside hints. */
-export function HelpHint({ label, children }: { label: string; children: React.ReactNode }) {
+export function HelpHint({ label, children, symbol = '?' }: { label: string; symbol?: string; children: React.ReactNode }) {
   const id = useId(), button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false), [pinned, setPinned] = useState(false);
   const [position, setPosition] = useState<React.CSSProperties>({});
@@ -20,7 +20,7 @@ export function HelpHint({ label, children }: { label: string; children: React.R
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}
     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
     <button ref={button} type="button" className="help-hint-button" aria-label={label} aria-expanded={open}
-      aria-describedby={open ? id : undefined} onFocus={show} onClick={() => { if (pinned) close(); else { setPinned(true); show(); } }}>?</button>
+      aria-describedby={open ? id : undefined} onFocus={show} onClick={() => { if (pinned) close(); else { setPinned(true); show(); } }}>{symbol}</button>
     <span id={id} role="tooltip" className="help-hint-content" hidden={!open} style={position}>{children}</span>
   </span>;
 }

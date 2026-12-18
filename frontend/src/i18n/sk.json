@@ -291,7 +291,7 @@
     "biketrek": "BIKETREK",
     "cards": "Karty",
     "pair": "Spolu / bez väzby",
-    "invoicePair": "Bez položiek / s položkami",
+    "invoicePair": "Bez / s položkami",
     "parsed": "Spracované faktúry",
     "breakdown": "Faktúry {{year}} spolu {{total}} · Iba údaje {{headers}} · Originál bez položiek {{original}} · S položkami {{parsed}} · Dobropisy zvlášť {{credits}}",
     "unknown": "Chýba podklad",
@@ -299,7 +299,7 @@
     "linked": "S kartou",
     "missing": "Bez väzby",
     "catalog": "Katalóg",
-    "scope": "Feed a B2B ukazujú nastavenie v Hube. Pri produktoch je prvé číslo počet položiek, druhé počet bez potvrdenej väzby na aktívnu kartu. Pomlčka znamená chýbajúci podklad.",
+    "scope": "Počítame varianty a samostatné produkty. Kliknutím na zvýraznené číslo otvoríte zoznam na kontrolu. Pomlčka znamená chýbajúci podklad.",
     "attribution": "E-shopy zahŕňajú priradené varianty aj samostatné produkty z uložených podkladov. Bez určeného dodávateľa zostáva xTrek {{xtrek}} · BIKETREK {{biketrek}}.",
     "sources": {
       "catalog": "Produktový katalóg",
@@ -310,7 +310,8 @@
       "upgates_cache": "Uložený katalóg Upgates",
       "atomer_admin": "Administrácia Atomeru",
       "atomer_buyers": "Čiastkový export Atomeru",
-      "unavailable": "Bez načítaného katalógu"
+      "unavailable": "Bez načítaného katalógu",
+      "atomer_combined": "Úplný export Atomeru doplnený novšími údajmi"
     },
     "filters": {
       "all": "Všetci dodávatelia",
@@ -320,6 +321,51 @@
       "noB2b": "Bez B2B v Hube",
       "noParser": "Bez parsera faktúr",
       "unknown": "Neúplné počty"
+    },
+    "products": "Produktový",
+    "availability": "Dostupnosť",
+    "linkedCards": "Prepojené",
+    "loaded": "Načítaný",
+    "configured": "Nastavený",
+    "asOf": "Stav k {{date}}",
+    "refreshing": "Práve načítavam aktuálny stav…",
+    "gapHelp": "Položky bez jednoznačného priradenia k aktívnej karte. Pred založením novej karty skontrolujte jej identifikátory.",
+    "helpTitle": "Vysvetlenie stĺpcov",
+    "expired": "Zoznam sa nepodarilo načítať. Obnovte prehľad a skúste znova.",
+    "noBrand": "Bez značky",
+    "stockFailed": "Posledná aktualizácia zlyhala",
+    "brandNote": "Rozpis podľa značiek · Nastavenia platia pre dodávateľa. Faktúry rátame podľa priradených položiek. Jeden doklad môže zahŕňať viac značiek.",
+    "short": {
+      "products": "Z produktov",
+      "stock": "Samostatný",
+      "b2b": "B2B",
+      "unknown": "—"
+    },
+    "origin": {
+      "products": "Zabezpečuje produktový feed",
+      "stock": "Samostatný dostupnostný feed",
+      "b2b": "Zabezpečuje B2B",
+      "unknown": "Zdroj dostupnosti zatiaľ neoverený"
+    },
+    "reasons": {
+      "conflict": "Rozpor údajov",
+      "unresolved": "Bez zhody",
+      "unlinked": "Bez väzby",
+      "changed": "Zdroj sa zmenil"
+    },
+    "help": {
+      "supplier": "Rozbaľte dodávateľa pre zdroje, dátumy a prehľad jednotlivých značiek.",
+      "products": "Produktový feed obsahuje údaje o produktoch. Nastavený zdroj čaká na spracovanie, načítaný má uložený katalóg.",
+      "availability": "Zásoba u dodávateľa môže byť v produktovom feede, samostatnom feede alebo na B2B. Dátum posledného úspešného načítania nájdete v detaile. Vlastný sklad sa eviduje samostatne.",
+      "b2b": "Nastavený prístup v Hube alebo uložený katalóg B2B. Otvorením prehľadu sa prihlásenie neoveruje.",
+      "parser": "Hub pozná formát faktúr dodávateľa. Podporované formáty nájdete v detaile.",
+      "invoices": "Počet faktúr bez spracovaných položiek a s nimi za zvolený rok. Na úrovni značiek poznáme iba doklady s identifikovanými položkami. Dobropisy sú v detaile.",
+      "cards": "Jedinečné aktívne skladové karty určené podľa priameho prepojenia, jednoznačnej značky alebo zhody z e-shopu.",
+      "linkedCards": "Koľko z kariet Hubu má aktívnu väzbu na konkrétnu ponuku tohto dodávateľa.",
+      "feedCount": "Položky v poslednom načítanom produktovom katalógu a z nich počet bez aktívnej väzby na kartu.",
+      "b2bCount": "Položky načítané z B2B a z nich počet bez väzby na kartu. Samotné prihlásenie na spočítanie nestačí.",
+      "xtrekCount": "Položky Atomeru celkom a z nich počet bez jednoznačnej zhody s kartou. Úplný export zahŕňa aj skryté varianty.",
+      "biketrekCount": "Položky Upgates celkom a z nich počet bez jednoznačnej zhody s kartou. Zhoda s e-shopom ešte nepotvrdzuje ponuku dodávateľa."
     }
   },
   "workflow": {

@@ -356,11 +356,33 @@ def _validate_config_syntax(cfg: Dict[str, Any]) -> ValidationResult:
 # Endpoints
 # -----------------------------------------------------------------------------
 
+def _reports(request: Request):
+    from inventory_hub.services.supplier_readiness import Reports
+    if not hasattr(request.app.state, "supplier_reports"):
+        request.app.state.supplier_reports = Reports()
+    return request.app.state.supplier_reports
+
+
 @router.get("/suppliers/readiness", dependencies=[Depends(operator_access)])
-async def supplier_readiness_report(year: int = Query(ge=2000, le=2100), db: AsyncSession = Depends(get_session)):
-    from inventory_hub.services import supplier_readiness
-    configs = await asyncio.to_thread(lambda: supplier_readiness.connections(_list_supplier_codes()))
-    return await supplier_readiness.report(db, configs, year)
+async def supplier_readiness_report(request: Request, year: int = Query(ge=2000, le=2100),
+                                    cached: bool = False, db: AsyncSession = Depends(get_session)):
+    reports = _reports(request)
+    if cached:
+        return reports.previous(year)
+    return await reports.refresh(db, _list_supplier_codes, year)
+
+
+@router.get("/suppliers/readiness/gaps", dependencies=[Depends(operator_access)])
+async def supplier_readiness_gaps(request: Request, snapshot: str = Query(pattern=r"^[a-f0-9]{32}$"),
+                                  supplier: str = Query(max_length=100),
+                                  source: str = Query(pattern="^(feed|b2b|xtrek|biketrek)$"),
+                                  brand: str | None = Query(None, max_length=255),
+                                  offset: int = Query(0, ge=0), db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.supplier_readiness_detail import gap_page
+    entry = _reports(request).snapshots.get(snapshot)
+    if entry is None:
+        raise HTTPException(409, detail={"code": "readiness_snapshot_expired"})
+    return await gap_page(db, entry[1], supplier, source, brand, offset)
 
 
 @router.get("/suppliers", response_model=List[SupplierSummary])

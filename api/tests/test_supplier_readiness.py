@@ -132,9 +132,57 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         self.assertIsNone(rows["broken"]["b2b_configured"])
         self.assertFalse(rows["ariga"]["feed_configured"])
         self.assertFalse(rows["lasting"]["feed_configured"])
+        self.assertEqual(rows["lasting"]["availability"]["source"], "stock")
         self.assertTrue(rows["northfinder"]["feed_configured"])
         for code in ("ariga", "northfinder", "husky"):
             self.assertTrue(rows[code]["b2b_configured"])
             self.assertIsNone(rows[code]["coverage"]["b2b"]["total"])
         self.assertCountEqual(rows["lasting"]["formats"], ["PDF", "ISDOC"])
         self.assertCountEqual(rows["northfinder"]["formats"], ["PDF", "XLS", "XLSX"])
+
+    async def test_complete_csv_keeps_hidden_child_with_newer_buyers_source_and_scoped_gaps(self):
+        csv = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n"
+               "MODEL;;1;1;Model;Snow lab;\n"
+               "HIDDEN;1;2;0;Hidden;;4006381333931\n"
+               "ARCHIVE-1;;3;1;Standalone;;\n").encode()
+        async with self.sessions.begin() as db:
+            await db.execute(text("""
+                INSERT INTO sku_brands(code, name, kind, suppliers, source_ref, created_by)
+                VALUES ('QX','Snow Lab','brand','[{"name":"Invoice fixture supplier"}]','test','test'),
+                       ('QW','Second','brand','[{"name":"Invoice fixture supplier"}]','test','test'),
+                       ('QJ','Shared','brand','[{"name":"Invoice fixture supplier"},{"name":"Other fixture supplier"}]',
+                        'test','test')
+            """))
+            await db.execute(text("UPDATE products SET brand='Snow Lab' WHERE id=:id"), {"id": self.product_id})
+            await db.execute(text("""
+                INSERT INTO atomer_availability_admin_sources(id,complete,source_sha256,imported_at,content)
+                VALUES (1,true,repeat('a',64),now()-interval '2 days',:csv)
+            """), {"csv": csv})
+            await db.execute(text("""
+                INSERT INTO atomer_progress_sources(imported_at,identities,sha256,source_rows)
+                VALUES (now(), CAST(:items AS jsonb), repeat('b',64), 4)
+            """), {"items": json.dumps([{"code": "ARCHIVE-1"}, {"code": "NEW", "brand": "Snow Lab"},
+                                         {"code": "HIDDEN", "parent_code": "1"},
+                                         {"code": "SHARED", "brand": "Shared"}])})
+        url = "/suppliers/readiness?year=2026"
+        self.assertIsNone((await self.client.get(url + "&cached=true")).json())
+        result = (await self.client.get(url)).json()
+        row = next(item for item in result["items"] if item["code"] == "archive-fixture")
+        self.assertEqual(row["coverage"]["cards"], 1)
+        self.assertEqual(row["coverage"]["linked_cards"], 0)
+        self.assertEqual([b["name"] for b in row["brands"]], ["Second", "Shared", "Snow Lab"])
+        shop = row["brands"][-1]["coverage"]["xtrek"]
+        self.assertEqual((shop["total"], shop["linked"], shop["missing"]), (3, 1, 2))
+        self.assertEqual(shop["source"], "atomer_combined")
+        self.assertEqual(result["unassigned"]["xtrek"], 1)
+        self.assertEqual((await self.client.get(url + "&cached=true")).json(), result)
+        self.assertIsNone((await self.client.get("/suppliers/readiness?year=2024&cached=true")).json())
+        path = "/suppliers/readiness/gaps"
+        params = dict(supplier="archive-fixture", source="xtrek", brand="Snow Lab", snapshot=result["snapshot"])
+        gaps = await self.client.get(path, params=params)
+        self.assertTrue(all(gap["reason"] == "unresolved" for gap in gaps.json()["items"]))
+        self.assertCountEqual([gap["code"] for gap in gaps.json()["items"]], ["HIDDEN", "NEW"])
+        self.assertEqual((await self.client.get(path, params=params, headers={"Authorization": ""})).status_code, 401)
+        self.assertEqual((await self.client.get(path, params=dict(params, snapshot="0" * 32))).status_code, 409)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM product_supply_sources"), 0)
+        await self.assert_no_inventory_effects()

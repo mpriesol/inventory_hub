@@ -2,6 +2,8 @@
 
 Na stránke **xTrek → Dostupnosť** tlačidlo **Obnoviť zobrazenie** načíta výsledok, ktorý už je v Hube. **Porovnať s Atomerom** stiahne podklady z nastaveného zdroja a vytvorí nový náhľad. Nové porovnanie je potrebné po zmene údajov v Atomeri. Výsledné CSV sa pripravuje samostatnou akciou.
 
+Pre [pripravenosť dodávateľov](supplier-catalog.md#pripravenosť-dodávateľov) sa výrobca uchováva aj v zázname porovnania. Pri chýbajúcej značke sa môže použiť výrobca rodiča alebo jednoznačne identifikovanej karty. Zobrazenie starších skrytých položiek v prehľade nemení pravidlá čerstvosti dostupnosti.
+
 ## Počiatočný stav xTreku v Hube
 
 V administrácii Atomeru otvorte Tovar a kategórie, zrušte filtre tlačidlom **Reset**, skontrolujte počet produktov a zvoľte **Exportovať všetko**. Súbor načítajte v **Nastavenia → Pripojenia → Atomer**. V **xTrek → Dostupnosť** vytvorte čerstvý náhľad a ako správca zvoľte **Prevziať dostupnosti z Atomeru do Hubu**. Ide o jednorazový lokálny zápis. V Hube sa pri každom zdrojovom kóde uloží pozorovaná dodacia doba a viditeľnosť. Prepojená skladová karta ukáže obchodnú dostupnosť xTreku ku dňu prevzatia.
@@ -48,7 +50,7 @@ Migrácia `068_atomer_warehouse_sync.sql` pridáva schválený rozsah a denník 
 
 Správca zadá buyers XML do osobitnej súkromnej konfigurácie `shops/xtrek/config.json`, vetva `atomer_availability.export_url`. Voliteľné `admin_export_url` dopĺňa plný administratívny CSV export. URL sa cez API nevydávajú; prehliadač dostáva iba príznak nakonfigurovania. Žiadna adresa s privátnym kľúčom nie je predvoľbou v Gite.
 
-Buyers parser používa presné `PRODUCT_ID`, `PARENT_ID`, `EAN`, `PRODUCT_NAME`, `MAIN_IMAGE`, `AVAILABILITY` a `VISIBILITY`. Nepoužíva `COUNT_ON_STOCK` ako vlastnú zásobu. Každý nový náhľad stiahne zdroj znovu; to nie je dôkaz, že Atomer práve nanovo vygeneroval obsah. Porovnáva sa zdroj s aktuálnym Hubom, nikdy predchádzajúce CSV s Hubom. Nevyskytujúci sa produkt sa nepovažuje za skrytý, nulový ani odstránený.
+Buyers parser používa presné `PRODUCT_ID`, `PARENT_ID`, `MANUFACTURER`, `EAN`, `PRODUCT_NAME`, `MAIN_IMAGE`, `AVAILABILITY` a `VISIBILITY`. Nepoužíva `COUNT_ON_STOCK` ako vlastnú zásobu. Každý nový náhľad stiahne zdroj znovu; to nie je dôkaz, že Atomer práve nanovo vygeneroval obsah. Porovnáva sa zdroj s aktuálnym Hubom, nikdy predchádzajúce CSV s Hubom. Nevyskytujúci sa produkt sa nepovažuje za skrytý, nulový ani odstránený.
 
 ### Kde vziať zoznam produktov xTreku
 

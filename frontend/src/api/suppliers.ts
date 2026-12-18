@@ -253,7 +253,15 @@ export interface CardCoverage {
   missing: number | null;
   as_of: string | null;
   source: 'catalog' | 'catalog_partial' | 'b2b' | 'b2b_partial' | 'unavailable'
-    | 'upgates_cache' | 'atomer_admin' | 'atomer_buyers' | 'hub_links';
+    | 'upgates_cache' | 'atomer_admin' | 'atomer_buyers' | 'atomer_combined' | 'hub_links';
+  partial?: boolean;
+}
+
+type Coverage = {cards: number; linked_cards: number} & Record<CoverageSource, CardCoverage>;
+export interface ReadinessBrand { name: string; coverage: Coverage; invoices: number | null }
+export interface GapPage {
+  total: number;
+  items: Array<{ code: string; name: string; ean: string | null; reason: string }>;
 }
 
 export interface SupplierReadiness {
@@ -266,10 +274,14 @@ export interface SupplierReadiness {
   b2b_configured: boolean | null;
   formats: string[] | null;
   invoices: {total: number; parsed: number; headers: number; credits: number} | null;
-  coverage: ({cards: number} & Record<CoverageSource, CardCoverage>) | null;
+  coverage: Coverage | null;
+  brands: ReadinessBrand[];
+  availability: {source: 'products' | 'stock' | 'b2b' | 'unknown'; as_of: string | null; error: boolean};
 }
 
 export interface SupplierReadinessReport {
+  as_of: string;
+  snapshot: string;
   year: number;
   items: SupplierReadiness[];
   unassigned: Record<'biketrek' | 'xtrek', number | null>;
@@ -277,4 +289,15 @@ export interface SupplierReadinessReport {
 
 export function supplierReadiness(year: number, signal: AbortSignal) {
   return fetchJSON<SupplierReadinessReport>(`${API_BASE}/suppliers/readiness?year=${year}`, { signal });
+}
+
+export function cachedReadiness(year: number, signal: AbortSignal) {
+  return fetchJSON<SupplierReadinessReport | null>(`${API_BASE}/suppliers/readiness?year=${year}&cached=true`, { signal });
+}
+
+export function readinessGaps(snapshot: string, supplier: string, source: CoverageSource, brand: string | undefined,
+                              offset: number, signal: AbortSignal) {
+  const params = new URLSearchParams({ snapshot, supplier, source, offset: String(offset) });
+  if (brand !== undefined) params.set('brand', brand);
+  return fetchJSON<GapPage>(`${API_BASE}/suppliers/readiness/gaps?${params}`, { signal });
 }
