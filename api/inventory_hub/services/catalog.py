@@ -32,6 +32,7 @@ from inventory_hub.adapters.bike_brothers_catalog import parse_catalog as parse_
 from inventory_hub.adapters.zookee_catalog import parse_catalog as parse_zookee
 from inventory_hub.adapters.husky_catalog import parse_catalog as parse_husky
 from inventory_hub.adapters.ariga_catalog import parse_catalog as parse_ariga
+from inventory_hub.adapters.activent_catalog import parse_catalog as parse_activent
 from inventory_hub.adapters.gramino_catalog import parse_catalog as parse_gramino
 from inventory_hub.adapters.lasting_catalog import parse_catalog as parse_lasting
 from inventory_hub.catalog_types import CatalogDisplayProduct, CatalogPage, CatalogProduct, CatalogRow, CatalogSelection
@@ -50,7 +51,8 @@ class CatalogError(Exception):
 PARSERS = {"paul-lange": parse_catalog, "northfinder": parse_northfinder, "sloger": parse_sloger,
            "sk-profi-bike": parse_sk_profi_bike, "schindler": parse_schindler, "cyklo-zitny": parse_cyklo_zitny,
            "silvini": parse_silvini, "bike-brothers": parse_bike_brothers, "zookee": parse_zookee,
-           "husky": parse_husky, "ariga": parse_ariga, "lasting": parse_lasting, "gramino": parse_gramino}
+           "husky": parse_husky, "ariga": parse_ariga, "lasting": parse_lasting, "gramino": parse_gramino,
+           "activent-365": parse_activent}
 
 
 def folded(value: str) -> str:
@@ -365,6 +367,9 @@ async def refresh_catalog(db: AsyncSession, supplier: str, feed_key: str = "prod
         run.status, run.finished_at = FeedRunStatus.completed, now
         run.items_fetched, run.items_new, run.items_updated = len(records), new_count, updated_count
         run.items_unchanged = len(records) - new_count - updated_count
+        if parser_name == "activent-365" and getattr(records, "excluded", None):
+            run.items_error = sum(records.excluded.values())
+            run.error_details = {"excluded_rows": dict(records.excluded)}
         run.source_size_bytes = path.stat().st_size
         feed.last_run_id, feed.last_run_at = run.id, now
         feed.last_run_status, feed.last_run_items_count = FeedRunStatus.completed, len(records)

@@ -537,6 +537,7 @@ def parse_mapped(path, supplier, cfg, feed_key, definition, revision, native_par
     """Preserve native variant/price semantics; generic records need explicit SKU/name mappings."""
     with path.open("rb") as source:
         kind = detect_format(source.read(4096), definition.format)
+    native = None
     if native_parser and native_source_path(definition, native_parser) and kind == "xml":
         native = native_parser(path, supplier, cfg, feed_key)
         records = [(product, enrich_raw(raw)) for product, raw in native]
@@ -552,10 +553,16 @@ def parse_mapped(path, supplier, cfg, feed_key, definition, revision, native_par
         seen.add(product.code)
         product.source_hash = original.source_hash if original else raw["source_hash"]
         output.append((product, raw))
+    if getattr(native, "excluded", None):
+        # Retain the parser's source-row diagnostics when applying an overlay.
+        native[:] = output
+        return native
     return output
 
 
 def native_record_paths(parser):
+    if parser.__module__.endswith("activent_catalog"):
+        return ["feed/entry"]
     if parser.__module__.endswith("gramino_catalog"):
         return ["data/post"]
     if parser.__module__.endswith("cyklo_zitny_catalog"):

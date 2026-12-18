@@ -4,7 +4,7 @@ from datetime import date
 
 from sqlalchemy import select, text
 
-from inventory_hub.db_models import Supplier, SupplierProduct
+from inventory_hub.db_models import Product, Supplier, SupplierProduct
 from inventory_hub.services.sku_policy import brand_key, list_brands
 
 
@@ -76,6 +76,49 @@ class Breakdown:
                 self.labels[code].add(label)
                 self.documents[code, label].add(document)
 
+    async def preview_feed(self, db, code, coverage):
+        """Reuse the catalog projection. A suggestion never counts as an active supply link."""
+        from inventory_hub.services import catalog, catalog_hub_identity
+
+        keys = [key for key in self.gaps if key[0] == code and key[2] == "feed"]
+        ids = [offer for key in keys for offer in self.gaps[key]]
+        if not ids:
+            return
+        candidates, counts = {}, Counter()
+        for start in range(0, len(ids), 500):
+            rows = await db.scalars(select(SupplierProduct).join(Supplier).where(
+                Supplier.code == code, SupplierProduct.id.in_(ids[start:start + 500])))
+            sources = {row.id: row for row in rows}
+            offers = [catalog.public_product(row, display=True) for row in sources.values()
+                      if row.is_active and not row.is_discontinued and (row.attributes or {}).get("catalog")]
+            await catalog_hub_identity.attach(db, offers, sources)
+            matched = {offer.hub_product_id for offer in offers if offer.hub_product_id}
+            active = set(await db.scalars(select(Product.id).where(
+                Product.id.in_(matched), Product.is_active, Product.item_type == "stock"))) if matched else set()
+            for offer in offers:
+                reason = "unresolved"
+                if offer.hub_identity_status == "conflict" or offer.import_blockers:
+                    reason = "conflict"
+                elif offer.hub_product_id in active:
+                    reason = "candidate"
+                    counts[offer.hub_product_id] += 1
+                candidates[offer.id] = (offer, reason)
+        summary = Counter()
+        for key in keys:
+            items = []
+            for item in self.gaps[key]:
+                offer, reason = candidates.get(item, (None, "changed"))
+                if offer is None:
+                    items.append(("—", "", "", reason, None))
+                else:
+                    if reason == "candidate" and counts[offer.hub_product_id] != 1:
+                        reason = "conflict"
+                    items.append((offer.code, offer.name, next(iter(offer.eans), ""), reason,
+                                  offer.hub_sku if reason == "candidate" else None))
+                summary[reason] += 1
+            self.gaps[key] = sorted(items, key=lambda row: (row[3] != "conflict", row[1], row[0]))
+        coverage["feed"]["preview"] = dict(summary)
+
     def rows(self, code, coverage):
         for card_id, (label, linked) in self.cards[code].items():
             self.labels[code].add(label)
@@ -96,6 +139,10 @@ class Breakdown:
                 result[source] = dict(data, total=None if unknown and not total else total,
                                       linked=linked if total or not unknown else None,
                                       missing=None if unknown else total - linked)
+            if "preview" in coverage["feed"]:
+                result["feed"]["preview"] = dict(Counter(
+                    item[3] for item in self.gaps.get((code, label, "feed"), ())))
+                result["feed"].pop("excluded", None)
             rows.append(dict(name=label, coverage=result, invoices=len(self.documents[code, label]) or None))
         return rows
 
@@ -111,6 +158,9 @@ async def gap_page(db, gaps, supplier, source, brand, offset):
         offset = max(0, offset - len(group))
         if len(page) == 50:
             break
+    if source == "feed" and page and isinstance(page[0], tuple):
+        return {"total": total, "items": [dict(code=sku, name=name, ean=ean, reason=reason, hub_sku=hub_sku)
+                                          for sku, name, ean, reason, hub_sku in page]}
     if source in ("feed", "b2b") and page:
         fields = await db.execute(select(SupplierProduct.id, SupplierProduct.supplier_sku,
                                          SupplierProduct.name, SupplierProduct.ean)

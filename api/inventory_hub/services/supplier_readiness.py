@@ -138,6 +138,8 @@ async def report(db, configs, year, *, detail=None, archive=None):
         FROM supplier_availability_settings a JOIN suppliers s ON s.id=a.supplier_id
     """))}
     catalogs = await catalog_coverage(db, codes, detail=detail)
+    if "activent-365" in catalogs:
+        await detail.preview_feed(db, "activent-365", catalogs["activent-365"])
     shops, unassigned = await shop_coverage(db, codes, detail=detail, archive=archive)
     items = []
     for subject, owner in goods.items():
