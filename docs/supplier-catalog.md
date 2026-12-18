@@ -30,6 +30,14 @@ Use **Stiahnuť feed** on the Gramino catalog to refresh the configured private 
 
 The partner XML is priced in CZK. Leave all amount bindings empty. EUR recommended retail and purchase prices come from the Slovak B2B or the active EUR price list. Refreshing this catalog does not enable a schedule, create physical inventory or publish to a shop.
 
+## Activent 365
+
+**Dodávatelia → Activent 365 → Katalóg → Stiahnuť feed** spracuje zdroj `products` vo formáte `feed/entry`. **Získať pôvodný feed** len uloží súbor. Prehľad počíta položky s identitou, po rozbalení uvádza zvlášť počty vyradených riadkov. Zdroj neuvádza samostatný kód variantu. Kľúč ponuky tvorí pôvodný platný a jedinečný GTIN z `extra_EAN_EAN` vrátane úvodných núl. Tento údaj nedokazuje kód výrobcu alebo PLU na faktúre. Aj pri ekvivalentnom zápise UPC/EAN sa vyradia všetky výskyty duplicitného kódu. Bez použiteľných položiek zlyhá celé načítanie a posledný úspešný katalóg ostane dostupný.
+
+Značka pochádza z `u_brand` vrátane dvoch zápisov 3F Vision. `Produkt`, `Popis` a pôvodný text `extra_EAN_Varianta` nepreukazujú spoločný kód rodiny. Cenníky ostávajú v origináli do overenia meny a základu DPH. [Dostupnosť](supplier-availability.md) dodáva ten istý súbor. Katalóg nemení sklad, nezapína plánovanie a neposiela produkty na e-shopy.
+
+Rozbalený riadok pripravenosti uvádza aj predbežné zhody nepripojených ponúk Activentu. Kliknutím na počet bez väzby vo feede sa zobrazia kandidáti s existujúcim SKU, rozpory a položky bez zhody. Používa sa overenie identity z katalógu, vrátane značky a známych osí variantu. Viac návrhov na jednu kartu vyžaduje kontrolu. Zhoda bez porovnateľných údajov o variante potrebuje ručné overenie. Počet aktívnych väzieb sa náhľadom nemení.
+
 ## Pripravenosť dodávateľov
 
 V časti **Dodávatelia → Pripravenosť** (`/suppliers/readiness`) je jeden riadok na dodávateľa tovaru zo [spoločného zoznamu](invoice-archive.md#annual-supplier-check). Hľadanie zahŕňa značky a aliasy. Rozbalením zobrazíte zdroje, dátumy a riadky značiek vrátane tých, ktoré ešte nemajú karty. Nápoveda pri stĺpcoch vysvetľuje počítanie. Zvýraznený počet otvorí položky na kontrolu po 50.

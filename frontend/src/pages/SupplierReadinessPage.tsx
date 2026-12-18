@@ -46,9 +46,18 @@ function Counts({ data, open }: { data?: CardCoverage; open: () => void }) {
       <span className="sr-muted">{formatNumber(data.missing, i18n.language)}</span>}</>;
 }
 
+function Preview({ data }: { data?: CardCoverage['preview'] }) {
+  const { t } = useTranslation();
+  if (!data) return null;
+  return <p><strong>{t('readiness.proposals')}</strong> · {t('readiness.previewCounts', {
+    matches: data.candidate || 0, conflicts: (data.conflict || 0) + (data.changed || 0), unmatched: data.unresolved || 0,
+  })}</p>;
+}
+
 function Details({ row, year }: { row: SupplierReadiness; year: number }) {
   const { t, i18n } = useTranslation();
   const { code, coverage, invoices, formats } = row;
+  const excluded = coverage?.feed.excluded;
   const number = (value: number | null) => formatNumber(value, i18n.language);
   const supplier = encodeURIComponent(code || '');
   const dates = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeZone: 'Europe/Bratislava' });
@@ -73,6 +82,11 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
         </div>;
       })}
     </div>}
+    {excluded && <p>{t('readiness.exclusions', {
+      accepted: number(coverage.feed.total), missing: excluded.missing || 0, invalid: excluded.invalid || 0,
+      duplicate: excluded.duplicate || 0, incomplete: excluded.incomplete || 0,
+    })}</p>}
+    <Preview data={coverage?.feed.preview}/>
     {row.availability && <div>
       <strong>{t('readiness.availability')}</strong> · {t('readiness.origin.' + row.availability.source)}
       {row.availability.as_of && <> · {dates.format(new Date(row.availability.as_of))}</>}
@@ -91,7 +105,7 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
   </div>;
 }
 
-type GapQuery = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; title: string };
+type GapQuery = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; title: string; preview?: CardCoverage['preview'] };
 
 function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   const { t } = useTranslation();
@@ -110,11 +124,12 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   return <Modal open onClose={close} align="center" title={query.title}>
     <div role="dialog" aria-label={query.title} className="sr-gaps">
       {failed ? <p role="alert">{t('readiness.expired')}</p> : !page ? <p>{t('common.loading')}</p> : <>
-        <p>{t('readiness.gapHelp')}</p>
+        <Preview data={query.preview}/>
+        <p>{t(query.preview ? 'readiness.proposalHelp' : 'readiness.gapHelp')}</p>
         <div className="sr-gap-list">{page.items.map((item, index) =>
           <div key={index}><div><strong>{item.code}</strong> {item.name}
-            {item.ean && <small>EAN {item.ean}</small>}</div>
-            <span>{t('readiness.reasons.' + item.reason)}</span></div>)}</div>
+            {item.ean && item.ean !== item.code && <small>EAN {item.ean}</small>}</div>
+            <span>{t('readiness.reasons.' + item.reason)}{item.hub_sku && <small>{item.hub_sku}</small>}</span></div>)}</div>
         <div className="sr-actions">
           <button type="button" disabled={!offset} onClick={() => setOffset(n => n - 50)}>←</button>
           {offset + 1}–{offset + page.items.length} / {page.total}
@@ -158,7 +173,7 @@ function ReadinessTable({ rows, year, snapshot }: { rows: SupplierReadiness[]; y
       <td data-label={columns[7][1]}>{formatNumber(coverage?.linked_cards, i18n.language)}</td>
       {sources.map(key => <td key={key} data-label={t('readiness.' + key)}>
         <Counts data={coverage?.[key]} open={() => setGap({
-          snapshot, supplier: row.code, source: key, brand: brand?.name,
+          snapshot, supplier: row.code, source: key, brand: brand?.name, preview: coverage?.[key].preview,
           title: [row.name, brand && (brand.name || t('readiness.noBrand')), t('readiness.' + key), t('readiness.missing')].filter(Boolean).join(' · ')
         })}/></td>)}
     </>;

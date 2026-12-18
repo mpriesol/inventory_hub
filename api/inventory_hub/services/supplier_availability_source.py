@@ -41,6 +41,8 @@ def configuration(supplier, feed_key):
     parser = parser or (supplier if supplier in catalog.PARSERS else None)
     if parser not in catalog.PARSERS or parser == "silvini":
         raise AvailabilityError("supplier_availability_parser_unavailable", 422)
+    if parser == "activent-365" and (feed_key == "stock" or source.get("type") == "stock"):
+        raise AvailabilityError("supplier_availability_source_missing", 422)
     if parser == "lasting" and feed_key != "stock" and source.get("type") != "stock":
         raise AvailabilityError("supplier_availability_source_missing", 422)
     if source.get("mode") == "ariga-b2b":
@@ -145,6 +147,10 @@ def _source_rows(path, supplier, cfg, feed_key, parser):
     is_stock = feed_key == "stock" or (cfg["feeds"]["sources"][feed_key].get("type") == "stock")
     if parser == "silvini":
         raise AvailabilityError("supplier_availability_parser_unavailable", 422)
+    elif parser == "activent-365":
+        from inventory_hub.adapters.activent_catalog import read_stock
+        for sku, raw, error in read_stock(path):
+            yield sku, raw, None, None, error
     elif parser == "lasting":
         from inventory_hub.adapters.lasting_catalog import read_stock
         for sku, raw, error in read_stock(path):

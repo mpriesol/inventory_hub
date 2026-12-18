@@ -71,6 +71,7 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
         Supplier.code, SupplierFeed.id.label("feed_id"), SupplierFeed.last_run_at,
         parser.label("parser"), SupplierFeedRun.items_fetched,
         SupplierFeedRun.error_details["husky_b2b_count"].label("quotes"),
+        SupplierFeedRun.error_details["excluded_rows"].label("excluded"),
         SupplierProduct.brand, func.count(SupplierProduct.id).label("indexed"),
         func.count(SupplierProduct.id).filter(stock_only).label("extra"),
         func.count(links.c.card_id).filter(included).label("linked"),
@@ -116,6 +117,10 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
     for row, indexed, extra, linked in runs.values():
         supplier = result[row.code]
         observed = row.last_run_at.isoformat()
+        if row.parser == "activent-365" and row.excluded:
+            totals = supplier["feed"].setdefault("excluded", {})
+            for reason, count in row.excluded.items():
+                totals[reason] = totals.get(reason, 0) + count
         if row.parser == "ariga":
             _include(supplier["b2b"], "b2b", row.items_fetched, indexed, linked, observed)
             continue

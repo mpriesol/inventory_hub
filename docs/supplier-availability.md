@@ -5,6 +5,10 @@
 V **Nastavenia → Dostupnosť → Northfinder** zvoľte **Skontrolovať rozsah synchronizácie**. Náhľad ukazuje stav profilu BIKETREK/NORTHFINDER, počet miestnych kariet, samostatných produktov a variantov aj prípadné prekážky. Operátor ho môže načítať. Administrátor môže potvrdiť zapnutie alebo vypnutie. Pri stratenej odpovedi obnovte náhľad a skontrolujte uložený stav. [Otvoriť nastavenie](https://hub.biketrek.sk/settings/availability?supplier=northfinder)
 
 
+### Activent 365
+
+[Spoločný zdroj produktov](supplier-catalog.md#activent-365) používa pre aktuálny počet u dodávateľa iba celé nezáporné `availability`. Nula znamená nulový počet u dodávateľa. Prázdna alebo chybná hodnota nezakladá nulu. `availability7d` sa k tomuto stavu nepripočítava. Odmietnuté a chýbajúce identifikátory ostávajú v diagnostike. Indexovanie katalógu nezapína pravidelné sťahovanie dostupností ani publikovanie na e-shop.
+
 ## Pre obsluhu
 
 V obrazovke **Dostupnosti a synchronizácia** má každý dodávateľ samostatný zdroj, interval sťahovania, platnosť údajov a vypínač automatického načítavania. Nové nastavenia sú vypnuté. Najprv vyberte nakonfigurovaný feed a uložte nastavenia; potom môžete spustiť načítanie ručne aj bez zapnutia automatiky. Spustenie zaradí úlohu do frontu. Obrazovka zobrazuje prebiehajúci beh, posledný úspech, chybu a ďalší termín.

@@ -255,13 +255,15 @@ export interface CardCoverage {
   source: 'catalog' | 'catalog_partial' | 'b2b' | 'b2b_partial' | 'unavailable'
     | 'upgates_cache' | 'atomer_admin' | 'atomer_buyers' | 'atomer_combined' | 'hub_links';
   partial?: boolean;
+  excluded?: { missing?: number; invalid?: number; duplicate?: number; incomplete?: number };
+  preview?: { candidate?: number; conflict?: number; unresolved?: number; changed?: number };
 }
 
 type Coverage = {cards: number; linked_cards: number} & Record<CoverageSource, CardCoverage>;
 export interface ReadinessBrand { name: string; coverage: Coverage; invoices: number | null }
 export interface GapPage {
   total: number;
-  items: Array<{ code: string; name: string; ean: string | null; reason: string }>;
+  items: Array<{ code: string; name: string; ean: string | null; reason: string; hub_sku?: string | null }>;
 }
 
 export interface SupplierReadiness {

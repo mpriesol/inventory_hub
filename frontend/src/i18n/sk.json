@@ -329,6 +329,10 @@
     "configured": "Nastavený",
     "asOf": "Stav k {{date}}",
     "refreshing": "Práve načítavam aktuálny stav…",
+    "proposals": "Náhľad bez zápisu",
+    "previewCounts": "Možné zhody {{matches}} · Na kontrolu {{conflicts}} · Bez zhody {{unmatched}}",
+    "proposalHelp": "Pri návrhu je uvedené SKU existujúcej karty. Pred prepojením skontrolujte značku a presný variant.",
+    "exclusions": "Vo feede je {{accepted}} jednoznačných položiek. Mimo počtov ostávajú riadky bez EAN ({{missing}}), s neplatným EAN ({{invalid}}), s duplicitným EAN ({{duplicate}}) a bez názvu alebo značky ({{incomplete}}).",
     "gapHelp": "Položky bez jednoznačného priradenia k aktívnej karte. Pred založením novej karty skontrolujte jej identifikátory.",
     "helpTitle": "Vysvetlenie stĺpcov",
     "expired": "Zoznam sa nepodarilo načítať. Obnovte prehľad a skúste znova.",
@@ -348,6 +352,7 @@
       "unknown": "Zdroj dostupnosti zatiaľ neoverený"
     },
     "reasons": {
+      "candidate": "Možná zhoda",
       "conflict": "Rozpor údajov",
       "unresolved": "Bez zhody",
       "unlinked": "Bez väzby",

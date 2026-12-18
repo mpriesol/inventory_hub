@@ -121,3 +121,13 @@
   .sr-row .sr-gap-button { min-height: 0; }
   .sr-scroll .sr-row td::before { font-size: 11px; }
 }
+@media (min-width: 801px) and (max-width: 1500px) {
+  .sr-scroll th, .sr-row td { padding-inline: 4px; font-size: 12px; }
+  .sr-scroll th:first-child { min-width: 118px; }
+  .sr-scroll .sr-row th button { max-width: 136px; }
+  .sr-scroll thead th, .sr-scroll thead small { white-space: normal; }
+  .sr-scroll thead small { line-height: 1.2; }
+  .sr-scroll .help-hint { margin-inline-start: 2px; }
+  .sr-scroll .sr-brand th { white-space: normal; overflow-wrap: anywhere; }
+}
+.sr-gap-list > div > span { max-width: 42%; text-align: right; overflow-wrap: anywhere; }

@@ -58,7 +58,7 @@ global.fetch = async (path, init = {}) => {
       { subject: 'goods:fixture', name: 'Acme', code: 'fixture', aliases: ['Example'], card: 'active',
         feed_configured: true, b2b_configured: false, formats: ['PDF'],
         invoices: { total: 3, parsed: year === 2024 ? 1 : 2, headers: 1, credits: 1 },
-        availability: {source:'products'}, coverage: { cards: 9, linked_cards: 7, feed: { total: 12, linked: 9, missing: 3, source: 'catalog', as_of: '2024-01-02' },
+        availability: {source:'products'}, coverage: { cards: 9, linked_cards: 7, feed: { total: 12, linked: 9, missing: 3, excluded: {missing: 2}, preview: {candidate: 1, unresolved: 2}, source: 'catalog', as_of: '2024-01-02' },
           b2b: unknown, xtrek: { ...unknown, linked: 2, source: 'hub_links' },
           biketrek: { total: 9, linked: 9, missing: 0, as_of: '2024-01-02', source: 'upgates_cache' } } },
       { subject: 'pending:1', name: 'Pending', code: null, aliases: [], card: 'pending',
@@ -68,7 +68,7 @@ global.fetch = async (path, init = {}) => {
   } else if (url.pathname === '/api/suppliers/readiness/gaps') {
     assert.equal(url.searchParams.get('brand'), 'North Peak');
     assert.equal(url.searchParams.get('source'), 'feed');
-    data = { total: 1, items: [{code: '00052', name: 'Peak M', ean: '', reason: 'unlinked'}] };
+    data = { total: 1, items: [{code: '00052', name: 'Peak M', ean: '', reason: 'candidate', hub_sku: 'OLD-007'}] };
   }
   else if (['/api/suppliers/fixture/config', '/api/suppliers/sloger/config', '/api/suppliers/husky/config', '/api/suppliers/ariga/config', '/api/suppliers/paul-lange/config'].includes(url.pathname)) {
     if (init.method === 'PUT') {
@@ -374,6 +374,9 @@ async function input(element, value) {
   assert(document.querySelector('.sr-brand').textContent.includes('North Peak'));
   await click(document.querySelector('.sr-brand .sr-gap-button'));
   assert(document.querySelector('.sr-gaps').textContent.includes('00052'));
+  assert(document.querySelector('.sr-gaps').textContent.includes('OLD-007'));
+  assert(document.querySelector('.sr-gaps').textContent.includes('Možné zhody 1'));
+  assert(document.querySelector('.sr-detail').textContent.includes('bez EAN (2)'));
   await click(document.querySelector('[aria-label="Close modal"]'));
   failReport = true;
   await click(document.querySelector('header button'));
