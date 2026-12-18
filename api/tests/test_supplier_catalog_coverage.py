@@ -72,3 +72,26 @@ class SupplierCatalogCoverageTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(data["husky"]["feed"]["missing"])
             self.assertEqual(data["husky"]["b2b"]["total"], 3)
             self.assertIsNone(data["husky"]["b2b"]["missing"])
+
+    async def test_stock_in_product_feed_and_gaps_keep_brand_and_leading_zeroes(self):
+        from inventory_hub.services.supplier_readiness_detail import Breakdown, gap_page
+        from inventory_hub.services.supplier_readiness import _availability
+        async with self.sessions.begin() as db:
+            supplier = Supplier(code="both-feeds", name="Combined")
+            feed = SupplierFeed(supplier=supplier, code="products", name="Listing", feed_type="products")
+            run = SupplierFeedRun(feed=feed, run_number=1, status=FeedRunStatus.completed, items_fetched=2)
+            db.add(run)
+            await db.flush()
+            feed.last_run_id, feed.last_run_at = run.id, datetime.now(timezone.utc)
+            for sku, brand, qty in (("0042", "Small", 0), ("ABC", "Big", None)):
+                db.add(SupplierProduct(supplier=supplier, supplier_sku=sku, name="Variant", brand=brand,
+                                       source_feed=feed, stock_qty=qty, last_seen_run_id=run.id))
+            await db.flush()
+            detail = Breakdown()
+            data = await catalog_coverage(db, {"both-feeds"}, detail=detail)
+            self.assertEqual(data["both-feeds"]["feed"]["missing"], 2)
+            self.assertEqual(_availability("both-feeds", None, None, detail)["source"], "products")
+            page = await gap_page(db, detail.gaps, "both-feeds", "feed", "Small", 0)
+            self.assertEqual(page["total"], 1)
+            self.assertEqual(page["items"][0]["code"], "0042")
+            self.assertEqual((await gap_page(db, detail.gaps, "both-feeds", "feed", None, 2))["items"], [])

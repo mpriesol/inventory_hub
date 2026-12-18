@@ -43,7 +43,7 @@ def active_offers():
     )
 
 
-async def catalog_coverage(db, supplier_codes: set[str]) -> dict[str, dict]:
+async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict[str, dict]:
     result = {code: {"cards": 0, "feed": _empty(), "b2b": _empty()} for code in supplier_codes}
     if not supplier_codes:
         return result
@@ -60,43 +60,66 @@ async def catalog_coverage(db, supplier_codes: set[str]) -> dict[str, dict]:
         (parser == "zookee", SupplierProduct.attributes["catalog"]["warnings"].contains(["stock_feed_only"])),
         else_=False,
     )
-    runs = (
-        select(SupplierFeed.supplier_id, SupplierFeed.last_run_at, parser.label("parser"),
-               SupplierFeedRun.items_fetched, SupplierFeedRun.error_details["husky_b2b_count"].label("quotes"),
-               func.count(SupplierProduct.id).label("indexed"),
-               func.count(SupplierProduct.id).filter(stock_only).label("extra"),
-               func.count(links.c.card_id).filter(stock_only.is_not(True)).label("linked"))
-        .select_from(SupplierFeed)
+    for code, count in await db.execute(select(Supplier.code, cards.c.cards)
+            .join(cards, cards.c.supplier_id == Supplier.id)
+            .where(Supplier.code.in_(supplier_codes), Supplier.is_active)):
+        result[code]["cards"] = count
+    # Group by manufacturer as part of the same pass. Reconcile retained and
+    # skipped rows against each run once, never against every brand separately.
+    included = stock_only.is_not(True)
+    fields = [
+        Supplier.code, SupplierFeed.id.label("feed_id"), SupplierFeed.last_run_at,
+        parser.label("parser"), SupplierFeedRun.items_fetched,
+        SupplierFeedRun.error_details["husky_b2b_count"].label("quotes"),
+        SupplierProduct.brand, func.count(SupplierProduct.id).label("indexed"),
+        func.count(SupplierProduct.id).filter(stock_only).label("extra"),
+        func.count(links.c.card_id).filter(included).label("linked"),
+    ]
+    if detail is not None:
+        evidence = (SupplierProduct.stock_qty.is_not(None)
+                    | SupplierProduct.attributes["catalog"]["supplier_available"].astext.in_(["true", "false"])
+                    | SupplierProduct.attributes["catalog"]["supplier_stock_min"].astext.is_not(None))
+        fields.extend([
+            func.bool_or(included & evidence).label("has_stock"),
+            func.array_agg(SupplierProduct.id).filter(
+                included, SupplierProduct.id.is_not(None), links.c.card_id.is_(None)).label("missing_ids"),
+        ])
+    query = (
+        select(*fields).select_from(SupplierFeed)
+        .join(Supplier, Supplier.id == SupplierFeed.supplier_id)
         .join(SupplierFeedRun, and_(SupplierFeedRun.id == SupplierFeed.last_run_id,
                                     SupplierFeedRun.feed_id == SupplierFeed.id))
         .outerjoin(SupplierProduct, and_(SupplierProduct.source_feed_id == SupplierFeed.id,
                                          SupplierProduct.supplier_id == SupplierFeed.supplier_id,
                                          SupplierProduct.last_seen_run_id == SupplierFeedRun.id))
         .outerjoin(links, links.c.offer_id == SupplierProduct.id)
-        .where(SupplierFeed.is_active, SupplierFeed.feed_type == "products", SupplierFeed.code != "stock",
+        .where(Supplier.code.in_(supplier_codes), Supplier.is_active,
+               SupplierFeed.is_active, SupplierFeed.feed_type == "products", SupplierFeed.code != "stock",
                SupplierFeedRun.status == FeedRunStatus.completed, SupplierFeed.last_run_at.is_not(None))
-        .group_by(SupplierFeed.id, SupplierFeedRun.id)
-        .subquery()
+        .group_by(Supplier.id, SupplierFeed.id, SupplierFeedRun.id, SupplierProduct.brand)
     )
-    query = (
-        select(Supplier.code, cards.c.cards, runs)
-        .outerjoin(cards, cards.c.supplier_id == Supplier.id)
-        .outerjoin(runs, runs.c.supplier_id == Supplier.id)
-        .where(Supplier.code.in_(supplier_codes), Supplier.is_active)
-    )
+    runs = {}
     for row in await db.execute(query):
+        totals = runs.setdefault(row.feed_id, [row, 0, 0, 0])
+        totals[1] += row.indexed
+        totals[2] += row.extra
+        totals[3] += row.linked
+        if detail is not None and row.indexed > row.extra:
+            if row.has_stock and row.parser not in ("husky", "ariga", "sloger"):
+                detail.availability.add(row.code)
+            targets = ["b2b"] if row.parser == "ariga" else ["feed"]
+            if row.parser == "husky" and row.quotes is not None:
+                targets.append("b2b")
+            for target in targets:
+                detail.record(row.code, row.brand, target, row.indexed - row.extra,
+                              row.linked, row.missing_ids)
+    for row, indexed, extra, linked in runs.values():
         supplier = result[row.code]
-        supplier["cards"] = row.cards or 0
-        if row.last_run_at is None:
-            continue
         observed = row.last_run_at.isoformat()
         if row.parser == "ariga":
-            # The native ARIGA parser accepts complete B2B scrapes only.
-            _include(supplier["b2b"], "b2b", row.items_fetched, row.indexed, row.linked, observed)
+            _include(supplier["b2b"], "b2b", row.items_fetched, indexed, linked, observed)
             continue
-        _include(supplier["feed"], "catalog", row.items_fetched - row.extra,
-                 row.indexed - row.extra, row.linked, observed)
+        _include(supplier["feed"], "catalog", row.items_fetched - extra, indexed - extra, linked, observed)
         if row.parser == "husky" and row.quotes is not None:
-            # With B2B enabled Husky indexes only uniquely joined PRODUCTNOs.
-            _include(supplier["b2b"], "b2b", row.quotes, row.indexed, row.linked, observed)
+            _include(supplier["b2b"], "b2b", row.quotes, indexed, linked, observed)
     return result

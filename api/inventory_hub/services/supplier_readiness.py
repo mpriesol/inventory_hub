@@ -1,6 +1,9 @@
 """Supplier capabilities and evidence from Hub data. No external calls on page load."""
+import asyncio
+from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
+from uuid import uuid4
 
 from sqlalchemy import text
 
@@ -9,6 +12,7 @@ from inventory_hub.adapters import invoice_pdf
 from inventory_hub.services import catalog, invoice_progress, sloger_credentials
 from inventory_hub.services.supplier_catalog_coverage import catalog_coverage
 from inventory_hub.services.supplier_shop_coverage import shop_coverage
+from inventory_hub.services.supplier_readiness_detail import Breakdown
 
 
 @dataclass(frozen=True)
@@ -19,6 +23,7 @@ class Connection:
     feed_configured: bool | None
     b2b_configured: bool | None
     config_error: bool = False
+    stock_keys: tuple[str, ...] = ()
 
 
 def _login_present(login):
@@ -36,7 +41,12 @@ def _connection(code, cfg):
     if code == "husky":
         b2b = b2b or _login_present(cfg["adapter_settings"].get("husky") or {})
     feed = False
-    for key in cfg["feeds"]["sources"]:
+    stock_keys = []
+    for key, raw in cfg["feeds"]["sources"].items():
+        if isinstance(raw, dict) and (key == "stock" or raw.get("type") == "stock"):
+            if catalog._source_configured(raw):
+                stock_keys.append(key)
+            continue
         try:
             source, _ = catalog.source_config(code, cfg, key, require_parser=False)
         except catalog.CatalogError:
@@ -45,7 +55,7 @@ def _connection(code, cfg):
             b2b = b2b or catalog._source_configured(source)
         else:
             feed = feed or catalog._source_configured(source)
-    return Connection(code, cfg.get("name") or code, cfg.get("is_active", True), feed, b2b)
+    return Connection(code, cfg.get("name") or code, cfg.get("is_active", True), feed, b2b, stock_keys=tuple(stock_keys))
 
 
 def connections(codes):
@@ -91,7 +101,24 @@ async def _invoices(db, year):
             for row in rows}
 
 
-async def report(db, configs, year):
+def _availability(code, connection, settings, detail):
+    separate = connection.stock_keys if connection else ()
+    selected = settings.feed_key if settings else None
+    if selected == "b2b" or (code in ("husky", "ariga", "sloger") and connection and connection.b2b_configured):
+        kind = "b2b"
+    elif selected in separate or (separate and not selected):
+        kind = "stock"
+    elif code in detail.availability or (selected and selected != "stock" and settings.last_success_at):
+        kind = "products"
+    elif separate:
+        kind = "stock"
+    else:
+        kind = "unknown"
+    return dict(source=kind, error=bool(settings and settings.last_error),
+                as_of=settings.last_success_at.isoformat() if settings and settings.last_success_at else None)
+
+
+async def report(db, configs, year, *, detail=None, archive=None):
     roster = await invoice_progress.supplier_roster(db, configs.values())
     goods = {key: owner for key, owner in roster.items() if not owner["service"]}
     codes = {owner["code"] for owner in goods.values() if owner["code"]}
@@ -103,12 +130,21 @@ async def report(db, configs, year):
           AND f.is_active AND coalesce(f.mapping_config->>'mapping_source_path', '') <> ''
     """)))
     invoices = await _invoices(db, year)
-    catalogs = await catalog_coverage(db, codes)
-    shops, unassigned = await shop_coverage(db, codes)
+    detail = detail or Breakdown()
+    await detail.register(db, codes)
+    await detail.invoices(db, year)
+    availability = {r.code: r for r in await db.execute(text("""
+        SELECT s.code, a.feed_key, a.last_success_at, a.last_error
+        FROM supplier_availability_settings a JOIN suppliers s ON s.id=a.supplier_id
+    """))}
+    catalogs = await catalog_coverage(db, codes, detail=detail)
+    shops, unassigned = await shop_coverage(db, codes, detail=detail, archive=archive)
     items = []
     for subject, owner in goods.items():
         code = owner["code"]
         connection = configs.get(code)
+        coverage = {**catalogs[code], **shops[code]} if code else None
+        brands = detail.rows(code, coverage) if code else []
         items.append({
             "subject": subject, "code": code, "name": owner["name"], "aliases": owner["aliases"],
             "card": owner["card"],
@@ -116,6 +152,35 @@ async def report(db, configs, year):
             "b2b_configured": connection.b2b_configured if connection else None,
             "formats": _formats(code) if code else None,
             "invoices": invoices.get(code, dict(total=0, parsed=0, headers=0, credits=0)) if code else None,
-            "coverage": {**catalogs[code], **shops[code]} if code else None,
+            "coverage": coverage, "brands": brands,
+            "availability": _availability(code, connection, availability.get(code), detail),
         })
     return {"year": year, "items": items, "unassigned": unassigned}
+
+
+class Reports:
+    """Bounded server-side snapshots for authenticated operators of this Hub."""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.snapshots = OrderedDict()
+        self.archive = {}
+
+    def previous(self, year):
+        return next((data for data, _ in reversed(self.snapshots.values()) if data["year"] == year), None)
+
+    async def refresh(self, db, codes, year):
+        previous = self.previous(year)
+        async with self.lock:
+            current = self.previous(year)
+            if current is not None and current is not previous:
+                return current
+            configs = await asyncio.to_thread(lambda: connections(codes()))
+            detail = Breakdown()
+            data = await report(db, configs, year, detail=detail, archive=self.archive)
+            data["as_of"] = datetime.now(timezone.utc).isoformat()
+            data["snapshot"] = uuid4().hex
+            self.snapshots[data["snapshot"]] = (data, detail.gaps)
+            while len(self.snapshots) > 3:
+                self.snapshots.popitem(last=False)
+            return data

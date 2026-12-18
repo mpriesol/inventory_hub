@@ -4,8 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import { accessRevision, subscribeAccess } from '../api/access';
 import {
-  CardCoverage, CoverageSource, SupplierReadiness, SupplierReadinessReport, supplierReadiness,
+  CardCoverage, CoverageSource, ReadinessBrand, GapPage, readinessGaps, cachedReadiness, SupplierReadiness, SupplierReadinessReport, supplierReadiness,
 } from '../api/suppliers';
+import { HelpHint } from '../components/ui/HelpHint';
+import { Modal } from '../components/ui/Modal';
 import { Button } from '../components/ui/Button.new';
 import { formatNumber, todayDate } from '../utils/format';
 import './supplierReadiness.css';
@@ -31,14 +33,17 @@ function Capability({ value }: { value: boolean | null }) {
   return <span className={value ? 'sr-ready' : 'sr-muted'}>{t(value ? 'common.yes' : 'common.no')}</span>;
 }
 
-function Counts({ data }: { data?: CardCoverage }) {
+function Counts({ data, open }: { data?: CardCoverage; open: () => void }) {
   const { t, i18n } = useTranslation();
   if (data?.source === 'hub_links') {
     return <span className="sr-muted">{t('readiness.links', { n: formatNumber(data.linked, i18n.language) })}</span>;
   }
   if (data?.total == null) return <span className="sr-muted" aria-label={t('readiness.unknown')}>—</span>;
   return <>{formatNumber(data.total, i18n.language)} <span className="sr-muted">/</span>{' '}
-    <span className={data.missing ? 'sr-gap' : 'sr-muted'}>{formatNumber(data.missing, i18n.language)}</span></>;
+    {data.missing ? <button type="button" className="sr-gap sr-gap-button" onClick={event => {
+      event.stopPropagation(); open();
+    }}>{formatNumber(data.missing, i18n.language)}</button> :
+      <span className="sr-muted">{formatNumber(data.missing, i18n.language)}</span>}</>;
 }
 
 function Details({ row, year }: { row: SupplierReadiness; year: number }) {
@@ -68,6 +73,11 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
         </div>;
       })}
     </div>}
+    {row.availability && <div>
+      <strong>{t('readiness.availability')}</strong> · {t('readiness.origin.' + row.availability.source)}
+      {row.availability.as_of && <> · {dates.format(new Date(row.availability.as_of))}</>}
+      {row.availability.error && <strong className="sr-gap"> · {t('readiness.stockFailed')}</strong>}
+    </div>}
     <div className="sr-actions">
       {code && ['active', 'inactive'].includes(row.card) && <>
         <Link to={'/suppliers?edit=' + supplier}>{t('invoiceProgress.openCard')}</Link>
@@ -77,46 +87,116 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
         '&date_from=' + year + '-01-01&date_to=' + year + '-12-31'}>{t('invoiceProgress.openYear')}</Link>}
       <Link to={'/invoices?progress=' + year}>{t('invoiceArchive.completeness.title')}</Link>
     </div>
+    {!!row.brands?.length && <small>{t('readiness.brandNote')}</small>}
   </div>;
 }
 
-function ReadinessTable({ rows, year }: { rows: SupplierReadiness[]; year: number }) {
+type GapQuery = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; title: string };
+
+function GapList({ query, close }: {query: GapQuery; close: () => void}) {
+  const { t } = useTranslation();
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<GapPage>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setPage(undefined);
+    setFailed(false);
+    readinessGaps(query.snapshot, query.supplier, query.source, query.brand, offset, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setPage(data); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [query, offset]);
+  return <Modal open onClose={close} align="center" title={query.title}>
+    <div role="dialog" aria-label={query.title} className="sr-gaps">
+      {failed ? <p role="alert">{t('readiness.expired')}</p> : !page ? <p>{t('common.loading')}</p> : <>
+        <p>{t('readiness.gapHelp')}</p>
+        <div className="sr-gap-list">{page.items.map((item, index) =>
+          <div key={index}><div><strong>{item.code}</strong> {item.name}
+            {item.ean && <small>EAN {item.ean}</small>}</div>
+            <span>{t('readiness.reasons.' + item.reason)}</span></div>)}</div>
+        <div className="sr-actions">
+          <button type="button" disabled={!offset} onClick={() => setOffset(n => n - 50)}>←</button>
+          {offset + 1}–{offset + page.items.length} / {page.total}
+          <button type="button" disabled={offset + 50 >= page.total} onClick={() => setOffset(n => n + 50)}>→</button>
+        </div>
+      </>}
+    </div>
+  </Modal>;
+}
+
+function ReadinessTable({ rows, year, snapshot }: { rows: SupplierReadiness[]; year: number; snapshot: string }) {
   const { t, i18n } = useTranslation();
   const [selected, setSelected] = useState('');
-  const capabilityKeys = ['feed', 'b2b', 'parser'];
-  return <div className="sr-scroll">
-    <table aria-label={t('readiness.title')}>
-      <thead><tr>
-        <th scope="col">{t('invoiceProgress.supplier')}</th>
-        {capabilityKeys.map(key => <th key={key} scope="col">{t('readiness.' + key)}</th>)}
-        <th scope="col">{t('nav.invoices')} {year}<small>{t('readiness.invoicePair')}</small></th>
-        <th scope="col">{t('readiness.cards')}<small>Hub</small></th>
-        {sources.map(key => <th key={key} scope="col">{t('readiness.' + key)}<small>{t('readiness.pair')}</small></th>)}
-      </tr></thead>
-      <tbody>{rows.map(row => {
-        const open = selected === row.subject;
-        const toggle = () => setSelected(open ? '' : row.subject);
-        const { invoices } = row;
-        return <React.Fragment key={row.subject}>
-          <tr className="sr-row" data-open={open} onClick={toggle}>
-            <th scope="row"><button type="button" aria-expanded={open} onClick={event => { event.stopPropagation(); toggle(); }}>
-              {open ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
-              <span>{row.name}{row.card !== 'active' && <small>{t('invoiceProgress.states.' + row.card)}</small>}</span>
-            </button></th>
-            {[row.feed_configured, row.b2b_configured, row.formats && row.formats.length > 0].map((value, i) =>
-              <td key={capabilityKeys[i]} data-label={t('readiness.' + capabilityKeys[i])}><Capability value={value}/></td>)}
-            <td data-label={t('readiness.invoicePair')}>{invoices
-              ? <>{invoices.total - invoices.parsed} <span className="sr-muted">/</span> {invoices.parsed}</> : '—'}</td>
-            <td data-label={t('readiness.cards')}><strong>{formatNumber(row.coverage?.cards, i18n.language)}</strong></td>
-            {sources.map(key => <td key={key} data-label={t('readiness.' + key)}>
-              <Counts data={row.coverage?.[key]}/></td>)}
-          </tr>
-          {open && <tr className="sr-expanded"><td colSpan={10}><Details row={row} year={year}/></td></tr>}
-        </React.Fragment>;
-      })}</tbody>
-    </table>
-    {!rows.length && <p className="p-4">{t('invoiceProgress.empty')}</p>}
-  </div>;
+  const [gap, setGap] = useState<GapQuery>();
+  const columns = [
+    ['supplier', t('invoiceProgress.supplier')], ['products', t('readiness.products')],
+    ['availability', t('readiness.availability')], ['b2b', 'B2B'], ['parser', t('readiness.parser')],
+    ['invoices', t('nav.invoices') + ' ' + year, t('readiness.invoicePair')],
+    ['cards', t('readiness.cards'), 'Hub'], ['linkedCards', t('readiness.linkedCards')],
+    ...sources.map(key => [key + 'Count', t('readiness.' + key), t('readiness.pair')]),
+  ];
+  function cells(row: SupplierReadiness, brand?: ReadinessBrand) {
+    const coverage = brand?.coverage || row.coverage;
+    const availability = row.availability;
+    const status = (configured: boolean | null, loaded: boolean) => loaded
+      ? <span className="sr-ready">{t('readiness.loaded')}</span>
+      : configured ? <span className="sr-configured">{t('readiness.configured')}</span> : <Capability value={configured}/>;
+    return <>
+      <td data-label={columns[1][1]}>{status(row.feed_configured, row.coverage?.feed.total != null)}</td>
+      <td data-label={columns[2][1]}>
+        <span className={availability?.error ? 'sr-gap' : availability?.as_of ? 'sr-ready' : ''}
+          title={t('readiness.origin.' + (availability?.source || 'unknown'))}>
+          {availability?.error && '⚠ '}{t('readiness.short.' + (availability?.source || 'unknown'))}
+        </span>
+      </td>
+      <td data-label="B2B">{status(row.b2b_configured, row.coverage?.b2b.total != null)}</td>
+      <td data-label={columns[4][1]}><Capability value={row.formats && row.formats.length > 0}/></td>
+      <td data-label={columns[5][1]}>{brand ? <>— / {formatNumber(brand.invoices, i18n.language)}</> : row.invoices
+        ? <>{row.invoices.total - row.invoices.parsed} <span className="sr-muted">/</span> {row.invoices.parsed}</> : '—'}</td>
+      <td data-label={columns[6][1]}><strong>{formatNumber(coverage?.cards, i18n.language)}</strong></td>
+      <td data-label={columns[7][1]}>{formatNumber(coverage?.linked_cards, i18n.language)}</td>
+      {sources.map(key => <td key={key} data-label={t('readiness.' + key)}>
+        <Counts data={coverage?.[key]} open={() => setGap({
+          snapshot, supplier: row.code, source: key, brand: brand?.name,
+          title: [row.name, brand && (brand.name || t('readiness.noBrand')), t('readiness.' + key), t('readiness.missing')].filter(Boolean).join(' · ')
+        })}/></td>)}
+    </>;
+  }
+  return <>
+    <details className="sr-mobile-help"><summary>{t('readiness.helpTitle')}</summary>
+      {columns.map(([key, title]) => <p key={key}><b>{title}</b> {t('readiness.help.' + key)}</p>)}
+    </details>
+    <div className="sr-scroll">
+      <table aria-label={t('readiness.title')}>
+        <thead><tr>{columns.map(([key, title, caption]) =>
+          <th key={key} scope="col">{title}<HelpHint symbol="i" label={title}>{t('readiness.help.' + key)}</HelpHint>
+            {caption && <small>{caption}</small>}</th>)}</tr></thead>
+        <tbody>{rows.map(row => {
+          const open = selected === row.subject;
+          const toggle = () => setSelected(open ? '' : row.subject);
+          return <React.Fragment key={row.subject}>
+            <tr className="sr-row" data-open={open} onClick={toggle}>
+              <th scope="row"><button type="button" aria-expanded={open} onClick={event => { event.stopPropagation(); toggle(); }}>
+                {open ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
+                <span>{row.name}{row.card !== 'active' && <small>{t('invoiceProgress.states.' + row.card)}</small>}</span>
+              </button></th>
+              {cells(row)}
+            </tr>
+            {open && <>
+              <tr className="sr-expanded"><td colSpan={columns.length}><Details row={row} year={year}/></td></tr>
+              {row.brands?.map(brand => <tr key={brand.name} className="sr-row sr-brand">
+                <th scope="row">↳ {brand.name || t('readiness.noBrand')}</th>
+                {cells(row, brand)}
+              </tr>)}
+            </>}
+          </React.Fragment>;
+        })}</tbody>
+      </table>
+      {!rows.length && <p className="p-4">{t('invoiceProgress.empty')}</p>}
+    </div>
+    {gap && <GapList query={gap} close={() => setGap(undefined)}/>}
+  </>;
 }
 
 export function SupplierReadinessPage() {
@@ -128,28 +208,44 @@ export function SupplierReadinessPage() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [refresh, setRefresh] = useState(0);
-  const [report, setReport] = useState<SupplierReadinessReport>();
+  const [latest, setLatest] = useState<{ report: SupplierReadinessReport; access: number }>();
+  const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const access = useSyncExternalStore(subscribeAccess, accessRevision);
+  const report = latest?.access === access && latest.report.year === year ? latest.report : undefined;
   useEffect(() => {
     const controller = new AbortController();
-    setReport(undefined);
+    setLoading(true);
+    let completed = false;
+    cachedReadiness(year, controller.signal).then(result => {
+      if (!completed && !controller.signal.aborted && result?.year === year) {
+        setLatest(old => old?.access === access && old.report.year === year && old.report.as_of >= result.as_of
+          ? old : { report: result, access });
+      }
+    }).catch(() => { /* The fresh request still runs on a cold cache. */ });
     setFailed(false);
     supplierReadiness(year, controller.signal).then(result => {
-      if (!controller.signal.aborted) setReport(result);
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+      completed = true;
+      if (!controller.signal.aborted) setLatest({report: result, access});
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [year, refresh, access]);
   const rows = report?.year === year ? report.items : [];
   const query = search.trim().toLowerCase();
   const visible = rows.filter(row => matches(row, filter) &&
-    [row.name, row.code, ...row.aliases].some(name => name?.toLowerCase().includes(query)))
+    [row.name, row.code, ...row.aliases, ...(row.brands || []).map(b => b.name)].some(name => name?.toLowerCase().includes(query)))
     .sort((a, b) => a.name.localeCompare(b.name, i18n.language));
-  const loading = !failed && report?.year !== year;
+  const asOf = report?.as_of && new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'medium',
+    timeZone: 'Europe/Bratislava' }).format(new Date(report.as_of));
   return <section className="supplier-readiness">
     <Link to="/suppliers">{t('nav.suppliers')}</Link>
     <header>
       <h1>{t('readiness.title')}</h1>
+      <div className="sr-updating" role="status">
+        {asOf && <time dateTime={report.as_of}>{t('readiness.asOf', { date: asOf })}</time>}
+        {loading && <><RefreshCw size={14} className="sr-spin"/>{t('readiness.refreshing')}</>}
+      </div>
       <Button variant="secondary" disabled={loading} onClick={() => setRefresh(n => n + 1)} icon={<RefreshCw size={15}/>}>
         {t('common.refresh')}
       </Button>
@@ -166,7 +262,6 @@ export function SupplierReadinessPage() {
       </select></label>
     </div>
     {failed && <p role="alert">{t('invoiceProgress.failed')}</p>}
-    {loading && <p role="status">{t('common.loading')}</p>}
     {report?.year === year && <>
       <div className="sr-summary">
         <span>{t('nav.suppliers')} <strong>{visible.length} / {rows.length}</strong></span>
@@ -177,7 +272,7 @@ export function SupplierReadinessPage() {
           {' / '}{visible.reduce((n, r) => n + (r.invoices?.total || 0), 0)}</strong></span>
       </div>
       <p className="sr-muted">{t('readiness.scope')}</p>
-      <ReadinessTable rows={visible} year={year}/>
+      <ReadinessTable key={access} rows={visible} year={year} snapshot={report.snapshot}/>
       <p className="sr-muted">{t('readiness.attribution', {
         xtrek: formatNumber(report.unassigned.xtrek, i18n.language),
         biketrek: formatNumber(report.unassigned.biketrek, i18n.language) })}</p>

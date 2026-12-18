@@ -40,6 +40,15 @@ def projection(pid=1, quantity="2", **extra):
 
 
 class AtomerAvailabilitySourceTests(unittest.TestCase):
+    def test_manufacturer_survives_buyers_and_admin_for_readiness(self):
+        _, items = source.parse_buyers(buyers({"MANUFACTURER": "Snow Lab"}))
+        self.assertEqual(items["RECEIPT-A"]["brand"], "Snow Lab")
+        self.assertFalse(items["RECEIPT-A"]["northfinder_brand"])
+        raw = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;Dodacia doba\n"
+               "RECEIPT-A;;1;1;Test product;Snow Lab;overíme\n").encode()
+        rows = source.apply_admin(items, raw, True)
+        self.assertEqual(rows["RECEIPT-A"]["brand"], "Snow Lab")
+
     def test_catalog_codes_and_parent_codes_remain_exact_in_delta_csv(self):
         _, catalog = source.parse_buyers(
             buyers({"PRODUCT_ID": "0000123", "PARENT_ID": "0000-FAMILY"})
