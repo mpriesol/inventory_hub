@@ -40,7 +40,7 @@ let stored = structuredClone(fixture);
 let failSave = false;
 let lockOnSave = false;
 const writes = [];
-let finishReadiness, failReport = false;
+let finishReadiness, finishNextPage, failReport = false;
 global.fetch = async (path, init = {}) => {
   const url = new URL(path, 'https://hub.example.test');
   let data;
@@ -68,7 +68,14 @@ global.fetch = async (path, init = {}) => {
   } else if (url.pathname === '/api/suppliers/readiness/gaps') {
     assert.equal(url.searchParams.get('brand'), 'North Peak');
     assert.equal(url.searchParams.get('source'), 'feed');
-    data = { total: 1, items: [{code: '00052', name: 'Peak M', ean: '', reason: 'candidate', hub_sku: 'OLD-007'}] };
+    if (url.searchParams.get('offset') === '50') {
+      await new Promise(resolve => { finishNextPage = resolve; });
+      data = { total: 51, items: [{code: '00053', name: 'Peak L', ean: '', reason: 'unresolved'}] };
+    } else {
+      data = { total: 51, items: Array.from({length: 50}, (_, i) => ({
+        code: String(i+3).padStart(5, '0'), name: 'Peak M', ean: '', reason: 'candidate', hub_sku: 'OLD-007'
+      })) };
+    }
   }
   else if (['/api/suppliers/fixture/config', '/api/suppliers/sloger/config', '/api/suppliers/husky/config', '/api/suppliers/ariga/config', '/api/suppliers/paul-lange/config'].includes(url.pathname)) {
     if (init.method === 'PUT') {
@@ -377,6 +384,13 @@ async function input(element, value) {
   assert(document.querySelector('.sr-gaps').textContent.includes('OLD-007'));
   assert(document.querySelector('.sr-gaps').textContent.includes('Možné zhody 1'));
   assert(document.querySelector('.sr-detail').textContent.includes('bez EAN (2)'));
+  await click(document.querySelector('.sr-gaps .sr-actions button:last-child'));
+  assert(!document.querySelector('.sr-gaps').textContent.includes('00052'));
+  await act(async () => { finishNextPage(); await tick(); });
+  assert(document.querySelector('.sr-gaps').textContent.includes('00053'));
+  assert(document.querySelector('.sr-gaps').textContent.includes('51–51 / 51'));
+  await click(document.querySelector('.sr-gaps .sr-actions button:first-child'));
+  assert(document.querySelector('.sr-gaps').textContent.includes('1–50 / 51'));
   await click(document.querySelector('[aria-label="Close modal"]'));
   failReport = true;
   await click(document.querySelector('header button'));
