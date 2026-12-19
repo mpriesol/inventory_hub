@@ -346,6 +346,51 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
                 items.append((obj, {}))
             await store_catalog_records(db, feed, run, items, now)
 
+    async def test_portal_follows_working_name_and_creation_rejects_duplicate_suppliers(self):
+        async with self.sessions.begin() as db:
+            await invoice_progress.add_names(db, [], invoice_progress.Roster(kind="goods",
+                names=[dict(name="Trail Outfitters", aliases=["Old Trail"])]), "test")
+        report = (await self.client.get('/suppliers/readiness?year=2026')).json()
+        pending, = [r for r in report['items'] if r['card'] == 'pending']
+        self.assertEqual(pending['invoice_download'], dict(status='unknown', checked=None, configured=False))
+        review = dict(snapshot=report['snapshot'], expected=0, confirmed=True,
+                      changes=[dict(subject=pending['subject'], status='order')])
+        endpoint = '/suppliers/readiness/portals'
+        for change, status in [(dict(subject='goods:missing', status='order'), 409),
+                               (dict(subject=pending['subject'], status='untrusted'), 422)]:
+            self.assertEqual((await self.client.post(endpoint, json=dict(review, changes=[change]))).status_code, status)
+        response = await self.client.post(endpoint, json=review)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((await self.client.post(endpoint, json=review)).status_code, 409)
+        new = dict(code='trail-outfitters', name='Trail  Outfitters', product_prefix='TR-')
+        response = await self.client.post('/suppliers', json=new)
+        self.assertEqual(response.status_code, 200, response.text)
+        report = (await self.client.get('/suppliers/readiness?year=2025')).json()
+        self.assertEqual(len([r for r in report['items'] if r['card']=='pending']), 0)
+        row, = [r for r in report['items'] if r['code'] == new['code']]
+        self.assertEqual(row['invoice_download']['status'], 'order')
+        self.assertTrue(row['invoice_download']['checked'])
+        self.assertIsNone(row['invoice_check'])
+        self.assertIn('Old Trail', row['aliases'])
+        self.config('retired', dict(name='Past Brand', is_active=False))
+        for duplicate in ['Trail-Outfitters', 'OLD TRAIL', 'Past Brand', 'Trail Outfitters']:
+            response = await self.client.post('/suppliers', json=dict(new, code='repeat', name=duplicate, product_prefix='ZZ-'))
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()['detail']['code'], 'supplier_identity_conflict')
+        self.assertFalse(config_io.supplier_path('repeat').exists())
+        self.assertEqual(await self.scalar("SELECT count(*) FROM uploaded_invoices"), 0)
+        await self.assert_no_inventory_effects()
+
+    def test_invoice_login_is_separate_from_catalog_and_portal(self):
+        from inventory_hub.services.invoice_portals import configured
+        login = dict(username='test', password='test')
+        download = dict(web=dict(login=login), strategy='northfinder-web')
+        self.assertTrue(configured('northfinder', download))
+        self.assertFalse(configured('other', download))
+        self.assertFalse(configured('northfinder', dict(download, strategy='manual')))
+        self.assertFalse(configured('zookee', dict(download, strategy='zookee-web')))
+        self.assertTrue(configured('zookee', dict(download, strategy='zookee-web', buyer_company_id='00000000')))
+
     async def test_brand_rules_are_versioned_and_block_only_new_cards(self):
         from inventory_hub.services.inventory_matching import plan, job
         await self.inventory_fixture()

@@ -197,7 +197,8 @@ function CreateSupplierModal({ open, onClose, onCreated }: CreateSupplierModalPr
       setPrefix('');
       setStrategy('manual');
     } catch (err: any) {
-      setError(err.message || 'Nepodarilo sa vytvoriť dodávateľa');
+      setError(err.detail?.code === 'supplier_identity_conflict'
+        ? t('readiness.duplicateSupplier') : err.message || 'Nepodarilo sa vytvoriť dodávateľa');
     } finally {
       setLoading(false);
     }

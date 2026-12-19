@@ -271,6 +271,8 @@ If a shop sends a monetary value that cannot be represented exactly in the archi
 
 ## Annual supplier check
 
+Creating a goods supplier through `POST /api/suppliers` checks configured and database suppliers, inactive cards, working names and aliases under a PostgreSQL advisory lock. A single exact working name (case and whitespace ignored) gets the new code on its existing row. Its reference lists and portal reviews remain accessible via the previous subject. A conflicting identity, including a loose normalized match, returns 409 for review. Service issuers are independent. Rollback on a failed configuration save leaves the working name unassigned.
+
 Open **Faktúry → Kontrola a doplnenie faktúr**. The year selector uses the issue date. A direct link such as `/invoices?progress=2026` opens that year's table. Goods are the default. Select **Iba služby** for service issuers. Search includes aliases. Open a row for document links, the reference list, comparison issues and local source coverage. The one-time comparison and manual header tools remain separate.
 
 - The active total includes purchase invoices and credits dated in the selected year. The archive column counts archived rows with dates in that year. The undated column includes all undated rows, even archived ones, for every year. Each row belongs to one of these categories. A timestamp suffix can flag a possible copy but never merges identities or assigns an issue date.

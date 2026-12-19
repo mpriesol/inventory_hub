@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from inventory_hub import config_io
 from inventory_hub.adapters import invoice_pdf
-from inventory_hub.services import catalog, invoice_progress, sloger_credentials
+from inventory_hub.services import catalog, invoice_portals, invoice_progress, sloger_credentials
 from inventory_hub.services.supplier_catalog_coverage import catalog_coverage
 from inventory_hub.services.supplier_shop_coverage import shop_coverage
 from inventory_hub.services.supplier_readiness_detail import Breakdown
@@ -24,6 +24,7 @@ class Connection:
     b2b_configured: bool | None
     config_error: bool = False
     stock_keys: tuple[str, ...] = ()
+    invoice_download_configured: bool = False
 
 
 def _login_present(login):
@@ -55,7 +56,8 @@ def _connection(code, cfg):
             b2b = b2b or catalog._source_configured(source)
         else:
             feed = feed or catalog._source_configured(source)
-    return Connection(code, cfg.get("name") or code, cfg.get("is_active", True), feed, b2b, stock_keys=tuple(stock_keys))
+    return Connection(code, cfg.get("name") or code, cfg.get("is_active", True), feed, b2b, stock_keys=tuple(stock_keys),
+                      invoice_download_configured=invoice_portals.configured(code, cfg["invoices"]["download"]))
 
 
 def connections(codes):
@@ -132,6 +134,7 @@ async def report(db, configs, year, *, detail=None, archive=None):
     """)))
     invoices = await _invoices(db, year)
     checks = await invoice_progress.coverage(db, goods, year)
+    revision, observations = await invoice_portals.current(db)
     detail = detail or Breakdown()
     await detail.register(db, codes, configs.values())
     await detail.invoices(db, year)
@@ -150,7 +153,10 @@ async def report(db, configs, year, *, detail=None, archive=None):
         connection = configs.get(code)
         coverage = {**catalogs[code], **shops[code]} if code else None
         brands = detail.rows(code, coverage) if code else []
+        portal = observations.get(subject) or observations.get(owner.get("previous")) or {}
         items.append({
+            "invoice_download": dict(status=portal.get("status", "unknown"), checked=portal.get("checked"),
+                                     configured=bool(connection and connection.invoice_download_configured)),
             "subject": subject, "code": code, "name": owner["name"], "aliases": owner["aliases"],
             "card": owner["card"], "invoice_check": checks.get(subject),
             "feed_configured": (code in local_feeds or connection.feed_configured) if connection else None,
@@ -160,7 +166,7 @@ async def report(db, configs, year, *, detail=None, archive=None):
             "coverage": coverage, "brands": brands,
             "availability": _availability(code, connection, availability.get(code), detail),
         })
-    return {"year": year, "items": items, "unassigned": unassigned,
+    return {"year": year, "portal_revision": revision, "items": items, "unassigned": unassigned,
             "unassigned_brands": detail.unassigned_brands(), "brand_assignments": detail.assignments}
 
 

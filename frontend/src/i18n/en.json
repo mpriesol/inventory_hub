@@ -322,6 +322,23 @@
     "held": "Protected links"
   },
   "readiness": {
+    "duplicateSupplier": "This name, code or alias already belongs to a supplier. Check inactive cards and working names in invoice review.",
+    "download": "B2B invoices",
+    "listCount": "From list",
+    "notKnown": "Unknown",
+    "throughDate": "as of {{date}}",
+    "hubConfigured": "Hub configured",
+    "editPortals": "Edit B2B downloads",
+    "reviewHelp": "Select the result of today’s check for each supplier. This updates the report only. It does not enable downloads.",
+    "portalError": "Could not verify the saved result. Refresh the report and check the changed rows.",
+    "portal": {
+      "unknown": "Unverified",
+      "list": "Yes, from list",
+      "order": "Yes, from order",
+      "list_only": "List only",
+      "not_found": "Not found",
+      "login": "Sign-in required"
+    },
     "editBrands": "Assign suppliers",
     "ruleHelp": "The primary supplier applies where there is no direct link. “Existing cards only” blocks automatic creation of new cards for that brand. Changes also affect the next matching run.",
     "ruleFind": "Search brands in rules",
@@ -475,6 +492,8 @@
       "changed": "Source changed"
     },
     "help": {
+      "download": "Availability of original invoices in the supplier portal and date last checked. Hub configured means invoice connector settings are present. No login or download is tested here.",
+      "listCount": "Invoices excluding credit notes from January 1 through the date on the latest saved reference list. Without a list the count is unknown even if Hub has zero invoices.",
       "supplier": "Expand a supplier to see sources, dates and counts for each brand.",
       "products": "A configured product feed has a source. A loaded feed also has an indexed product catalogue.",
       "availability": "Supplier stock may come from the product feed, a separate feed or B2B. See details for the last successful refresh. Physical shop stock is tracked separately.",

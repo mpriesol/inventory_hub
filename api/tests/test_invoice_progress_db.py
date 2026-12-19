@@ -81,6 +81,20 @@ class InvoiceProgressTests(InvoiceDatabaseCase):
             check = (await progress.coverage(db, owners, 2024))[s.subject]
             self.assertEqual((check['complete'], check['extra']), (False,1))
 
+    async def test_list_invoice_count_excludes_credits_even_if_not_archived(self):
+        async with self.sessions.begin() as db:
+            owners = await progress.supplier_roster(db, self.configs)
+            s = self.statement(['001', '002'])
+            s.checklist.rows[1].document_type = 'credit_note'
+            result = await progress.save_list(db, self.configs, s, 'test')
+            item = (await progress.coverage(db, owners, 2024))[s.subject]
+            self.assertEqual((item['invoice_count'], item['expected'], item['missing']), (1, 2, 2))
+            s.revision = result['revision']
+            s.checklist.rows.pop(0)
+            await progress.save_list(db, self.configs, s, 'test')
+            self.assertEqual((await progress.coverage(db, owners, 2024))[s.subject]['invoice_count'], 0)
+            self.assertEqual(await progress.coverage(db, owners, 2025), {})
+
     async def test_latest_list_rechecked_and_retries_do_not_post_documents(self):
         s = self.statement(['001', '002'])
         async with self.sessions.begin() as db:

@@ -80,6 +80,46 @@ async def supplier_roster(db, configs):
     return owners
 
 
+async def prepare_supplier(db, configs, code, name):
+    """Under the creation lock, claim one exact working name or reject a collision.
+
+    A broad normalized comparison can stop creation, but cannot merge identities.
+    The caller commits the claim only after the config has been saved.
+    """
+    def conflict():
+        raise HTTPException(409, detail={"code": "supplier_identity_conflict"})
+
+    def exact(value):
+        return " ".join(value.casefold().split())
+
+    if not issuer_key(name) or not issuer_key(code) or len(code) > 50 or len(name) > 150:
+        conflict()
+    owners = await supplier_roster(db, configs)
+    identity = {issuer_key(name), issuer_key(code)}
+    match = None
+    existing = owners.get("goods:" + code)
+    for subject, owner in owners.items():
+        if owner['service']:
+            continue
+        names = [owner['name'], *owner['aliases']]
+        if subject == "goods:" + code:
+            if owner['card'] != 'database' or exact(name) not in {exact(n) for n in names}:
+                conflict()
+            continue
+        if not identity.intersection(issuer_key(v) for v in [*names, owner['code']] if v):
+            continue
+        if (match or not subject.startswith("pending:") or exact(name) != exact(owner['name'])
+                or (existing and existing.get('previous'))):
+            conflict()
+        match = int(subject.split(':')[1])
+    if match:
+        claimed = await db.scalar(text("""UPDATE invoice_progress_names SET supplier_code=:code
+            WHERE id=:id AND kind='goods' AND supplier_code IS NULL RETURNING id"""),
+            dict(code=code, id=match))
+        if not claimed:
+            conflict()
+
+
 async def add_names(db, configs, request, actor):
     owners = await supplier_roster(db, configs)
     pairs = set()
@@ -258,6 +298,7 @@ def _summarize(year, owners, groups, checks, *, counts_only=False):
             extra = [doc["id"] for doc in docs if not doc["archived"] and doc["date"]
                      and doc["date"] <= through and doc["id"] not in found]
             check = dict(revision=baseline["id"], through=through, checked=baseline['checked'],
+                         invoice_count=sum(r.document_type == "invoice" for r in statement.rows),
                          source=baseline['source'], expected=len(statement.rows), found=len(found), extra=extra,
                          missing=[row["number"] for row in comparison["missing"]],
                          review=[dict(number=row["number"], reason=row["issue"]) for row in comparison["review"]])
@@ -287,6 +328,7 @@ async def coverage(db, owners, year):
         undated = sum(not doc['archived'] and not doc['date'] for doc in item['documents'])
         results[item['subject']] = dict(
             source=check['source'], through=check['through'], checked=check['checked'],
+            invoice_count=check['invoice_count'],
             expected=check['expected'], found=check['found'], missing=len(check['missing']),
             review=len(check['review']), extra=len(check['extra']), undated=undated,
             complete=bool(check['expected'] and check['expected'] == check['found'] and not (

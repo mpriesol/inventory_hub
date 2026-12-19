@@ -19,10 +19,11 @@ from typing import Annotated, Dict, Any, List, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile, File, Form, Query, Request
 from inventory_hub.access import admin_access, operator_access
 from inventory_hub.database import get_session
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
-from inventory_hub.services import readiness_cards, supplier_brand_rules
+from inventory_hub.services import invoice_portals, readiness_cards, supplier_brand_rules
 from inventory_hub.services.inventory_matching import job as matching
 from inventory_hub.settings import settings
 from inventory_hub.config_normalize import (
@@ -400,6 +401,17 @@ async def inventory_matching_command(request: Request, payload: matching.Command
     return await matching.command(db, payload, actor)
 
 
+@router.post("/suppliers/readiness/portals", dependencies=[Depends(admin_access)])
+async def save_invoice_portals(request: Request, payload: invoice_portals.Review,
+                                db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.supplier_readiness import connections
+    user = getattr(request.state, 'hub_user', None)
+    actor = f"user:{user['id']}" if user and user.get('id') is not None else 'operator-token'
+    entry = _reports(request).snapshots.get(payload.snapshot)
+    configs = await asyncio.to_thread(lambda: connections(_list_supplier_codes()))
+    return await invoice_portals.save(db, payload, entry, actor, configs)
+
+
 @router.post("/suppliers/readiness/brands", dependencies=[Depends(admin_access)])
 async def save_readiness_brands(request: Request, payload: supplier_brand_rules.Change,
                                 db: AsyncSession = Depends(get_session)):
@@ -487,6 +499,18 @@ def list_suppliers() -> List[SupplierSummary]:
 
 
 @router.post("/suppliers", response_model=Dict[str, Any], dependencies=[Depends(admin_access)])
+async def create_supplier_card(req: SupplierCreateRequest, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.invoice_progress import prepare_supplier
+    from inventory_hub.services.supplier_readiness import connections
+    # Serialize the name check and file creation across all Hub workers.
+    await db.execute(text("SELECT pg_advisory_xact_lock(691432279)"))
+    configs = await asyncio.to_thread(lambda: connections(_list_supplier_codes()))
+    await prepare_supplier(db, configs.values(), _sanitize_code(req.code), req.name)
+    result = await asyncio.to_thread(create_supplier, req)
+    await db.commit()
+    return result
+
+
 def create_supplier(req: SupplierCreateRequest) -> Dict[str, Any]:
     """Create new supplier with basic config"""
     code = _sanitize_code(req.code)
