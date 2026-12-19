@@ -167,11 +167,17 @@ In **Kontrola úplnosti faktúr**, select an issue-date period and read a CSV, X
 
 ## Vertone and Warmpeace originals
 
-**Process saved PDF** in a purchase invoice uses the supplier already attached to the original. The operator endpoint `POST /invoices/{id}/reparse-supplier-pdf` accepts only supported replay adapters (Vertone, Warmpeace, Activent 365 and Northfinder). The previous Northfinder endpoint retains its scope. The original, identity, header, payment history and receiving safeguards also apply to replay via upload. Uploading an old original for the first time requires selecting historical import if its payment state is unknown.
+**Process saved PDF** in a purchase invoice uses the supplier already attached to the original. The operator endpoint `POST /invoices/{id}/reparse-supplier-pdf` accepts only supported replay adapters (Vertone, Warmpeace, Total Outdoor, Activent 365 and Northfinder). The previous Northfinder endpoint retains its scope. The original, identity, header, payment history and receiving safeguards also apply to replay via upload. Uploading an old original for the first time requires selecting historical import if its payment state is unknown.
 
 Vertone requires an exact invoice number, matching variable symbol, issuer, dates, zero tax, all row amounts, subtotal and amount due in EUR. A second page can contain the Czech currency recap and footer. Descriptions alone cannot identify variants. Keep all lines for review, including freight and samples, without preparing a receipt.
 
 Warmpeace checks page sequence, the number on every page, unique line numbers, EAN checksums, discounts, rounded line totals and amount due. Advances and unsupported layouts require review. The effective unit cost is the printed discounted line net divided by the invoiced quantity to four decimals. Only goods with verified EANs enter the receiving file. Neither operation changes physical stock.
+
+### Total Outdoor
+
+Select Total Outdoor in the annual checklist before importing the original B2B **Faktúry** XLSX. The first column says **Číslo objednávky** even on the invoice report. Only this supplier's invoice layout qualifies. Compare issue dates, due dates, EUR amounts, paid and outstanding amounts. Register only missing, reviewed headers. Paid amounts reflect the supplier's statement cut-off. The import does not assign a bank, transaction date or payment method.
+
+The Helios text PDF parser checks the issuer, invoice number on every page, variable symbol, page order, printed quantities, original prices, discounts, line totals, zero tax and both totals in EUR. The second half of an item and the final total can continue onto another page. The archive retains brand, supplier code, country, pre-discount price, printed weight and costs after discount. Only goods enter the receiving file. Shipping and collection charges remain separate. The PDF has no EAN. Never infer a Hub SKU from the supplier code. Adding a matching PDF to a registered header keeps its ID and settlement evidence and does not receive stock.
 
 ### Existing Warmpeace variants in xTrek
 
