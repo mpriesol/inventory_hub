@@ -22,7 +22,7 @@ from inventory_hub.services.supplier_readiness_detail import Breakdown
 from inventory_hub.services.supplier_catalog_coverage import active_offers
 
 
-def _biketrek(shop_id, *, strict=False):
+def _biketrek(shop_id, *, strict=False, reviewed_variants=frozenset()):
     # The checkpoint reader accepts only complete local observations. Import
     # previews also save a full listing for BIKETREK. Neither path pulls a shop.
     from inventory_hub.routers import upgates_sync as pull
@@ -37,7 +37,7 @@ def _biketrek(shop_id, *, strict=False):
     # Avoid keeping two full catalogues in memory. An import cache older
     # than the certified checkpoint cannot improve its observation date.
     path = pull._cache_path("biketrek")
-    old = _bike_leaves(shop_id, list(archived.values()), observed, strict=strict)
+    old = _bike_leaves(shop_id, list(archived.values()), observed, strict=strict, reviewed_variants=reviewed_variants)
     del archived
     if old and (not path.exists() or path.stat().st_mtime <= observed.timestamp()):
         return old
@@ -48,13 +48,13 @@ def _biketrek(shop_id, *, strict=False):
             if pulled.tzinfo is None:
                 pulled = pulled.replace(tzinfo=timezone.utc)
             if not old or observed < pulled:
-                return _bike_leaves(shop_id, cache["products"], pulled, strict=strict) or old
+                return _bike_leaves(shop_id, cache["products"], pulled, strict=strict, reviewed_variants=reviewed_variants) or old
         except (KeyError, ValueError, TypeError):
             pass
     return old
 
 
-def _bike_leaves(shop_id, products, observed, *, strict=False):
+def _bike_leaves(shop_id, products, observed, *, strict=False, reviewed_variants=frozenset()):
     from inventory_hub.routers import upgates_sync as pull
 
     if not observed or observed > datetime.now(timezone.utc) or not products or not isinstance(products, list):
@@ -76,7 +76,15 @@ def _bike_leaves(shop_id, products, observed, *, strict=False):
                           and isinstance(d.get("title") or d.get("name"), str) and (d.get("title") or d.get("name"))), "")
             conflict = "remote_code_duplicate" in family["reasons"]
             if strict:
-                conflict = (conflict or bool(family["reasons"]) or not identity.external_id
+                # Upgates reports barcode collisions for the entire family, including
+                # siblings with no barcode at all. Only an individually reviewed
+                # barcode-free leaf can be independent of that sibling conflict.
+                reasons = family["reasons"]
+                if (reasons == {"remote_barcode_duplicate"} and identity.is_variant
+                        and not identity.barcodes and brand_key(brand) == "tilak"
+                        and (identity.parent_code, identity.code, identity.external_id) in reviewed_variants):
+                    reasons = set()
+                conflict = (conflict or bool(reasons) or not identity.external_id
                             or not identity.external_product_id or parent.get("set_yn", False) is not False
                             or parent.get("variants_exists_yn", bool(parent.get("variants"))) is not bool(parent.get("variants")))
                 if identity.is_variant:

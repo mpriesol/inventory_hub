@@ -341,21 +341,35 @@ def _bike_only(content, page, detail, trek, bike, taken_names, claimed, referenc
     items = []
     for sku, title, ean, _ in page:
         key, ref = sku.casefold(), references.get(sku)
-        if not ref or ean or not TILAK_SKU.fullmatch(sku) or key in taken or admin.codes[key] or len(codes[key]) != 1:
+        if not ref or ean or not TILAK_SKU.fullmatch(sku):
             excluded[sku] = 'bikeProof'
             continue
+        if key in taken or admin.codes[key] or len(codes[key]) != 1:
+            excluded[sku] = 'bikeDuplicate'
+            continue
         row = codes[key][0]
-        record, maker, labels, _, name = row
+        record, maker, labels, conflict, name = row
         ident, model, colour, size = ref
         display = f'Tilak | {model} {size} {colour}'
-        if (detail.brand(maker) != 'Tilak' or any(detail.names.get(brand_key(s)) != 'tilak' for s in labels)
-                or record.code != sku or not _tilak_remote(row, ref, (targets or {}).get(sku))
-                or record.external_id != ident
+        target = (targets or {}).get(sku)
+        if conflict or detail.brand(maker) != 'Tilak' or any(detail.names.get(brand_key(s)) != 'tilak' for s in labels):
+            excluded[sku] = 'bikeConflict'
+            continue
+        if (record.code != sku or record.external_id != ident
+                or target and target != (record.parent_code, sku, ident)):
+            excluded[sku] = 'bikeMismatch'
+            continue
+        if (True, record.external_id) in claimed:
+            excluded[sku] = 'bikeId'
+            continue
+        if (not _tilak_remote(row, ref, target)
                 or ' · ' not in name and normalized(sku[3:], '') != normalized(f'{model} {colour} {size}', '')
-                or name.partition(' · ')[0] != title or not goods(display) or (True, record.external_id) in claimed
-                or _words(display, 'Tilak') != _words(sku[3:], '') or not sku.endswith('-' + size.upper())
-                or _words(display, 'Tilak') in taken_names or titles[_variant_key(display)] - {key}):
+                or name.partition(' · ')[0] != title or not goods(display)
+                or _words(display, 'Tilak') != _words(sku[3:], '') or not sku.endswith('-' + size.upper())):
             excluded[sku] = 'bikeProof'
+            continue
+        if _words(display, 'Tilak') in taken_names or titles[_variant_key(display)] - {key}:
+            excluded[sku] = 'shopTitle'
             continue
         items.append(dict(code=sku, name=display, ean='', brand='Tilak', native_id=ident, offer_name=name,
                           bike_parent=record.parent_code, bike_product_id=record.external_product_id,
@@ -369,7 +383,10 @@ async def store_cards(db, source, page, supplier, detail, evidence, *, bike_only
     shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'biketrek', Shop.is_active))
     if not shop_id:
         raise ValueError('Missing BIKETREK')
-    bike = await asyncio.to_thread(shops._biketrek, shop_id, strict=True)
+    reviewed = frozenset(targets[sku] for sku, _, ean, _ in page
+                         if bike_only and supplier == 'tilak' and not ean and sku in targets
+                         and targets[sku][1:] == (sku, references[sku][0]))
+    bike = await asyncio.to_thread(shops._biketrek, shop_id, strict=True, reviewed_variants=reviewed)
     trek = await shops._xtrek(db)
     if not bike or not trek or trek[0] not in ('atomer_admin', 'atomer_combined'):
         raise ValueError('Incomplete shop evidence')
