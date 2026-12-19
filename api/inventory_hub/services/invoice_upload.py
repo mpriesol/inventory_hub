@@ -210,7 +210,7 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         source_key=issuer_document_key or 'sha256:' + hashlib.sha256(content).hexdigest(), supplier_id=supplier_id, issuer_name=issuer,
         metadata=metadata, lines=lines, files=[{'filename': filename, 'content': content}],
         source_data={'kind': 'manual-upload'}, actor=actor, expected_id=expected_id,
-        complete_unparsed_pdf=verified_pdf and code in ('northfinder', 'activent-365'))
+        complete_unparsed_pdf=verified_pdf and code in invoice_pdf.COMPLETABLE_PDFS)
     if not result['replayed']:
         proven_net = verified_original or parsed_csv is not None
         await db.execute(text('UPDATE uploaded_invoices SET vat_included=:included, payment_assumed_unpaid=:assume_unpaid WHERE id=:id'),
@@ -224,7 +224,7 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         issues.append(metadata['parse_error'])
     elif not lines:
         issues.append('invoice_parser_unavailable')
-    elif not alternate and metadata.get('document_type') != 'credit_note':
+    elif not alternate and code != 'vertone' and metadata.get('document_type') != 'credit_note':
         try:
             await lock_supplier(db, supplier_id)
             state = (await db.execute(text('SELECT archived_at,processing_status FROM uploaded_invoices WHERE id=:id'),
@@ -269,19 +269,20 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
                 'receiving_ready': prepared is not None, 'issues': issues, 'missing_fields': missing}}
 
 
-async def reparse_northfinder_pdf(db, identifier, *, actor):
-    row = (await db.execute(text('''SELECT ui.original_filename,ui.file_path,ui.file_type,ui.source_kind
+async def reparse_supplier_pdf(db, identifier, *, actor, northfinder_only=False):
+    row = (await db.execute(text('''SELECT s.code,ui.original_filename,ui.file_path,ui.file_type,ui.source_kind
         FROM uploaded_invoices ui JOIN suppliers s ON s.id=ui.supplier_id
-        WHERE ui.id=:id AND ui.direction='purchase' AND s.code='northfinder' '''),
+        WHERE ui.id=:id AND ui.direction='purchase' '''),
         {'id': identifier})).mappings().first()
-    if row is None:
+    allowed = ('northfinder',) if northfinder_only else invoice_pdf.COMPLETABLE_PDFS
+    if row is None or row['code'] not in allowed:
         raise archive.InvoiceArchiveError('invoice_not_found', 404)
     if row['file_type'] != 'pdf' or row['source_kind'] not in ('upload', 'supplier'):
         raise archive.InvoiceArchiveError('invoice_reparse_conflict')
     try:
-        path = archive._source_path(Path(settings.INVENTORY_DATA_ROOT), 'northfinder', row['file_path'])
+        path = archive._source_path(Path(settings.INVENTORY_DATA_ROOT), row['code'], row['file_path'])
         content = await asyncio.to_thread(archive._bytes, path)
     except (OSError, TypeError):
         raise archive.InvoiceArchiveError('invoice_document_missing', 404) from None
-    return await upload(db, supplier_code='northfinder', filename=row['original_filename'],
+    return await upload(db, supplier_code=row['code'], filename=row['original_filename'],
                         content=content, expected_id=identifier, actor=actor)

@@ -960,6 +960,34 @@ class InvoiceUploadDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_payments'), 0)
         await self.assert_no_inventory_effects()
 
+    async def test_process_stored_outdoor_original_once_without_stock_or_payment_changes(self):
+        from inventory_hub.adapters import vertone_invoice, warmpeace_invoice
+        from test_outdoor_invoices import VERTONE, WARMPEACE
+        for code, parser, fixture, ready in [('vertone', vertone_invoice, VERTONE, False),
+                                             ('warmpeace', warmpeace_invoice, WARMPEACE, True)]:
+            config = self.data_root / 'suppliers' / code / 'config.json'
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({'code': code, 'name': code}))
+            original = self.content + code.encode()
+            with patch.object(parser, 'parse_invoice_pdf', side_effect=skp.InvoiceParseError('Unavailable')):
+                initial = await self.upload(supplier=code, content=original, historical_import='true')
+            self.assertEqual(initial.status_code, 200, initial.text)
+            identifier = initial.json()['id']
+            self.assertEqual((await self.client.post(f'/invoices/{identifier}/reparse-northfinder-pdf')).status_code, 404)
+            invoice = parser.parse_pages([fixture])
+            with patch.object(parser, 'parse_invoice_pdf', return_value=invoice):
+                for _ in range(2):
+                    result = await self.client.post(f'/invoices/{identifier}/reparse-supplier-pdf')
+                    self.assertEqual(result.status_code, 200, result.text)
+                    self.assertEqual(result.json()['id'], identifier)
+                    self.assertEqual(result.json()['processing']['receiving_ready'], ready)
+            await self.assert_original(identifier, original)
+            self.assertEqual(self.index_path(code).exists(), ready)
+        self.assertEqual(await self.scalar('SELECT count(*) FROM uploaded_invoice_lines'), 6)
+        self.assertEqual(await self.scalar('SELECT count(*) FROM uploaded_invoices'), 2)
+        self.assertEqual(await self.scalar('SELECT count(*) FROM uploaded_invoices WHERE payment_assumed_unpaid'), 0)
+        await self.assert_no_inventory_effects()
+
     async def test_northfinder_pdf_completion_keeps_legacy_invoice_id_bytes_and_notes(self):
         invoice = nf.parse_invoice_pages(invoice_pages())
         with patch.object(nf, 'parse_invoice_pdf', side_effect=nf.InvoiceParseError('Old parser unavailable')):

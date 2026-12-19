@@ -129,6 +129,7 @@ export const uploadArchivedInvoice = (body: FormData) => hubUpload<InvoiceUpload
 export const useInvoiceFileDueDate = (id: number, fileId: number, expectedDueDate: string | null) =>
   hubRequest<{ due_date: string }>(`${base}/${id}/files/${fileId}/use-due-date`, { expected_due_date: expectedDueDate });
 export const reparseNorthfinderPdf = (id: number) => hubRequest<InvoiceUploadResult>(`${base}/${id}/reparse-northfinder-pdf`, { method: 'POST' });
+export const reparseSupplierPdf = (id: number) => hubRequest<InvoiceUploadResult>(`${base}/${id}/reparse-supplier-pdf`, { method: 'POST' });
 
 export type InvoiceSupplierOption = { code: string; name: string; download_strategy?: string; is_active?: boolean };
 export async function getArchiveSuppliers(signal?: AbortSignal): Promise<InvoiceSupplierOption[]> {
