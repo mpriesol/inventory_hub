@@ -22,6 +22,7 @@ from inventory_hub.database import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
+from inventory_hub.services import readiness_cards
 from inventory_hub.settings import settings
 from inventory_hub.config_normalize import (
     SupplierPriceCoefficientError,
@@ -383,6 +384,28 @@ async def supplier_readiness_gaps(request: Request, snapshot: str = Query(patter
     if entry is None:
         raise HTTPException(409, detail={"code": "readiness_snapshot_expired"})
     return await gap_page(db, entry[1], supplier, source, brand, offset)
+
+
+@router.post("/suppliers/readiness/cards/{mode}", dependencies=[Depends(admin_access)])
+async def review_readiness_cards(request: Request, mode: str, payload: readiness_cards.Review,
+                                 db: AsyncSession = Depends(get_session)):
+    from sqlalchemy.exc import IntegrityError
+    from inventory_hub.services.atomer_review_targets import ReviewError
+    from inventory_hub.services.supplier_availability_source import AvailabilityError
+    if (mode not in ('apply', 'preview') or (mode == 'apply') != payload.confirmed
+            or payload.confirmed != bool(payload.preview_hash) or payload.confirmed != bool(payload.codes)):
+        raise HTTPException(422, detail={"code": "readiness_invalid_request"})
+    user = getattr(request.state, 'hub_user', None)
+    actor = f"user:{user['id']}" if user and user.get('id') is not None else 'operator-token'
+    try:
+        entry = _reports(request).snapshots.get(payload.snapshot)
+        result = await readiness_cards.prepare(db, entry, payload, _list_supplier_codes, actor)
+        if payload.confirmed:
+            await db.commit()
+        return result
+    except (readiness_cards.Changed, ReviewError, ValueError, IntegrityError, AvailabilityError) as error:
+        await db.rollback()
+        raise HTTPException(409, detail={"code": "readiness_snapshot_expired", "known_unapplied": True}) from error
 
 
 @router.get("/suppliers", response_model=List[SupplierSummary])

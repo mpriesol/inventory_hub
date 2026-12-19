@@ -59,6 +59,15 @@ V časti **Dodávatelia → Pripravenosť** (`/suppliers/readiness`) je jeden ri
 
 Chránený `GET /api/suppliers/readiness?year=2026` iba číta uložené údaje. S parametrom `cached=true` poskytne posledný úspešný výsledok pre daný rok alebo null. V pamäti procesu zostávajú najviac tri výsledky, po reštarte sa prvý znovu vypočíta. Rozhranie súbežne načíta nový stav. Pri chybe ponechá predošlý. `GET /api/suppliers/readiness/gaps` vyžaduje rovnaký prístup, identifikátor výsledku, kód dodávateľa a zdroj. Voliteľné sú značka a posun. Vypršaný výsledok vyžaduje obnovenie. Tieto operácie nespúšťajú sťahovanie, import, úpravu identít ani skladové pohyby.
 
+### Overenie väzieb a nových kariet
+
+Po otvorení chýbajúcich väzieb má správca dve samostatné možnosti. V oboch prípadoch musí najprv skontrolovať náhľad, označiť konkrétne položky a potvrdiť zápis. Pri prechode na inú stranu sa výber neprenáša. Po dokončení obnovte prehľad.
+
+- Pri Vertone otvorte **Feed** na riadku dodávateľa a vyberte **Skontrolovať väzby podľa EAN**. Porovnajte názvy, varianty a veľkosti aj pri rovnakom EAN. Rozdielne výrobky s chybným spoločným EAN nechajte nezaškrtnuté. Náhľad vyžaduje zhodu jednoznačného GTIN a značky s aktuálnou aktívnou kartou, zhodu s uloženou ponukou a kontrolu variantov. Uloženie používa existujúcu službu potvrdených dodávateľských kódov. Nezakladá nové karty.
+- Pri Total Outdoor a Vertone otvorte **xTrek** na riadku konkrétnej značky a vyberte **Skontrolovať karty podľa xTreku**. Pri Total Outdoor musí mať značka jediného dodávateľa. Pri Vertone je navyše potrebná aktívna ponuka s rovnakou značkou, kódom aj GTIN. Pri potvrdení sa prepojí s novou kartou. Hub znovu overí úplný administrátorský export Atomeru vrátane kontrolného súčtu, unikátnych kódov, interného ID, GTIN a prípadného rodiča. Nová karta zachová skutočné SKU xTreku. Rodičovi ani už obsadenej identite nevznikne nová karta. Bez dodávateľského katalógu tým nevznikne ponuka dodávateľa.
+
+Chránené operácie `POST /api/suppliers/readiness/cards/preview` a `/apply` používajú uložený prehľad, najviac 50 kandidátov a odtlačok náhľadu. Výber je spočiatku prázdny. Pri zápise služba pod zámkom overí aktuálne identity, výsledok s pôvodom a autorom uloží do `sync_log` a opakovanú požiadavku rozpozná podľa odtlačku a výberu. Neodosiela nič do e-shopov a nevykonáva príjem. Pri nejasnom výsledku najskôr obnovte stav.
+
 ## API
 
 Shop settings use a per-shop, connection-scoped filesystem cache for up to 15 minutes. `GET /api/shops/{shop}/import/options?refresh=true` bypasses it; responses include `cache.checked_at`, `expires_at`, `from_cache` and `max_age_seconds`. The catalog shows these times and provides a refresh action. Execution always revalidates settings directly before writes, including VAT mode and the validation field.

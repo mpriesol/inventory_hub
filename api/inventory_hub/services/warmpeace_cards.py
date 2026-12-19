@@ -3,17 +3,15 @@ import asyncio
 import hashlib
 import json
 import re
-from collections import Counter
 
 from sqlalchemy import text
 
-from inventory_hub.services import atomer_source_state
+from inventory_hub.services.atomer_card_evidence import Evidence, complete_export, unclaimed
 from inventory_hub.services.atomer_review_targets import ReviewError
 from inventory_hub.services.atomer_source_cards import insert_source_card
-from inventory_hub.services.identifiers import ProductIdentifierService
 from inventory_hub.services.invoice_archive import InvoiceArchiveError
 from inventory_hub.services.invoice_products import load_for_draft
-from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, RemoteIdentity, barcode_keys, load_identity_index
+from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, barcode_keys
 
 
 def require(condition):
@@ -25,23 +23,16 @@ def _review(content, evidence):
     # EAN-as-SKU is allowed only when it is the actual, unique Atomer catalog
     # number of a specific variant. The invoice reference alone is a model.
     try:
-        admin = atomer_source_state.parse_admin(content)
+        catalog = Evidence(content)
+        admin = catalog.admin
     except ReviewError:
         raise InvoiceArchiveError('invoice_atomer_identity_changed') from None
-    ids, owners = Counter(), Counter()
-    for item in admin.values():
-        ids.update(item.get('internal_ids', [item.get('internal_id')]))
-        owners.update(barcode_keys(item.get('all_eans', [item.get('ean')])))
     result = []
     for line_id, ean, reference in evidence:
         item, parent = admin.get(ean), admin.get('W' + reference)
         require(item and parent and item['parent'] == 'W' + reference and not parent['parent'])
-        require(all(not row.get('conflict') and row.get('has_catalog_code') and row.get('internal_id')
-                    and not row.get('internal_ids') and ids[row['internal_id']] == 1
-                    and row['brand'].casefold() == 'warmpeace' for row in (item, parent)))
-        require(item['ean'] == ean and owners[ProductIdentifierService.gtin_key(ean)] == 1
-                and not (set(ProductIdentifierService.gtin_equivalents(ean)) & admin.quarantined_identifiers)
-                and item['parent'] not in admin.quarantined_parents and 0 < len(item['name']) <= 500)
+        require(catalog.leaf(ean, ean) and catalog.unique(item['parent'])
+                and all(row['brand'].casefold() == 'warmpeace' for row in (item, parent)))
         result.append(dict(line_id=line_id, sku=ean, name=item['name'], parent=item['parent'],
                            native_id=item['internal_id']))
     return result
@@ -80,27 +71,15 @@ async def prepare(db, invoice_id, line_ids, *, actor, preview_hash=None):
         require(facts.get('line_type') == 'goods' and not line.matched_product_id and not line.matched_supplier_product_id
                 and re.fullmatch(r'[0-9]{4}', ref) and re.fullmatch(r'[0-9]{13}', line.ean or '') and barcode_keys([line.ean]))
         evidence.append((line.id, line.ean, ref))
-    source = (await db.execute(text("""
-        SELECT content,source_sha256,imported_at FROM atomer_availability_admin_sources WHERE id=1 AND complete FOR SHARE
-    """))).first()
-    require(source and hashlib.sha256(source.content).hexdigest() == source.source_sha256)
+    source = await complete_export(db)
+    require(source)
     items = await asyncio.to_thread(_review, source.content, evidence)
     digest = hashlib.sha256(json.dumps([invoice_id, header.source_hash, source.source_sha256, items],
                                       sort_keys=True).encode()).hexdigest()
     require(preview_hash is None or preview_hash == digest)
     if preview_hash:
         await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': IDENTITY_WRITE_LOCK})
-    identities = [RemoteIdentity(0, line.ean, barcodes=(line.ean,)) for line in lines]
-    index = await load_identity_index(db, 0, identities, local=True)
-    require(all(index.resolve(identity).status == 'unresolved' for identity in identities))
-    values = sorted({v for line in lines for v in ProductIdentifierService.gtin_equivalents(line.ean)})
-    require(not await db.scalar(text("""
-        SELECT EXISTS(SELECT 1 FROM product_identifiers WHERE value=ANY(CAST(:values AS text[])))
-            OR EXISTS(SELECT 1 FROM product_sku_identities WHERE source_code_fold=ANY(CAST(:values AS text[])))
-            OR EXISTS(SELECT 1 FROM product_editor_overrides
-                      WHERE data->'variant'->'eans' ?| CAST(:values AS text[]))
-            OR EXISTS(SELECT 1 FROM shop_products WHERE external_code=ANY(CAST(:values AS text[])))
-    """), {'values': values}))
+    require(await unclaimed(db, [(line.ean, line.ean) for line in lines]))
     if preview_hash is None:
         return dict(items=items, preview_hash=digest, imported_at=source.imported_at)
     for item in items:

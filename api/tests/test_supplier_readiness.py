@@ -157,6 +157,113 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         row = (await self.rows_for(2026))["total-outdoor"]
         self.assertFalse(row["brands"])
 
+    async def test_total_variants_require_exact_preview_and_keep_store_sku(self):
+        import hashlib
+        self.config('total-outdoor', {'name': 'Total Outdoor', 'is_active': True})
+        csv = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n"
+               "MODEL;;1;1;Model;Trail Lab;\n"
+               "EX-1;MODEL;2;1;Test L;Trail Lab;4000000000006\n"
+               "EX-2;;3;1;Test M;Trail Lab;4000000000013\n").encode()
+        async with self.sessions.begin() as db:
+            await db.execute(text("""
+                INSERT INTO sku_brands(code, name, kind, suppliers, source_ref, created_by)
+                VALUES ('QA','Trail Lab','brand','[{"name":"Total Outdoor"}]','test','test')
+            """))
+            await db.execute(text("""
+                INSERT INTO atomer_availability_admin_sources(id,complete,source_sha256,imported_at,content)
+                VALUES (1,true,:sha,now(),:csv)
+            """), {'sha': hashlib.sha256(csv).hexdigest(), 'csv': csv})
+        report = (await self.client.get('/suppliers/readiness?year=2026')).json()
+        query = dict(supplier='total-outdoor', source='xtrek', brand='Trail Lab', snapshot=report['snapshot'])
+        route = '/suppliers/readiness/cards/'
+        self.assertEqual((await self.client.post(route+'preview', json=query, headers={'Authorization':''})).status_code, 401)
+        self.assertEqual((await self.client.post(route+'apply', json=query)).status_code, 422)
+        response = await self.client.post(route+'preview', json=query)
+        self.assertEqual(response.status_code, 200, response.text)
+        preview = response.json()
+        self.assertCountEqual([row['code'] for row in preview['items']], ['EX-1','EX-2'])
+        self.assertEqual(await self.scalar("SELECT count(*) FROM products WHERE sku LIKE 'EX-%'"), 0)
+        data = dict(query, confirmed=True, preview_hash=preview['preview_hash'], codes=['EX-1'])
+        for changes in (dict(preview_hash='0'*64), dict(codes=['MODEL']), dict(codes=['EX-1']*2)):
+            self.assertEqual((await self.client.post(route+'apply', json={**data, **changes})).status_code, 409)
+        for replay in (False, True):
+            result = await self.client.post(route+'apply', json=data)
+            self.assertEqual(result.json(), {'saved': 1, 'skipped': 0, 'replayed': replay})
+        self.assertEqual((await self.client.post(route+'apply', json={**data, 'codes':['EX-2']})).status_code, 409)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM products WHERE sku LIKE 'EX-%'"), 1)
+        self.assertEqual(await self.scalar("""SELECT value FROM product_identifiers i
+            JOIN products p ON p.id=i.product_id WHERE sku='EX-1'"""), '4000000000006')
+        self.assertEqual((await self.client.post(route+'preview', json=query)).status_code, 409)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM sync_log WHERE sync_type='readiness_cards'"), 1)
+        await self.assert_no_inventory_effects()
+
+    async def test_vertone_uses_confirmed_codes_and_rechecks_ean_and_owner(self):
+        from catalog_fixtures import product
+        from inventory_hub.services import readiness_cards
+        self.config('vertone', {'name':'Vertone', 'is_active':True})
+        data = product().model_dump(mode='json')
+        data.update(supplier='vertone', code='007', brand='Brand', eans=['4000000000006'])
+        async with self.sessions.begin() as db:
+            await db.execute(text("UPDATE suppliers SET code='vertone' WHERE id=:id"), {'id':self.supplier_id})
+            await db.execute(text("UPDATE products SET brand='Brand' WHERE id=:id"), {'id':self.product_id})
+            await db.execute(text("""
+                INSERT INTO product_identifiers(product_id,value,identifier_type) VALUES (:id,'4000000000006','ean')
+            """),{'id':self.product_id})
+            await db.execute(text("""
+                INSERT INTO supplier_products(supplier_id,supplier_sku,name,brand,ean,attributes)
+                VALUES (:id,'007','Test','Brand','4000000000006',CAST(:catalog AS jsonb))
+            """),{'id':self.supplier_id,'catalog':json.dumps({'catalog':data})})
+        query = readiness_cards.Review(snapshot='a'*32, supplier='vertone', source='feed')
+        key = ('vertone','Brand','feed')
+        row = ('007',data['name'],'4000000000006','candidate','ARCHIVE-1')
+        entry = (None,{key:[row]})
+        async with self.sessions.begin() as db:
+            async def submit(payload, snapshot=entry):
+                return await readiness_cards.prepare(db, snapshot, payload, lambda:['vertone'], 'test')
+            preview = await submit(query)
+            self.assertEqual([x['hub_sku'] for x in preview['items']], ['ARCHIVE-1'])
+            self.assertFalse(await db.scalar(text('SELECT count(*) FROM product_supply_sources')))
+            apply = query.model_copy(update={'confirmed':True, 'codes':['007'], 'preview_hash':preview['preview_hash']})
+            with self.assertRaises(readiness_cards.Changed):
+                await submit(apply, (None,{key:[(*row[:2],'4000000000013',*row[3:])]}))
+            self.assertEqual((await submit(apply))['saved'], 1)
+        self.assertEqual(await self.scalar('SELECT count(*) FROM product_supply_sources'), 1)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM product_identifiers WHERE value='007'"), 1)
+        self.assertEqual(await self.scalar("SELECT sku FROM products WHERE id=:id", {'id':self.product_id}), 'ARCHIVE-1')
+        await self.assert_no_inventory_effects()
+
+    async def test_shared_brand_requires_independent_matching_offer(self):
+        import hashlib
+        from catalog_fixtures import product
+        from inventory_hub.services import readiness_cards
+        self.config('vertone', {'name':'Vertone', 'is_active':True})
+        data = product().model_dump(mode='json')
+        data.update(supplier='vertone', code='EX-1', brand='Trail Lab', eans=['4000000000006'])
+        csv = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n"
+               "EX-1;;2;1;Test L;Trail Lab;4000000000006\n").encode()
+        async with self.sessions.begin() as db:
+            await db.execute(text("UPDATE suppliers SET code='vertone' WHERE id=:id"), {'id':self.supplier_id})
+            await db.execute(text("""
+                INSERT INTO atomer_availability_admin_sources(id,complete,source_sha256,imported_at,content)
+                VALUES (1,true,:sha,now(),:csv)
+            """), {'sha': hashlib.sha256(csv).hexdigest(), 'csv': csv})
+            query = readiness_cards.Review(snapshot='a'*32, supplier='vertone', source='xtrek', brand='Trail Lab')
+            entry = (None,{('vertone','Trail Lab','xtrek'):[('EX-1','Test L','4000000000006','unresolved')]})
+            async def submit(payload):
+                return await readiness_cards.prepare(db, entry, payload, lambda:['vertone'], 'test')
+            self.assertFalse((await submit(query))['items'])
+            await db.execute(text("""
+                INSERT INTO supplier_products(supplier_id,supplier_sku,name,brand,ean,attributes)
+                VALUES (:id,'EX-1','Test','Trail Lab','4000000000006',CAST(:catalog AS jsonb))
+            """),{'id':self.supplier_id,'catalog':json.dumps({'catalog':data})})
+            preview = await submit(query)
+            self.assertEqual(len(preview['items']), 1)
+            apply = query.model_copy(update={'confirmed':True, 'codes':['EX-1'], 'preview_hash':preview['preview_hash']})
+            self.assertEqual((await submit(apply))['saved'], 1)
+        self.assertEqual(await self.scalar('SELECT count(*) FROM product_supply_sources'), 1)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM products WHERE sku='EX-1'"), 1)
+        await self.assert_no_inventory_effects()
+
     async def test_complete_csv_keeps_hidden_child_with_newer_buyers_source_and_scoped_gaps(self):
         csv = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n"
                "MODEL;;1;1;Model;Snow lab;\n"

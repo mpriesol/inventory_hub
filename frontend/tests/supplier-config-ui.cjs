@@ -65,8 +65,20 @@ global.fetch = async (path, init = {}) => {
         feed_configured: null, b2b_configured: null, formats: null, invoices: null, coverage: null },
     ] };
     data.items[0].brands = [{name: 'North Peak', invoices: 1, coverage: data.items[0].coverage}];
+    if (year === 2023) data.items[0].code='vertone';
+  } else if (url.pathname.startsWith('/api/suppliers/readiness/cards/')) {
+    const b = JSON.parse(init.body);
+    assert.equal(b.supplier,'vertone');
+    assert.equal(b.snapshot,'abc');
+    if (url.pathname.endsWith('/preview')) {
+      assert(!b.confirmed);
+      data={items:[{code:'00052',name:'A',hub_sku:'B',hub_name:'Item',brand:'Acme',ean:'4000000000006'}],preview_hash:'abc',total:1,checked:1};
+    } else {
+      assert.deepEqual(b.codes,['00052']); assert.equal(b.preview_hash,'abc'); assert(b.confirmed);
+      data={saved:1,skipped:0,replayed:false};
+    }
   } else if (url.pathname === '/api/suppliers/readiness/gaps') {
-    assert.equal(url.searchParams.get('brand'), 'North Peak');
+    if (url.searchParams.get('supplier') !== 'vertone') assert.equal(url.searchParams.get('brand'), 'North Peak');
     assert.equal(url.searchParams.get('source'), 'feed');
     if (url.searchParams.get('offset') === '50') {
       await new Promise(resolve => { finishNextPage = resolve; });
@@ -401,6 +413,14 @@ async function input(element, value) {
   await input(document.querySelector('.sr-controls select'), 'gaps');
   assert.equal(supplierRows().length, 1);
   assert.equal(supplierRows()[0].querySelector('button').textContent, 'Acme');
+  await click(supplierRows()[0].querySelector('.sr-gap-button'));
+  const action = text => [...document.querySelectorAll('.sr-gaps button')].find(el => el.textContent.includes(text));
+  await click(action('Skontrolovať väzby'));
+  assert(action('Prepojiť vybrané').disabled);
+  await click(document.querySelector('.sr-gaps input[aria-label="00052"]'));
+  await click(action('Prepojiť vybrané'));
+  assert(document.querySelector('.sr-gaps [role=status]').textContent.includes('Uložené 1'));
+  assert(!action('Prepojiť vybrané'));
   await act(async () => root.unmount());
   console.log('Supplier configuration UI checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
