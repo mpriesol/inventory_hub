@@ -29,6 +29,12 @@ MAX_PAGES = 250
 
 def _error(code="ariga_b2b_invalid_response", status=422):
     messages = {
+        "ariga_b2b_login_page": "ARIGA did not return the expected page after login or currency selection.",
+        "ariga_b2b_listing": "ARIGA returned an incomplete category or inconsistent pagination.",
+        "ariga_b2b_product": "ARIGA returned an incomplete product or variant detail.",
+        "ariga_b2b_duplicate": "ARIGA returned a duplicate supplier code.",
+        "ariga_b2b_size": "ARIGA exceeded the download size limit.",
+
         "ariga_credentials_missing": "Save the ARIGA B2B email and password in the supplier product source.",
         "ariga_auth_failed": "ARIGA did not confirm the B2B login. Check the saved credentials.",
         "ariga_b2b_invalid_response": "ARIGA returned an incomplete or changed page; the previous catalogue was preserved.",
@@ -118,7 +124,7 @@ class Session:
                         size += len(chunk)
                         self.bytes_read += len(chunk)
                         if size > MAX_PAGE_BYTES or self.bytes_read > self.size_limit:
-                            raise _error()
+                            raise _error("ariga_b2b_size")
                         if time.monotonic() >= self.deadline:
                             raise _error("ariga_b2b_timeout", 504)
                         chunks.append(chunk)
@@ -159,6 +165,8 @@ def login(session, auth):
     doc, _ = session.read(HOME_URL, "home")
     links = [urljoin(ORIGIN, a.get("href")) for a in doc.xpath("//a[@href]")
              if text(a) == "Euro"]
+    if authenticated(doc) and any(text(a) == "Měna: €" for a in doc.xpath("//a")):
+        return doc
     if not links:
         raise _error("ariga_currency_invalid")
     target = _url(links[0], "currency")
@@ -173,7 +181,11 @@ def _listing(doc, url):
         raise _error("ariga_auth_failed")
     links = list(dict.fromkeys(_url(urljoin(ORIGIN, a.get("href")), "product")
         for a in nodes(doc, "product-name") if a.tag == "a"))
-    counts = set(re.findall(r"Zobrazeno\s+\d+\s+produktů z\s+(\d+)", text(doc)))
+    # A single page and the final page both report "Zobrazeno všech N produktů".
+    # Desktop and mobile counters must agree. collect() still verifies every URL.
+    body = " ".join(doc.itertext())
+    counts = set(re.findall(r"Zobrazeno\s+\d+\s+produktů\s+z\s+(\d+)\b", body))
+    counts.update(re.findall(r"Zobrazeno\s+všech\s+(\d+)\s+produkt(?:ů|y)\b", body))
     if len(counts) != 1:
         raise _error()
     total = int(counts.pop())
@@ -237,15 +249,19 @@ def collect(session, home):
     root = etree.Element("ariga_catalog", version="1", currency="EUR", complete="true")
     seen = set()
     for url in products.values():
-        doc, final_url = session.read(url, "product")
         try:
+            doc, final_url = session.read(url, "product")
             records = product_evidence(doc, final_url)
+        except CatalogError as exc:
+            if exc.code != "ariga_b2b_invalid_response":
+                raise
+            raise _error("ariga_b2b_product") from None
         except (ValueError, etree.LxmlError):
-            raise _error() from None
+            raise _error("ariga_b2b_product") from None
         for record in records:
             code = record.findtext("code")
             if code in seen:
-                raise _error()
+                raise _error("ariga_b2b_duplicate")
             seen.add(code)
             root.append(record)
     root.set("items", str(len(root)))
@@ -263,9 +279,17 @@ def download(source, destination, *, max_elapsed_seconds=None, max_size_bytes=10
                 "Accept": "text/html,application/xhtml+xml", "Accept-Language": "cs-CZ,cs;q=0.9"})
             duration = min(MAX_SECONDS, max_elapsed_seconds if max_elapsed_seconds is not None else MAX_SECONDS)
             session = Session(client, time.monotonic() + duration, max_size_bytes)
-            snapshot = collect(session, login(session, auth))
+            stage = "ariga_b2b_login_page"
+            try:
+                home = login(session, auth)
+                stage = "ariga_b2b_listing"
+                snapshot = collect(session, home)
+            except CatalogError as exc:
+                if exc.code != "ariga_b2b_invalid_response":
+                    raise
+                raise _error(stage) from None
             if len(snapshot) > max_size_bytes:
-                raise _error()
+                raise _error("ariga_b2b_size")
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "wb") as output:
             output.write(snapshot)
