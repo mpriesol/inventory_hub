@@ -145,6 +145,7 @@ async def prepare(db, entry, payload, list_codes, actor):
     origin = None
     excluded = {}
     if shop:
+        require(payload.brand not in detail.links_only)
         if supplier == 'total-outdoor' or supplier in BRANDS:
             require(detail.owners.get(payload.brand) == supplier)
         else:

@@ -99,6 +99,7 @@ def files_stamp():
 async def stamp(db, *, include_cards=True):
     # No remote calls. A full pass also catches in-place changes without a new row ID.
     fields = """
+        (SELECT max(id) FROM sync_log WHERE sync_type='brand_suppliers'),
         (SELECT max(last_run_id) FROM supplier_feeds WHERE feed_type='products'),
         (SELECT max(updated_at) FROM supplier_feeds WHERE feed_type='products'),
         (SELECT max(updated_at) FROM product_feed_mappings),

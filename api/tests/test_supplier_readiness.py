@@ -346,6 +346,55 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
                 items.append((obj, {}))
             await store_catalog_records(db, feed, run, items, now)
 
+    async def test_brand_rules_are_versioned_and_block_only_new_cards(self):
+        from inventory_hub.services.inventory_matching import plan, job
+        await self.inventory_fixture()
+        async with self.sessions.begin() as db:
+            previous = await job.stamp(db)
+            await db.execute(text("""INSERT INTO invoice_progress_names(kind,name_key,name,aliases,actor)
+                VALUES ('goods','trail','Trail','{}','test')"""))
+        report = (await self.client.get('/suppliers/readiness?year=2026')).json()
+        change = dict(name='Trail Lab', supplier='archive-fixture', links_only=True)
+        request = dict(snapshot=report['snapshot'], expected=0, changes=[change], confirmed=True)
+        endpoint = '/suppliers/readiness/brands'
+        for invalid in [dict(change, name='Made up'), dict(change, supplier='unknown')]:
+            self.assertEqual((await self.client.post(endpoint, json=dict(request, changes=[invalid]))).status_code, 409)
+        result = await self.client.post(endpoint, json=request)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual((await self.client.post(endpoint, json=request)).status_code, 409)
+        async with self.sessions.begin() as db:
+            self.assertNotEqual(previous, await job.stamp(db))
+            self.assertEqual(await db.scalar(text('SELECT supplier_code FROM invoice_progress_names')), 'archive-fixture')
+            items, stats = await plan.build(db)
+            self.assertEqual([i['source'] for i in items], ['link'], stats)
+            self.assertEqual(stats['archive-fixture']['held'], 1)
+        fresh = (await self.client.get('/suppliers/readiness?year=2026')).json()
+        self.assertEqual(fresh['brand_assignments']['rules']['trail lab'], change)
+        request.update(snapshot=fresh['snapshot'], expected=result.json()['revision'],
+                       changes=[dict(change, supplier=None, links_only=False)])
+        self.assertEqual((await self.client.post(endpoint, json=request)).status_code, 200)
+        async with self.sessions() as db:
+            self.assertEqual(len((await plan.build(db))[0]), 2)
+
+    async def test_moon_master_upload_and_refresh(self):
+        from starlette.datastructures import UploadFile
+        from test_ticket_to_the_moon import workbook
+        from inventory_hub.services import catalog
+        code = 'ticket-to-the-moon'
+        self.config(code, {'name':'Ticket To The Moon', 'product_code_prefix':'TM-', 'is_active':True})
+        async with self.sessions.begin() as db:
+            result = await catalog.upload_masterdata(db, code, UploadFile(workbook(), filename='master.xlsx'))
+            self.assertEqual(result['new'], 2)
+        row = (await self.rows_for(2026))[code]
+        self.assertIsNone(row['invoice_check'])
+        self.assertTrue(row['feed_configured'])
+        self.assertEqual(row['coverage']['feed']['total'], 2)
+        self.assertEqual(row['formats'], ['PDF'])
+        async with self.sessions.begin() as db:
+            self.assertTrue((await catalog.catalog_status(db, code))['sources'][0]['configured'])
+            self.assertEqual((await catalog.refresh_catalog(db, code))['new'], 0)
+            self.assertFalse(await db.scalar(text("SELECT count(*) FROM product_supply_sources")))
+
     async def test_inventory_matching(self):
         from inventory_hub.services.inventory_matching import plan, write
         await self.inventory_fixture()

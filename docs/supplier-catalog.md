@@ -46,11 +46,21 @@ Značka pochádza z `u_brand` vrátane dvoch zápisov 3F Vision. `Produkt`, `Pop
 
 Rozbalený riadok pripravenosti uvádza aj predbežné zhody nepripojených ponúk Activentu. Kliknutím na počet bez väzby vo feede sa zobrazia kandidáti s existujúcim SKU, rozpory a položky bez zhody. Používa sa overenie identity z katalógu, vrátane značky a známych osí variantu. Viac návrhov na jednu kartu vyžaduje kontrolu. Zhoda bez porovnateľných údajov o variante potrebuje ručné overenie. Počet aktívnych väzieb sa náhľadom nemení.
 
+## Ticket To The Moon
+
+Pre `ticket-to-the-moon` je zdrojom produktov zošit Masterdata. Možno ho stiahnuť z nastavenej adresy alebo ako správca nahrať v katalógu cez **Nahrať Masterdata 2026**. `POST /api/suppliers/{supplier}/catalog/masterdata` prijíma XLSX do 12 MiB len pre tohto dodávateľa a bez vlastného mapovania. Katalóg sa obnovuje existujúcim postupom. Ak chýba vzdialená adresa, zostane k dispozícii úspešne nahraný súbor. Zmena roka alebo štruktúry vyžaduje kontrolu hlavičky a adaptéra.
+
+List 2026 poskytuje variant, čiarový kód, farbu a veľkosť. Duplicitná identita alebo chybný súbor zastaví spracovanie a zachová predchádzajúci katalóg. Pri zakladaní len z feedu sa vyžaduje potvrdený variant výrobcu, názov modelu, platný GTIN, zaškrtnutý Order Form a voľná identita. Zhodný kód a GTIN umožňujú aj overenie modelu so skratkou TTTM v obchode. Rozpor parametrov zostáva na kontrolu. Samotný príznak Order Form nehovorí nič o množstve. MSRP nemá potvrdený režim DPH. Zdroj nemení ceny v obchodoch ani stav skladu.
+
 ## Pripravenosť dodávateľov
 
 **Položky bez dodávateľa podľa značiek** (`/suppliers/readiness?view=unassigned`) zobrazia z toho istého prehľadu samostatné produkty a varianty, ktorým Hub nevie jednoznačne určiť dodávateľa. Každý výskyt v e-shope sa počíta raz. Rovnaký variant v oboch obchodoch sa započíta dvakrát. Skupiny vychádzajú zo značky v e-shope vrátane nadradeného produktu a evidovaných aliasov. Chýbajúca značka ostane v riadku **Bez značky** aj pri zhode s kartou. Zhodu s kartou a určenie dodávateľa vyhodnocujeme osobitne.
 
 V odpovedi `GET /api/suppliers/readiness` sú pôvodné počty `unassigned` súčtom položiek v `unassigned_brands` pre príslušný obchod. Každý riadok obsahuje názov a pre každý obchod počet výskytov a z nich počet s kartou. Chýbajúci podklad má hodnotu `null`. CSV obsahuje všetky skupiny aj pri vyhľadávaní, prázdnu značku pri neznámom výrobcovi a voľný stĺpec na doplnenie dodávateľa. Zobrazenie ani export nezapisujú priradenia.
+
+Správca môže cez **Priradiť dodávateľov** vybrať hlavného dodávateľa pre značku. Vedľa značky vidí počty z načítaných katalógov. Priame zdroje kariet a ďalší dodávatelia v registri ostávajú zachovaní. Pravidlo určuje zodpovednosť za položky bez priameho zdroja. Samo osebe nevytvára produktovú väzbu. Rozporná známa identita blokuje automatické zakladanie. Režim **Iba existujúce karty** blokuje nové karty značky v spoločnom párovaní aj pri kontrole e-shopu v tomto prehľade. Voľba **Bez pravidla** vráti pôvodné vyhodnotenie.
+
+`POST /api/suppliers/readiness/brands` vyžaduje potvrdený výber, aktuálnu revíziu a platný náhľad. Pod zámkom identity uloží novú revíziu v `sync_log` typu `brand_suppliers` a zneplatní staré plány. Rovnako pomenovaného nerozlíšeného dodávateľa v kontrole faktúr pripojí len pri jedinej zhode. Počet dokladov sa porovná s rovnakým ročným zoznamom ako v [kontrole faktúr](invoice-archive.md#annual-supplier-check). Dátum platí pre rozsah zoznamu. Bez neho je počet neoverený aj po spracovaní všetkých uložených PDF.
 
 V časti **Dodávatelia → Pripravenosť** (`/suppliers/readiness`) je jeden riadok na dodávateľa tovaru zo [spoločného zoznamu](invoice-archive.md#annual-supplier-check). Hľadanie zahŕňa značky a aliasy. Rozbalením zobrazíte zdroje, dátumy a riadky značiek vrátane tých, ktoré ešte nemajú karty. Nápoveda pri stĺpcoch vysvetľuje počítanie. Zvýraznený počet otvorí položky na kontrolu po 50.
 

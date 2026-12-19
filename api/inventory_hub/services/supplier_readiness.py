@@ -125,11 +125,13 @@ async def report(db, configs, year, *, detail=None, archive=None):
     # A mapped local file can be the listing source even without a remote URL.
     local_feeds = set(await db.scalars(text("""
         SELECT s.code FROM suppliers s JOIN supplier_feeds f ON f.supplier_id = s.id
-        JOIN product_feed_mappings m ON m.supplier_id = s.id AND m.feed_key = f.code
-        WHERE m.shop_code = '' AND f.feed_type = 'products' AND f.code <> 'stock'
+        LEFT JOIN product_feed_mappings m ON m.supplier_id = s.id AND m.feed_key = f.code AND m.shop_code = ''
+        WHERE (m.supplier_id IS NOT NULL OR (s.code = 'ticket-to-the-moon' AND f.code = 'products'))
+          AND f.feed_type = 'products' AND f.code <> 'stock'
           AND f.is_active AND coalesce(f.mapping_config->>'mapping_source_path', '') <> ''
     """)))
     invoices = await _invoices(db, year)
+    checks = await invoice_progress.coverage(db, goods, year)
     detail = detail or Breakdown()
     await detail.register(db, codes, configs.values())
     await detail.invoices(db, year)
@@ -150,7 +152,7 @@ async def report(db, configs, year, *, detail=None, archive=None):
         brands = detail.rows(code, coverage) if code else []
         items.append({
             "subject": subject, "code": code, "name": owner["name"], "aliases": owner["aliases"],
-            "card": owner["card"],
+            "card": owner["card"], "invoice_check": checks.get(subject),
             "feed_configured": (code in local_feeds or connection.feed_configured) if connection else None,
             "b2b_configured": connection.b2b_configured if connection else None,
             "formats": _formats(code) if code else None,
@@ -159,7 +161,7 @@ async def report(db, configs, year, *, detail=None, archive=None):
             "availability": _availability(code, connection, availability.get(code), detail),
         })
     return {"year": year, "items": items, "unassigned": unassigned,
-            "unassigned_brands": detail.unassigned_brands()}
+            "unassigned_brands": detail.unassigned_brands(), "brand_assignments": detail.assignments}
 
 
 class Reports:

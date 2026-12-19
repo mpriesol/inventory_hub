@@ -229,13 +229,15 @@ def _evidence(code, rows):
         return {"error": True}
 
 
-def _summarize(year, owners, groups, checks):
+def _summarize(year, owners, groups, checks, *, counts_only=False):
     items = []
     for subject, owner in owners.items():
         rows = groups[subject]
         code = owner['code']
         baseline = max((checks[s] for s in _scope(subject, owner) if s in checks),
                        key=lambda item: item['id'], default=None)
+        if counts_only and not baseline:
+            continue
         docs, check = [], None
         numbers = {row['invoice_number'] for row in rows if row['invoice_number']}
         for row in rows:
@@ -245,7 +247,7 @@ def _summarize(year, owners, groups, checks):
             number = row['invoice_number']
             suffix = re.fullmatch(r"(.+)_\d{14}", number or "")
             docs.append(dict(id=row["id"], number=number, date=issued, credit=row["document_type"] == "credit_note",
-                             archived=row['archived_at'] is not None, state=_file_state(row),
+                             archived=row['archived_at'] is not None, state=None if counts_only else _file_state(row),
                              possible_copy=bool(suffix and suffix[1] in numbers)))
         if baseline:
             through = baseline["through"]
@@ -261,16 +263,39 @@ def _summarize(year, owners, groups, checks):
                          review=[dict(number=row["number"], reason=row["issue"]) for row in comparison["review"]])
         items.append(dict(subject=subject, name=owner['name'], aliases=owner['aliases'], code=code,
                           card=owner['card'], service=owner['service'], documents=docs, check=check,
-                          evidence=_evidence(code, rows)))
+                          evidence=None if counts_only else _evidence(code, rows)))
     return {"year": year, "items": items}
+
+
+async def _latest(db, year):
+    return {item["subject"]: item for item in (await db.execute(text("""
+        SELECT DISTINCT ON (subject) id,subject,through,entries,source,
+            (created_at AT TIME ZONE 'Europe/Bratislava')::date AS checked
+        FROM invoice_progress_lists WHERE year=:year ORDER BY subject,id DESC
+    """), {"year": year})).mappings()}
+
+
+async def coverage(db, owners, year):
+    """Project the same reference comparison, without invoice numbers or file reads."""
+    checks = await _latest(db, year)
+    if not checks:
+        return {}
+    summary = await asyncio.to_thread(_summarize, year, owners, await _documents(db), checks, counts_only=True)
+    results = {}
+    for item in summary['items']:
+        check = item['check']
+        undated = sum(not doc['archived'] and not doc['date'] for doc in item['documents'])
+        results[item['subject']] = dict(
+            source=check['source'], through=check['through'], checked=check['checked'],
+            expected=check['expected'], found=check['found'], missing=len(check['missing']),
+            review=len(check['review']), extra=len(check['extra']), undated=undated,
+            complete=bool(check['expected'] and check['expected'] == check['found'] and not (
+                check['missing'] or check['review'] or check['extra'] or undated)))
+    return results
 
 
 async def report(db, configs, year):
     owners = await supplier_roster(db, configs)
     groups = await _documents(db)
-    checks = {item["subject"]: item for item in (await db.execute(text("""
-        SELECT DISTINCT ON (subject) id,subject,through,entries,source,
-            (created_at AT TIME ZONE 'Europe/Bratislava')::date AS checked
-        FROM invoice_progress_lists WHERE year=:year ORDER BY subject,id DESC
-    """), {"year": year})).mappings()}
+    checks = await _latest(db, year)
     return await asyncio.to_thread(_summarize, year, owners, groups, checks)

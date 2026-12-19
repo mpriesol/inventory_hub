@@ -5,6 +5,7 @@ import re
 
 from sqlalchemy import select, text
 
+from inventory_hub.adapters import ticket_to_the_moon_catalog as moon
 from inventory_hub.db_models import SupplierProduct
 from inventory_hub.services import catalog, catalog_hub_identity, product_import, product_links
 from inventory_hub.services.manufacturer_references import PAUL_LANGE_SHIMANO_REFERENCES, supplier_references
@@ -51,6 +52,11 @@ def compatible(name, brand, sku, offer, attrs=()):
     if not left or not right:
         return False
     same_code = (sku == offer.code or (len(offer.code) >= 4 and sku.endswith('-' + offer.code)))
+    if same_code and offer.supplier == moon.SUPPLIER:
+        meta = moon.confirmed_variant(offer.model_dump())
+        if meta:
+            # Both callers have already checked a unique matching GTIN.
+            return left.removeprefix('tttm ') in {right, normalized(meta['model'], '')}
     if left == right:
         return same_code or not (remote.keys() - local.keys()) or all(
             x in left.split() for k, x in remote.items() if k not in local)
@@ -203,6 +209,7 @@ async def build(db):
         elif row.id in index.held or (row.supplier_id, row.code) in index.aliases:
             stats['held'] += 1
         elif (row.id in ariga or key in index.owners or key in index.by_gtin or row.confirmed == 'true'
+              or row.supplier == moon.SUPPLIER
               or row.supplier == 'paul-lange' and row.code in PAUL_LANGE_SHIMANO_REFERENCES
               or row.code in references[row.supplier].get(row.feed, {})
               or (row.supplier_id, row.feed) in mapped):
@@ -274,6 +281,9 @@ async def build(db):
     new_gtins = Counter(gtin(item['ean']) for item in items if not item['pid'] and item['ean'])
     clean = []
     for item in items:
+        if not item['pid'] and item['brand'] in index.registry.links_only:
+            index.stats[item['supplier']]['held'] += 1
+            continue
         if not item['pid'] and (new_codes[item['sku'].casefold()] != 1 or
                                 item['ean'] and new_gtins[gtin(item['ean'])] != 1):
             index.stats[item['supplier']]['conflict'] += 1

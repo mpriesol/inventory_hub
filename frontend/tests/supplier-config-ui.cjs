@@ -40,7 +40,7 @@ let stored = structuredClone(fixture);
 let failSave = false;
 let lockOnSave = false;
 const writes = [];
-const matchingCommands = [];
+const matchingCommands = [], assignmentCommands = [];
 let matching = {id:0,state:'off',enabled:false,minutes:5,hours:24};
 let finishReadiness, finishNextPage, failReport = false;
 global.fetch = async (path, init = {}) => {
@@ -63,6 +63,10 @@ global.fetch = async (path, init = {}) => {
     }
     data = matching;
   }
+  else if (url.pathname === '/api/suppliers/readiness/brands') {
+    assignmentCommands.push(JSON.parse(init.body));
+    data = {revision: 8};
+  }
   else if (url.pathname === '/api/suppliers/readiness') {
     assert.equal(init.method || 'GET', 'GET');
     const year = Number(url.searchParams.get('year'));
@@ -81,6 +85,9 @@ global.fetch = async (path, init = {}) => {
       { subject: 'pending:1', name: 'Pending', code: null, aliases: [], card: 'pending',
         feed_configured: null, b2b_configured: null, formats: null, invoices: null, coverage: null },
     ] };
+    data.brand_assignments = {revision: 7, rules: {}};
+    if (year === 2024) data.items[0].invoice_check = {source:'b2b', through:'2024-12-30', checked:'2024-12-31',
+      complete:true, expected:4, found:4, review:0, extra:0, missing:0, undated:0};
     data.items[0].brands = [{name: 'North Peak', invoices: 1, coverage: data.items[0].coverage}];
     data.unassigned_brands = [
       {name: 'Brand; One', xtrek: null, biketrek: {total: 3, linked: 2}},
@@ -411,7 +418,9 @@ async function input(element, value) {
   });
   const supplierRows = () => document.querySelectorAll('.sr-row:not(.sr-brand)');
   assert.equal(supplierRows().length, 2);
-  assert.deepEqual([...supplierRows()[0].querySelectorAll('td')].map(cell => cell.textContent),
+  assert.match(supplierRows()[0].querySelector('.sr-ready[title*="B2B"]').textContent, /Zhoda do.*2024/);
+  assert.match(supplierRows()[1].textContent, /Bez zoznamu/);
+  assert.deepEqual([...supplierRows()[0].querySelectorAll('td')].map(cell => cell.textContent.split('Zhoda do')[0]),
     ['Načítaný', 'Z produktov', 'Nie', 'Áno', '2 / 1', '9', '7', '12 / 3', '—', 'Väzby 2', '9 / 0']);
   assert(document.querySelector('.sr-spin'), 'Cached result renders before refresh finishes');
   await act(async () => { finishReadiness(); await tick(); });
@@ -433,6 +442,14 @@ async function input(element, value) {
   assert.deepEqual(download.body.split('\r\n').slice(1), [
     '"Brand; One";;3;3;2;;2;', "'=Example;;1;1;0;;0;", ';;1;1;1;;1;', '',
   ], 'Export includes all brands, an empty supplier column and safe spreadsheet cells');
+  await click(button('Priradiť dodávateľov'));
+  assert(button('Uložiť zmeny (0)').disabled);
+  await input(document.querySelector('select[aria-label="Hlavný dodávateľ · Brand; One"]'), 'fixture');
+  await click(document.querySelector('input[aria-label="Iba existujúce karty · Brand; One"]'));
+  await click(button('Uložiť zmeny (1)'));
+  assert.deepEqual(assignmentCommands, [{snapshot:'abc', expected:7, confirmed:true,
+    changes:[{name:'Brand; One', supplier:'fixture', links_only:true}]}]);
+  await act(async () => { finishReadiness(); await tick(); });
   await click(document.querySelector('.supplier-readiness a[href$="?year=2024"]'));
   assert.equal(supplierRows().length, 2);
   await click(button('Párovanie kariet'));
@@ -477,7 +494,7 @@ async function input(element, value) {
   await click(document.querySelector('header button'));
   assert(document.querySelector('[role=alert]') && document.querySelector('.sr-brand'), 'Failed refresh retains expanded rows');
   await input(document.querySelector('.sr-controls label select'), '2023');
-  assert.equal(supplierRows()[0].querySelectorAll('td')[4].textContent, '1 / 2');
+  assert.equal(supplierRows()[0].querySelectorAll('td')[4].textContent, '1 / 2Bez zoznamu');
   await input(document.querySelector('input[type=search]'), '');
   await input(document.querySelector('.sr-controls select'), 'gaps');
   assert.equal(supplierRows().length, 1);

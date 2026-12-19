@@ -21,6 +21,13 @@ PAUL_LANGE_SHIMANO_REFERENCES = {
 
 
 def native_manufacturer_item(source):
+    if source.get("supplier") == "ticket-to-the-moon":
+        from inventory_hub.adapters.ticket_to_the_moon_catalog import confirmed_variant
+        meta = confirmed_variant(source)
+        if meta and meta.get('order_form') == 'yes' and meta['model'] != meta['variant']:
+            return {"brand": source['brand'], "source_code": meta['variant'], "code_kind": "manufacturer",
+                    "leaf_confirmed": True, "source_ref": "masterdata:ticket-to-the-moon:2026:variant"}
+        return None
     if (source.get("supplier") != "paul-lange" or source.get("feed_key") != "products"
             or (source.get("brand") or "").strip().casefold() != "shimano"):
         return None

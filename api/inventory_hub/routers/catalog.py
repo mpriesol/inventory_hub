@@ -1,11 +1,12 @@
 """Supplier feed reads and explicit Hub → Upgates imports (separate from stock sync)."""
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Response, UploadFile
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from inventory_hub.catalog_types import CatalogPage, CatalogRefreshRequest, CatalogSelection, ShopImportPreview, ShopImportPreviewRequest, ShopImportRequest, ShopImportResult
+from inventory_hub.access import admin_access
 from inventory_hub.database import get_session
 from inventory_hub.services import catalog, catalog_import
 from inventory_hub.services.catalog_html import clean_description
@@ -44,6 +45,11 @@ async def status(supplier: str, db: DB, feed_key: FeedKey = "products"):
 @router.post("/suppliers/{supplier}/catalog/refresh", summary="Download and atomically index a listing feed")
 async def refresh(supplier: str, request: CatalogRefreshRequest, db: DB):
     return await catalog.refresh_catalog(db, supplier, request.feed_key)
+
+
+@router.post("/suppliers/{supplier}/catalog/masterdata", dependencies=[Depends(admin_access)])
+async def upload_masterdata(supplier: str, db: DB, file: UploadFile = File(...)):
+    return await catalog.upload_masterdata(db, supplier, file)
 
 
 @router.post("/suppliers/{supplier}/catalog/download", summary="Save the configured listing feed without parsing or importing products")

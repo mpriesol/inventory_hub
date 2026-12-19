@@ -31,6 +31,7 @@ from inventory_hub.adapters.silvini_catalog import parse_catalog as parse_silvin
 from inventory_hub.adapters.bike_brothers_catalog import parse_catalog as parse_bike_brothers
 from inventory_hub.adapters.zookee_catalog import parse_catalog as parse_zookee
 from inventory_hub.adapters.husky_catalog import parse_catalog as parse_husky
+from inventory_hub.adapters.ticket_to_the_moon_catalog import parse_catalog as parse_ticket_to_the_moon
 from inventory_hub.adapters.ariga_catalog import parse_catalog as parse_ariga
 from inventory_hub.adapters.vertone_catalog import parse_catalog as parse_vertone
 from inventory_hub.adapters.activent_catalog import parse_catalog as parse_activent
@@ -53,7 +54,8 @@ PARSERS = {"paul-lange": parse_catalog, "northfinder": parse_northfinder, "sloge
            "sk-profi-bike": parse_sk_profi_bike, "schindler": parse_schindler, "cyklo-zitny": parse_cyklo_zitny,
            "silvini": parse_silvini, "bike-brothers": parse_bike_brothers, "zookee": parse_zookee,
            "husky": parse_husky, "ariga": parse_ariga, "lasting": parse_lasting, "gramino": parse_gramino,
-           "activent-365": parse_activent, "vertone": parse_vertone}
+           "activent-365": parse_activent, "vertone": parse_vertone,
+           "ticket-to-the-moon": parse_ticket_to_the_moon}
 
 
 def folded(value: str) -> str:
@@ -306,6 +308,20 @@ async def store_catalog_records(db, feed, run, records, observed_at, *, deactiva
     return new_count, updated_count
 
 
+async def upload_masterdata(db, supplier, upload):
+    """Use exactly the same indexing and locks as a configured download."""
+    from inventory_hub.services import feed_mapping
+    if supplier != "ticket-to-the-moon" or not (upload.filename or "").lower().endswith(".xlsx"):
+        raise CatalogError("catalog_parse_failed", "Expected a Ticket To The Moon workbook", 422)
+    supplier_config(supplier)
+    path = await feed_mapping.store_upload(supplier, 'products', upload, limit=12 * 1024 * 1024)
+    try:
+        return await refresh_catalog(db, supplier, source_path=path, expected_mapping_revision=0)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
 async def refresh_catalog(db: AsyncSession, supplier: str, feed_key: str = "products", *,
                           source_path: Path | None = None, expected_mapping_revision: int | None = None,
                           max_download_seconds: float | None = None) -> dict:
@@ -328,16 +344,20 @@ async def refresh_catalog(db: AsyncSession, supplier: str, feed_key: str = "prod
         mapping = await feed_mapping.mapping_row(db, supplier, feed_key)
         if expected_mapping_revision is not None and (mapping.revision if mapping else 0) != expected_mapping_revision:
             raise CatalogError("feed_mapping_conflict", "The mapping changed; reload it before applying", 409)
+        native_file = (supplier == "ticket-to-the-moon" and feed_key == "products"
+                       and (source_path or (feed.mapping_config or {}).get("mapping_source_path")))
         try:
             source, parser_name = source_config(supplier, cfg, feed_key, require_parser=False)
         except CatalogError as error:
             configured_source = (cfg.get("feeds", {}).get("sources") or {}).get(feed_key) or {}
-            if (not mapping or error.code != "listing_feed_not_configured" or feed_key == "stock"
+            if (not (mapping or native_file) or error.code != "listing_feed_not_configured" or feed_key == "stock"
                     or configured_source.get("type") == "stock"):
                 raise
             source = {"mode": "local", "local_path": str(source_path or await feed_mapping.source_path(db, supplier, feed_key))}
             parser_name = supplier if supplier in PARSERS else None
-        if mapping and source_path is None and not _source_configured(source):
+        if native_file and parser_name != supplier:
+            raise CatalogError("catalog_parse_failed", "Incompatible master data parser", 422)
+        if (mapping or native_file) and source_path is None and not _source_configured(source):
             # Supplier normalization can add an empty products-source placeholder.
             # An uploaded mapping source remains usable until a real location is set.
             source = {"mode": "local", "local_path": str(await feed_mapping.source_path(db, supplier, feed_key))}
@@ -398,6 +418,8 @@ async def refresh_catalog(db: AsyncSession, supplier: str, feed_key: str = "prod
             feed.mapping_config = {**feed.mapping_config, "mapping_source_path": path.relative_to(config_io.DATA_ROOT).as_posix()}
         if mapping:
             feed.source_format = mapping.definition.get("format", "auto")
+        elif parser_name == "ticket-to-the-moon":
+            feed.source_format = "xlsx"
         await db.flush()
         from inventory_hub.services.supplier_links import reconcile_source_codes
         link_reports = await reconcile_source_codes(db, supplier, [product.code for product, _raw in records], cfg)
@@ -681,11 +703,13 @@ async def catalog_status(db: AsyncSession, supplier: str, feed_key: str = "produ
         except CatalogError:
             parser = None
         configured = _source_configured(source)
-        if not configured and key in mapped:
+        if not configured and (key in mapped or (supplier == "ticket-to-the-moon" and key == "products")):
             saved = await _feed(db, supplier, cfg, key)
             configured = bool(saved and (saved.mapping_config or {}).get("mapping_source_path"))
         sources.append({"key": key, "name": source.get("name") or key, "supported": parser is not None or key in mapped,
                         "configured": configured})
+    if supplier == "ticket-to-the-moon":
+        mapped.add("products")
     for key in sorted(mapped - {source["key"] for source in sources}):
         saved = await _feed(db, supplier, cfg, key)
         sources.append({"key": key, "name": key, "supported": True,

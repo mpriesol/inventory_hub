@@ -1,3 +1,4 @@
+import { hubUser } from '../api/access';
 import { CategoryTree } from '../components/product/CategoryTree';
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -152,10 +153,12 @@ export function SupplierCatalogPage() {
     setSelected(old => { const next = new Set(old); const remove = ids.every(id => next.has(id)); ids.forEach(id => remove ? next.delete(id) : next.add(id)); return next; });
     setPreview(null);
   }
-  async function refresh() {
+  async function refresh(file?: File) {
     setRefreshing(true); setError(''); setNotice('');
     try {
-      const result = await catalogRequest<{ status?: string }>(`${base}/refresh`, { feed_key: feed });
+      const data = file ? new FormData() : null;
+      if (data && file) data.append('file', file);
+      const result = await catalogRequest<{ status?: string }>(base + (file ? '/masterdata' : '/refresh'), data || { feed_key: feed });
       setSelected(new Set()); setPreview(null); setReload(n => n + 1); setNotice(result?.status === 'queued' ? 'catalog_refresh_queued' : 'catalog_refreshed');
     } catch (e: any) { setError(e.code || 'request_failed'); }
     finally { setRefreshing(false); }
@@ -214,7 +217,11 @@ export function SupplierCatalogPage() {
       <div className="catalog-feed-state"><span className={`catalog-dot ${data?.run_id ? 'catalog-dot-good' : ''}`} />{data?.fetched_at ? t('catalog.lastDownload', { date: new Date(data.fetched_at).toLocaleString() }) : t('catalog.notDownloaded')}
         {status?.status === 'failed' && <span className="catalog-error">{t('catalog.lastRefreshFailed')}</span>}</div>
       <Button variant="secondary" icon={<Download size={16} />} loading={downloading} disabled={!source?.configured || refreshing || preparing} onClick={downloadSource}>{t('catalog.downloadSource')}</Button>
-      <Button variant="secondary" icon={<RefreshCw size={16} />} loading={refreshing} disabled={!source?.supported || !source?.configured || downloading || preparing} onClick={refresh}>{t('catalog.downloadFeed')}</Button></div>
+      <Button variant="secondary" icon={<RefreshCw size={16} />} loading={refreshing} disabled={!source?.supported || !source?.configured || downloading || preparing} onClick={() => refresh()}>{t('catalog.downloadFeed')}</Button>
+      {supplier === 'ticket-to-the-moon' && feed === 'products' && (!hubUser() || hubUser()?.role === 'admin') &&
+        <label>{t('readiness.masterdata')}<input type="file" accept=".xlsx" disabled={busy || downloading}
+          onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void refresh(file); }}/></label>}
+    </div>
     {downloaded && <div role="status" className="catalog-notice">{t('catalog.sourceDownloaded', { date: new Date(downloaded.downloaded_at).toLocaleString(), size: (downloaded.size_bytes / 1024 / 1024).toFixed(2) })} · <a href={`/api/files/download?${new URLSearchParams({ relpath: downloaded.relpath })}`}>{t('catalog.saveSource')}</a></div>}
     {!!status?.ariga_review_pages?.length && <div role="alert" className="catalog-error catalog-panel">
       {t('catalog.arigaReview', { pages: status.ariga_review_pages.join(', ') })}
