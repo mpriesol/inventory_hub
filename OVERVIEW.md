@@ -100,6 +100,8 @@ Faktúry, Príjem aj Dodávatelia používajú spoločný modal a backend `invoi
 
 [Faktúry Vertone a Warmpeace](docs/invoice-archive.md#vertone-and-warmpeace-originals) sa načítajú pri nahratí aj z uloženého PDF. Vertone nemá kódy variantov, preto sa položky uložia len na kontrolu. Warmpeace pripraví na príjem tovar podľa EAN a ceny po zľave. Príjem treba potvrdiť osobitne.
 
+[Vertone](docs/supplier-catalog.md#vertone) má oddelený produktový a skladový XML zdroj. Pripravenosť porovná názov aktívnej konfigurácie s registrom značiek aj pred prvým importom dodávateľa, napríklad Total Outdoor.
+
 Activent 365 spracuje české aj anglické originály v EUR s nulovou DPH. Doprava, zľava za platbu a bonusový dobropis ostávajú oddelené od príjmu tovaru.
 
 Northfinder textové PDF sa spracuje pri bežnom nahratí alebo výslovne z uloženého originálu vo Faktúrach. Príjem použije jednotkovú cenu po zľave z tovarového riadka v EUR bez DPH. Archív uchováva aj účastníkov, platobné údaje, rekapituláciu DPH a pôvodné ceny a zľavy riadkov. Dodávateľský dobropis uchováva ako samostatný doklad s odkazmi na pôvodné faktúry. Jeho import nemení fyzickú zásobu ani nezapisuje úhradu. [Archív a zdroje](docs/invoice-archive.md), [návrh e-mailového zberu](docs/invoice-email-intake.md).

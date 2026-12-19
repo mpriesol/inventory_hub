@@ -312,6 +312,24 @@ async def record_absences(db, plan, records, observed, expires):
            "source": ABSENCE_SOURCE, "observed": observed, "expires": expires, "seen": sorted(seen)})
 
 
+async def _vertone_catalog_matches(db, supplier_id, records):
+    """The two independent files must agree on both the order code and the GTIN."""
+    from inventory_hub.services.product_identity import barcode_keys
+    catalog_keys = {sku: barcode_keys([ean]) for sku, ean in await db.execute(
+        select(SupplierProduct.supplier_sku, SupplierProduct.ean).where(
+            SupplierProduct.supplier_id == supplier_id, SupplierProduct.is_active,
+            ~SupplierProduct.is_discontinued, SupplierProduct.source_feed_id.is_not(None)))}
+    checked = ParsedAvailability(issues=records.issues, total=records.total)
+    for item in records:
+        if barcode_keys([item.raw.get("ean")]) & catalog_keys.get(item.sku, set()):
+            checked.append(item)
+        else:
+            checked.issues.append({"row": item.raw.get("row"), "sku": item.sku, "stock": item.raw.get("stock"),
+                                   "external_stock": None, "code": "supplier_availability_invalid_identity",
+                                   "kind": "rejected"})
+    return checked
+
+
 async def accept_run(db, plan, records, source_bytes=0):
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": catalog._lock_key(plan["supplier"])})
     row = await db.get(SupplierAvailabilitySettings, plan["supplier_id"], with_for_update=True)
@@ -320,6 +338,8 @@ async def accept_run(db, plan, records, source_bytes=0):
     if configuration(plan["supplier"], row.feed_key)[3] != plan["configuration_hash"]:
         raise AvailabilityError("supplier_availability_changed")
     records = records if isinstance(records, ParsedAvailability) else ParsedAvailability(records)
+    if plan["supplier"] == "vertone":
+        records = await _vertone_catalog_matches(db, plan["supplier_id"], records)
     covered = coverage_ok(records.total, row.last_item_count, row.min_coverage_percent)
     report = {**records.report(), "warnings": ([] if covered else ["supplier_availability_incomplete_feed"]) + getattr(records, "warnings", [])}
     run = await db.get(SupplierFeedRun, plan["run_id"])
@@ -429,6 +449,11 @@ def project_observation(observation, label, supplier, at, freshness_seconds=None
         label = unknown_label
     projected_label = label if available is True else unknown_label
     extra = {}
+    if supplier == 'vertone' and fresh and available is not None:
+        if (available is False or observation.quantity_kind != 'exact'
+                or observation.quantity is None or observation.quantity < 2):
+            projected_label = unknown_label
+            extra['stock_rule'] = 'verify'
     if supplier == 'northfinder' and fresh:
         rule = northfinder_stock_rule(available, observation.quantity, observation.quantity_kind)
         if rule:

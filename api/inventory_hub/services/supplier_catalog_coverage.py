@@ -117,7 +117,7 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
     for row, indexed, extra, linked in runs.values():
         supplier = result[row.code]
         observed = row.last_run_at.isoformat()
-        if row.parser == "activent-365" and row.excluded:
+        if row.parser in ("activent-365", "vertone") and row.excluded:
             totals = supplier["feed"].setdefault("excluded", {})
             for reason, count in row.excluded.items():
                 totals[reason] = totals.get(reason, 0) + count

@@ -73,6 +73,8 @@ def _listing_label(product, policy, at):
     positive = any(q is not None and q > 0 for q in (product.supplier_stock, product.supplier_stock_min))
     orderable = positive or product.supplier_available is True or product.supplier_external_available is True
     unavailable = product.supplier_available is False and product.supplier_external_available is not True
+    if product.supplier == 'vertone':
+        return policy['orderable'] if product.supplier_stock is not None and product.supplier_stock >= 2 else policy['unknown']
     if product.supplier == 'northfinder':
         observed_at = product.fetched_at
         if observed_at is None or observed_at.tzinfo is None or not observed_at <= at < observed_at + timedelta(seconds=DEFAULT_FRESHNESS_SECONDS):
@@ -116,7 +118,7 @@ async def resolve_catalog_availability(db, supplier_code, products, policy, *, a
         if status == 'missing_feed_item':
             row['label'] = projection['label']
         elif projection['fresh']:
-            if projection['available'] is True:
+            if supplier_code == 'vertone' or projection['available'] is True:
                 row['label'] = projection['label']
             elif projection['available'] is False:
                 row['label'] = policy.get('unavailable', policy['unknown'])

@@ -561,6 +561,8 @@ def parse_mapped(path, supplier, cfg, feed_key, definition, revision, native_par
 
 
 def native_record_paths(parser):
+    if parser.__module__.endswith("vertone_catalog"):
+        return ["stock/stockitem"]
     if parser.__module__.endswith("activent_catalog"):
         return ["feed/entry"]
     if parser.__module__.endswith("gramino_catalog"):

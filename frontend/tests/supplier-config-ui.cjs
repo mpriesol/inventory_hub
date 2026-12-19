@@ -383,7 +383,7 @@ async function input(element, value) {
   assert(document.querySelector('.sr-gaps').textContent.includes('00052'));
   assert(document.querySelector('.sr-gaps').textContent.includes('OLD-007'));
   assert(document.querySelector('.sr-gaps').textContent.includes('Možné zhody 1'));
-  assert(document.querySelector('.sr-detail').textContent.includes('bez EAN (2)'));
+  assert(document.querySelector('.sr-detail').textContent.includes('bez kódu alebo EAN (2)'));
   await click(document.querySelector('.sr-gaps .sr-actions button:last-child'));
   assert(!document.querySelector('.sr-gaps').textContent.includes('00052'));
   await act(async () => { finishNextPage(); await tick(); });

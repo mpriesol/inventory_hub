@@ -43,7 +43,7 @@ def configuration(supplier, feed_key):
         raise AvailabilityError("supplier_availability_parser_unavailable", 422)
     if parser == "activent-365" and (feed_key == "stock" or source.get("type") == "stock"):
         raise AvailabilityError("supplier_availability_source_missing", 422)
-    if parser == "lasting" and feed_key != "stock" and source.get("type") != "stock":
+    if parser in ("lasting", "vertone") and feed_key != "stock" and source.get("type") != "stock":
         raise AvailabilityError("supplier_availability_source_missing", 422)
     if source.get("mode") == "ariga-b2b":
         configured = supplier == "ariga" and parser == "ariga" and catalog._source_configured(source)
@@ -151,6 +151,12 @@ def _source_rows(path, supplier, cfg, feed_key, parser):
         from inventory_hub.adapters.activent_catalog import read_stock
         for sku, raw, error in read_stock(path):
             yield sku, raw, None, None, error
+    elif parser == "vertone":
+        from inventory_hub.adapters.vertone_catalog import read_stock
+        if not is_stock or supplier != "vertone":
+            raise AvailabilityError("supplier_availability_source_missing", 422)
+        for sku, raw, ean, error in read_stock(path):
+            yield sku, raw, None, {"ean": ean}, error
     elif parser == "lasting":
         from inventory_hub.adapters.lasting_catalog import read_stock
         for sku, raw, error in read_stock(path):
@@ -216,7 +222,11 @@ def parse(path, supplier, cfg, feed_key, parser):
         item = None
         if not code:
             try:
-                item = observation(sku, internal, external, label)
+                if parser == "vertone":
+                    item = observation(sku, internal)
+                    item.raw.update(ean=label["ean"], row=position)
+                else:
+                    item = observation(sku, internal, external, label)
                 if item.available is None:
                     code, kind = "supplier_availability_unknown_quantity", "unknown"
             except AvailabilityError as error:

@@ -30,6 +30,14 @@ Use **Stiahnuť feed** on the Gramino catalog to refresh the configured private 
 
 The partner XML is priced in CZK. Leave all amount bindings empty. EUR recommended retail and purchase prices come from the Slovak B2B or the active EUR price list. Refreshing this catalog does not enable a schedule, create physical inventory or publish to a shop.
 
+## Vertone
+
+Zdroj **Produkty** načíta slovenský XML export s riadkami stock/stockitem. Objednávací kód zostáva textom vrátane úvodných núl. Katalóg prijme len jednoznačnú dvojicu kódu a platného EAN alebo UPC s názvom a značkou. Všetky výskyty opakovaného kódu či ekvivalentného GTIN ostanú mimo automatického párovania. Kód ponuky sám nepotvrdzuje MPN ani rodinu variantov. Prehľad zobrazuje vyradené riadky aj návrhy zhôd bez vytvárania väzieb.
+
+Nákupná cena vychádza z NC bez DPH v EUR. Odporúčaná cena vychádza z MOC_bez_DPH v EUR a sadzby vatRate konkrétneho riadka, zaokrúhlenej po prepočte na cent. Chýbajúca cena zostáva neznáma. Zmena meny zastaví obnovu. Presná cena na faktúre môže byť odlišná. Skladový export sa načítava [samostatne](supplier-availability.md#vertone).
+
+Pri novom dodávateľovi, napríklad Total Outdoor, sa názov aktívnej konfigurácie porovná s registrom značiek aj pred prvou faktúrou alebo katalógom. Zhodný názov pri viacerých dodávateľoch nestačí na priradenie. Prehľad odlišuje karty značky od priamych väzieb na ponuky. Samotné zobrazenie nevytvorí dodávateľa v databáze.
+
 ## Activent 365
 
 **Dodávatelia → Activent 365 → Katalóg → Stiahnuť feed** spracuje zdroj `products` vo formáte `feed/entry`. **Získať pôvodný feed** len uloží súbor. Prehľad počíta položky s identitou, po rozbalení uvádza zvlášť počty vyradených riadkov. Zdroj neuvádza samostatný kód variantu. Kľúč ponuky tvorí pôvodný platný a jedinečný GTIN z `extra_EAN_EAN` vrátane úvodných núl. Tento údaj nedokazuje kód výrobcu alebo PLU na faktúre. Aj pri ekvivalentnom zápise UPC/EAN sa vyradia všetky výskyty duplicitného kódu. Bez použiteľných položiek zlyhá celé načítanie a posledný úspešný katalóg ostane dostupný.
