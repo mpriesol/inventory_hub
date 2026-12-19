@@ -304,10 +304,11 @@ export function readinessGaps(snapshot: string, supplier: string, source: Covera
   return fetchJSON<GapPage>(`${API_BASE}/suppliers/readiness/gaps?${params}`, { signal });
 }
 
-export type ReadinessScope = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; offset: number };
+export type ReadinessScope = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; offset: number; variant_evidence?: string };
 export type ReadinessReview = {
   total: number; checked: number; preview_hash: string;
-  items: Array<{ code: string; name: string; ean: string; brand: string; parent?: string; offer_name?: string; hub_sku?: string; hub_name?: string }>;
+  items: Array<{ code: string; name: string; ean: string; brand: string; parent?: string; bike_parent?: string;
+    native_id?: string | null; bike_product_id?: string; bike_variant_id?: string; offer_name?: string; hub_sku?: string; hub_name?: string }>;
 };
 export type ReadinessReceipt = { saved: number; skipped: number; replayed: boolean };
 

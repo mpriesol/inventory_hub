@@ -488,3 +488,100 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             self.assertEqual(await db.scalar(text("SELECT count(*) FROM product_identifiers WHERE identifier_type='ean'")),1)
             self.assertEqual(await db.scalar(text("SELECT count(*) FROM shop_products")),0)
         await self.assert_no_inventory_effects()
+
+    async def test_vavrys_tilak_review_uses_shop_evidence_and_checks_again_on_apply(self):
+        import hashlib
+        from datetime import datetime, timezone
+        from inventory_hub.services import supplier_shop_coverage as shops
+
+        for code in ('tilak', 'vavrys'):
+            self.config(code, dict(name=code.title(), is_active=True))
+        csv = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n"
+               "MODEL;;1;1;Model;Tilak;\n"
+               "TI-ALFA-BLACK-L;MODEL;2;1;Tilak | Alfa L Black;Tilak;\n").encode()
+        fresh = [
+            dict(code='P100001', parent='P100001', name='Primus | Stove', brand='Primus', ean='4000000000006'),
+            dict(code='P100002', name='Primus | Bottle', brand='Primus', ean='4000000000014'),
+            dict(code='P100003', name='Primus | Flask', brand='Primus', ean='4000000000020'),
+            dict(code='P100004', name='Primus | Pot', brand='Primus', ean='4000000000020'),
+            dict(code='TI-ALFA-BLACK-M', name='Tilak | Alfa M Čierna', brand='Tilak'),
+            dict(code='TI-ALFA-BLACK-S', name='Tilak | Alfa M Red', brand='Tilak'),
+            dict(code='TI-ALFA-BLACK-XS', name='Tilak | Alfa XS Black', brand='Tilak'),
+            dict(code='TI-ALFA-BLACK-XL', name='Tilak | Alfa XL Black', brand='Tilak')]
+        async with self.sessions.begin() as db:
+            bike_id = await db.scalar(text("SELECT id FROM shops WHERE code='biketrek'"))
+            await db.execute(text("""INSERT INTO sku_brands(code, name, kind, suppliers, source_ref, created_by)
+                VALUES ('TI','Tilak','brand','[{"name":"Tilak"}]','test','test'),
+                       ('PM','Primus','brand','[{"name":"Vavrys"}]','test','test')"""))
+            await db.execute(text("""INSERT INTO atomer_availability_admin_sources
+                (id,complete,source_sha256,imported_at,content) VALUES (1,true,:sha,now()-interval '2 days',:csv)"""),
+                dict(sha=hashlib.sha256(csv).hexdigest(), csv=csv))
+            await db.execute(text("""INSERT INTO atomer_progress_sources(imported_at,identities,sha256,source_rows)
+                VALUES (now(), CAST(:items AS jsonb), repeat('b',64), :n)"""), dict(items=json.dumps(fresh), n=len(fresh)))
+        now = datetime.now(timezone.utc)
+        variants = [dict(code='TI-ALFA-BLACK-'+size,variant_id=i,product_code='TI-ALFA',product_id=7)
+                    for i,size in enumerate(('L','M','S','XL'),1)]
+        variants[0]['parameters'] = [dict(name='Veľkosť', value='L'),dict(name='Farba', value='Black')]
+        variants[-1]['ean'] = '4000000000037'
+        family = dict(code='TI-ALFA',product_id=7,manufacturer='Tilak',variants=variants,
+                      descriptions=[dict(language='sk', title='Tilak | Alfa – pánske nohavice')])
+        def read(shop_id, strict=False):
+            return shops._bike_leaves(shop_id, [family], now, strict=strict)
+        self.enterContext(patch.object(shops, '_biketrek', side_effect=read))
+        route = '/suppliers/readiness/cards/'
+        for supplier, brand, expected in (('tilak','Tilak',['TI-ALFA-BLACK-L','TI-ALFA-BLACK-M']),
+                                          ('vavrys','Primus',['P100001'])):
+            report = (await self.client.get('/suppliers/readiness?year=2026')).json()
+            scope = dict(snapshot=report['snapshot'], supplier=supplier, brand=brand, source='xtrek')
+            preview = await self.client.post(route+'preview', json=scope)
+            self.assertEqual(preview.status_code, 200, preview.text)
+            self.assertCountEqual([row['code'] for row in preview.json()['items']], expected)
+            data = dict(scope, codes=expected, confirmed=True, preview_hash=preview.json()['preview_hash'])
+            if supplier == 'tilak':
+                ref = 'TI-ALFA-BLACK-XS\t300\tAlfa\tBlack\tXS'
+                for bad in (ref+'\n'+ref, ref+'\n'+ref.replace('XS','XXL'), ref.replace('\t300', '\t-1')):
+                    self.assertEqual((await self.client.post(route+'preview', json=dict(scope, variant_evidence=bad))).status_code,409)
+                for wrong in (ref.replace('Black', 'Red'), ref.replace('300','2'), ref.replace('Alfa','Beta')):
+                    self.assertFalse((await self.client.post(route+'preview', json=dict(scope,variant_evidence=wrong))).json()['items'])
+                with_file = dict(scope, variant_evidence=ref)
+                single = (await self.client.post(route+'preview', json=with_file)).json()
+                self.assertEqual([(i['code'], i['native_id']) for i in single['items']], [('TI-ALFA-BLACK-XS','300')])
+                write = dict(with_file, codes=['TI-ALFA-BLACK-XS'], confirmed=True, preview_hash=single['preview_hash'])
+                self.assertEqual((await self.client.post(route+'apply', json={**write,'variant_evidence':ref.replace('300','301')})).status_code,409)
+                self.assertEqual((await self.client.post(route+'apply', json=write)).json()['saved'], 1)
+                variants[0]['parameters'][0]['value'] = 'XS'
+                self.assertEqual((await self.client.post(route+'apply', json=data)).status_code, 409)
+                variants[0]['parameters'][0]['value'] = 'L'
+                variants[0]['variant_id'] = 999
+                self.assertEqual((await self.client.post(route+'apply', json=data)).status_code, 409)
+                variants[0]['variant_id'] = 1
+            self.assertEqual((await self.client.post(route+'apply', json={**data,'codes':['OTHER']})).status_code, 409)
+            for replay in (False, True):
+                result = await self.client.post(route+'apply', json=data)
+                self.assertEqual(result.json(), {'saved':len(expected), 'skipped':0, 'replayed':replay})
+        self.assertEqual(await self.scalar("SELECT count(*) FROM products WHERE brand IN ('Tilak','Primus')"), 4)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM product_identifiers WHERE identifier_type='ean'"), 1)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM shop_products"), 0)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM product_supply_sources"), 0)
+        await self.assert_no_inventory_effects()
+
+    async def test_compact_shop_evidence_keeps_slovak_model_without_html(self):
+        import sqlite3
+        from contextlib import closing
+        from inventory_hub.services.atomer_catalog_checkpoint import archived_parents
+        source = dict(code='FX-TEST', product_id=5, manufacturer='Fenix',
+                      descriptions=[dict(language='sk',title='Fenix Test',description='long'),
+                                    dict(language='en',name='Different name')],
+                      variants=[dict(code='FX-TEST-B',variant_id=6,
+                                     descriptions=[dict(language='sk',name='Test Blue',description='long')])])
+        with closing(sqlite3.connect(self.data_root / 'demo.sqlite3')) as db:
+            db.executescript('CREATE TABLE cursor(id, document); CREATE TABLE parents(id, payload);')
+            db.execute("INSERT INTO cursor VALUES(1,?)", [json.dumps(dict(phase='ready',final_started='2026-01-02'))])
+            db.execute("INSERT INTO parents VALUES(5,?)", [json.dumps(source)])
+            db.commit()
+        for include in (False, True):
+            raw, _ = archived_parents(self.data_root,'demo',identities_only=True,include_supplier=include)
+            self.assertEqual('descriptions' in raw['5'], include)
+            if include:
+                self.assertEqual(raw['5']['descriptions'], [{'language':'sk','title':'Fenix Test'}])
+                self.assertEqual(raw['5']['variants'][0]['descriptions'], [{'language':'sk','title':'Test Blue'}])

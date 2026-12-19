@@ -17,6 +17,7 @@ from inventory_hub.services.product_identity import (
     IdentityIndex, RemoteIdentity, VERIFIED_BARCODE_TYPES, barcode_keys, verified_barcodes,
 )
 from inventory_hub.services.sku_policy import brand_key
+from inventory_hub.services.upgates import UpgatesParameterError, variant_attributes
 from inventory_hub.services.supplier_readiness_detail import Breakdown
 from inventory_hub.services.supplier_catalog_coverage import active_offers
 
@@ -70,13 +71,25 @@ def _bike_leaves(shop_id, products, observed, *, strict=False):
             brand = child.get("manufacturer") or parent.get("manufacturer") or ""
             if not isinstance(brand, str):
                 brand = ""
-            title = next((d.get("name") for d in (child.get("descriptions") or parent.get("descriptions") or [])
-                          if isinstance(d, dict) and d.get("language") == "sk"), None)
+            title = next((d.get("title") or d.get("name") for row in (child, parent)
+                          for d in row.get("descriptions") or [] if isinstance(d, dict) and d.get("language") == "sk"
+                          and isinstance(d.get("title") or d.get("name"), str) and (d.get("title") or d.get("name"))), "")
             conflict = "remote_code_duplicate" in family["reasons"]
             if strict:
                 conflict = (conflict or bool(family["reasons"]) or not identity.external_id
                             or not identity.external_product_id or parent.get("set_yn", False) is not False
                             or parent.get("variants_exists_yn", bool(parent.get("variants"))) is not bool(parent.get("variants")))
+                if identity.is_variant:
+                    try:
+                        attrs = variant_attributes(child, strict=True)
+                    except UpgatesParameterError:
+                        conflict = True
+                    else:
+                        if title and attrs:
+                            title += " · " + " / ".join(a["value"] for a in attrs)
+                        if (child.get("product_code") and child["product_code"] != identity.parent_code
+                                or child.get("product_id") and str(child["product_id"]) != identity.external_product_id):
+                            conflict = True
             leaves.append((identity, brand, names, conflict, title or ""))
     return "upgates_cache", observed.isoformat(), leaves
 
@@ -114,8 +127,10 @@ def _overlay(full, latest, refs):
     # adding new leaves but never overriding contradictory identifiers.
     merged = {row[0].code: row for row in full[2]}
     parents = {item[0].parent_code for item in full[2] if item[0].parent_code}
+    occurrences = Counter(row[0].code for row in latest[2])
     for incoming in latest[2]:
         item, brand, labels, conflict, name = incoming
+        conflict = conflict or occurrences[item.code] > 1
         if refs.get(item.code, item.code) in parents:
             continue
         old = merged.get(item.code)

@@ -150,6 +150,17 @@ def collect(client,directory,fp):
     raise export.ExportError('upgates_export_catalog_changed')
 
 
+def _compact(row, keys, include_supplier):
+    result = {k: row.get(k) for k in keys if k in row or not include_supplier}
+    if include_supplier:
+        # Keep the Slovak model only, without long descriptions or other languages.
+        result['descriptions'] = [dict(language='sk', title=d.get('title') or d.get('name'))
+            for d in row.get('descriptions') or [] if isinstance(d, dict)
+            and d.get('language') == 'sk' and isinstance(d.get('title') or d.get('name'), str)
+            and (d.get('title') or d.get('name'))]
+    return result
+
+
 def archived_parents(directory,fp,ids=None,previous=None,identities_only=False,*,include_supplier=False):
     """Read only the last certified local observations. Never triggers a shop request."""
     path=directory/(fp+'.sqlite3') if fp else None
@@ -177,7 +188,9 @@ def archived_parents(directory,fp,ids=None,previous=None,identities_only=False,*
                 if include_supplier:
                     fields += ('manufacturer', 'metas')
                 variants=parent.get('variants') or []
-                parent={k:parent.get(k) for k in (*fields,'set_yn','variants_exists_yn')}
-                parent['variants']=[{k:v.get(k) for k in fields} for v in variants]
+                parent=_compact(parent, (*fields,'set_yn','variants_exists_yn'), include_supplier)
+                if include_supplier:
+                    fields += ('parameters_new','parameters')
+                parent['variants']=[_compact(v, fields, include_supplier) for v in variants]
             parents[str(pid)]=parent
         return parents,checked
