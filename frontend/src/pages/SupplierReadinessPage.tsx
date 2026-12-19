@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import { accessRevision, subscribeAccess, hubUser } from '../api/access';
 import {
+  portalStatuses, PortalStatus, savePortalReviews,
   previewReadiness, confirmReadiness, ReadinessReview, ReadinessReceipt,
   CardCoverage, CoverageSource, ReadinessBrand, GapPage, readinessGaps, cachedReadiness, SupplierReadiness, SupplierReadinessReport, supplierReadiness,
 } from '../api/suppliers';
@@ -256,14 +257,50 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   </Modal>;
 }
 
-function ReadinessTable({ rows, year, snapshot }: { rows: SupplierReadiness[]; year: number; snapshot: string }) {
+function ReadinessTable({ rows, year, snapshot, revision, saved }: {
+  rows: SupplierReadiness[]; year: number; snapshot: string; revision?: number; saved: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const [selected, setSelected] = useState('');
   const [gap, setGap] = useState<GapQuery>();
+  const [editing, setEditing] = useState(false);
+  const [changes, setChanges] = useState(new Map<string, PortalStatus>());
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function submit() {
+    if (busy || failed || !changes.size || revision == null) return;
+    setBusy(true);
+    try {
+      await savePortalReviews(snapshot, revision, [...changes].map(([subject, status]) => ({subject, status})));
+      setEditing(false);
+      setChanges(new Map());
+      saved();
+    } catch { setFailed(true); } finally { setBusy(false); }
+  }
+  function portal(row: SupplierReadiness) {
+    const current = row.invoice_download?.status || 'unknown';
+    const value = changes.get(row.subject) || current;
+    if (editing) return <select disabled={busy} value={value}
+      aria-label={t('readiness.download') + ' · ' + row.name} onClick={e => e.stopPropagation()}
+      onChange={e => {
+        const next = new Map(changes);
+        next.set(row.subject, e.target.value as PortalStatus);
+        setChanges(next);
+      }}>
+      {portalStatuses.map(key => <option key={key} value={key}>{t('readiness.portal.' + key)}</option>)}
+    </select>;
+    const item = row.invoice_download;
+    return <><span className={current === 'order' || current === 'list' ? 'sr-ready' : ''}>
+      {t('readiness.portal.' + current)}</span>
+      {item?.configured && <small>{t('readiness.hubConfigured')}</small>}
+      {item?.checked && <small>{date(item.checked)}</small>}</>;
+  }
+  const date = (value: string) => new Date(value).toLocaleDateString(i18n.language, {timeZone: 'Europe/Bratislava'});
   const columns = [
     ['supplier', t('invoiceProgress.supplier')], ['products', t('readiness.products')],
     ['availability', t('readiness.availability')], ['b2b', 'B2B'], ['parser', t('readiness.parser')],
     ['invoices', t('nav.invoices') + ' ' + year, t('readiness.invoicePair')],
+    ['download', t('readiness.download')], ['listCount', t('readiness.listCount') + ' ' + year],
     ['cards', t('readiness.cards'), 'Hub'], ['linkedCards', t('readiness.linkedCards')],
     ...sources.map(key => [key + 'Count', t('readiness.' + key), t('readiness.pair')]),
   ];
@@ -285,8 +322,12 @@ function ReadinessTable({ rows, year, snapshot }: { rows: SupplierReadiness[]; y
       <td data-label={columns[4][1]}><Capability value={row.formats && row.formats.length > 0}/></td>
       <td data-label={columns[5][1]}>{brand ? <>— / {formatNumber(brand.invoices, i18n.language)}</> : row.invoices
         ? <>{row.invoices.total - row.invoices.parsed} <span className="sr-muted">/</span> {row.invoices.parsed}</> : '—'}{!brand && <InvoiceCheck row={row}/>}</td>
-      <td data-label={columns[6][1]}><strong>{formatNumber(coverage?.cards, i18n.language)}</strong></td>
-      <td data-label={columns[7][1]}>{formatNumber(coverage?.linked_cards, i18n.language)}</td>
+      <td data-label={columns[6][1]}>{brand ? '—' : portal(row)}</td>
+      <td data-label={columns[7][1]}>{brand ? '—' : row.invoice_check?.invoice_count != null
+        ? <><strong>{row.invoice_check.invoice_count}</strong><small>{t('readiness.throughDate', {date: date(row.invoice_check.through)})}</small></>
+        : t('readiness.notKnown')}</td>
+      <td data-label={columns[8][1]}><strong>{formatNumber(coverage?.cards, i18n.language)}</strong></td>
+      <td data-label={columns[9][1]}>{formatNumber(coverage?.linked_cards, i18n.language)}</td>
       {sources.map(key => <td key={key} data-label={t('readiness.' + key)}>
         <Counts data={coverage?.[key]} open={() => setGap({
           snapshot, supplier: row.code, source: key, brand: brand?.name, preview: coverage?.[key].preview,
@@ -295,6 +336,18 @@ function ReadinessTable({ rows, year, snapshot }: { rows: SupplierReadiness[]; y
     </>;
   }
   return <>
+    {revision != null && <div className="sr-controls">
+      {!editing ? <Button variant="secondary" onClick={() => setEditing(true)}>{t('readiness.editPortals')}</Button> : <>
+        <Button disabled={!changes.size || busy || failed || changes.size > 200} onClick={submit}>
+          {t('readiness.saveRules', {count: changes.size})}
+        </Button>
+        <Button variant="secondary" disabled={busy} onClick={() => {setEditing(false); setChanges(new Map()); setFailed(false);}}>
+          {t('common.cancel')}
+        </Button>
+        <p>{t('readiness.reviewHelp')}</p>
+        {failed && <p role="alert">{t('readiness.portalError')}</p>}
+      </>}
+    </div>}
     <details className="sr-mobile-help"><summary>{t('readiness.helpTitle')}</summary>
       {columns.map(([key, title]) => <p key={key}><b>{title}</b> {t('readiness.help.' + key)}</p>)}
     </details>
@@ -462,7 +515,9 @@ export function SupplierReadinessPage() {
           {' / '}{visible.reduce((n, r) => n + (r.invoices?.total || 0), 0)}</strong></span>
       </div>
       <p className="sr-muted">{t('readiness.scope')}</p>
-      <ReadinessTable key={access} rows={visible} year={year} snapshot={report.snapshot}/>
+      <ReadinessTable key={access + ':' + report.snapshot} rows={visible} year={year} snapshot={report.snapshot}
+        revision={!loading && (!hubUser() || hubUser()?.role === 'admin') ? report.portal_revision : undefined}
+        saved={() => setRefresh(n => n + 1)}/>
       <p className="sr-muted">{t('readiness.attribution', {
         xtrek: formatNumber(report.unassigned.xtrek, i18n.language),
         biketrek: formatNumber(report.unassigned.biketrek, i18n.language) })}</p>

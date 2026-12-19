@@ -322,6 +322,23 @@
     "held": "Chránené prepojenia"
   },
   "readiness": {
+    "duplicateSupplier": "Tento názov, kód alebo alias už patrí dodávateľovi. Skontrolujte aj neaktívne karty a mená v kontrole faktúr.",
+    "download": "Faktúry z B2B",
+    "listCount": "Zo zoznamu",
+    "notKnown": "Neznáme",
+    "throughDate": "k {{date}}",
+    "hubConfigured": "Hub nastavený",
+    "editPortals": "Upraviť sťahovanie z B2B",
+    "reviewHelp": "Vyberte výsledok dnešnej kontroly pri dodávateľovi. Zmení sa len údaj v prehľade. Nezapína sa sťahovanie.",
+    "portalError": "Výsledok uloženia sa nepodarilo overiť. Obnovte prehľad a skontrolujte zmenené riadky.",
+    "portal": {
+      "unknown": "Neoverené",
+      "list": "Áno, zo zoznamu",
+      "order": "Áno, z objednávky",
+      "list_only": "Iba zoznam",
+      "not_found": "Nenašlo sa",
+      "login": "Treba prihlásenie"
+    },
     "editBrands": "Priradiť dodávateľov",
     "ruleHelp": "Hlavný dodávateľ platí pre značku bez priamej väzby. Voľba „Iba existujúce karty“ zablokuje automatické zakladanie nových kariet tejto značky. Zmena sa prejaví aj v ďalšom párovaní.",
     "ruleFind": "Vyhľadať značku v pravidlách",
@@ -475,6 +492,8 @@
       "changed": "Zdroj sa zmenil"
     },
     "help": {
+      "download": "Možnosť stiahnuť originál faktúry z portálu a dátum poslednej kontroly. „Hub nastavený“ znamená vyplnené nastavenia konektora na faktúry. Prihlásenie ani úspešnosť sa tu netestujú.",
+      "listCount": "Počet faktúr bez dobropisov od 1. januára do uvedeného dátumu podľa posledného uloženého kontrolného zoznamu. Bez zoznamu je počet neznámy aj pri nule v Hube.",
       "supplier": "Rozbaľte dodávateľa pre zdroje, dátumy a prehľad jednotlivých značiek.",
       "products": "Produktový feed obsahuje údaje o produktoch. Nastavený zdroj čaká na spracovanie, načítaný má uložený katalóg.",
       "availability": "Zásoba u dodávateľa môže byť v produktovom feede, samostatnom feede alebo na B2B. Dátum posledného úspešného načítania nájdete v detaile. Vlastný sklad sa eviduje samostatne.",

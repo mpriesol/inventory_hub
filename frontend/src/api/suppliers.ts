@@ -266,6 +266,16 @@ export interface GapPage {
   items: Array<{ code: string; name: string; ean: string | null; reason: string; hub_sku?: string | null }>;
 }
 
+export const portalStatuses = ['unknown', 'list', 'order', 'list_only', 'not_found', 'login'] as const;
+export type PortalStatus = typeof portalStatuses[number];
+
+export function savePortalReviews(snapshot: string, expected: number, changes: {subject: string; status: PortalStatus}[]) {
+  return fetchJSON<{revision: number}>(`${API_BASE}/suppliers/readiness/portals`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({snapshot, expected, changes, confirmed: true}),
+  });
+}
+
 export interface SupplierReadiness {
   subject: string;
   code: string | null;
@@ -276,7 +286,8 @@ export interface SupplierReadiness {
   b2b_configured: boolean | null;
   formats: string[] | null;
   invoices: {total: number; parsed: number; headers: number; credits: number} | null;
-  invoice_check?: {source: 'owner' | 'b2b' | 'email' | 'combined'; through: string; checked: string;
+  invoice_download?: {status: PortalStatus; checked: string | null; configured: boolean};
+  invoice_check?: {invoice_count: number; source: 'owner' | 'b2b' | 'email' | 'combined'; through: string; checked: string;
     complete: boolean; expected: number; found: number; review: number; extra: number; missing: number; undated: number} | null;
   coverage: Coverage | null;
   brands: ReadinessBrand[];
@@ -293,6 +304,7 @@ export function saveBrandRules(snapshot: string, expected: number, changes: Bran
 }
 
 export interface SupplierReadinessReport {
+  portal_revision?: number;
   brand_assignments?: {revision: number; rules: Record<string, BrandRule>};
   as_of: string;
   snapshot: string;

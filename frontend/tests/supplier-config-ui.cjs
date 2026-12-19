@@ -40,7 +40,7 @@ let stored = structuredClone(fixture);
 let failSave = false;
 let lockOnSave = false;
 const writes = [];
-const matchingCommands = [], assignmentCommands = [];
+const matchingCommands = [], assignmentCommands = [], portalCommands = [];
 let matching = {id:0,state:'off',enabled:false,minutes:5,hours:24};
 let finishReadiness, finishNextPage, failReport = false;
 global.fetch = async (path, init = {}) => {
@@ -62,6 +62,10 @@ global.fetch = async (path, init = {}) => {
       }
     }
     data = matching;
+  }
+  else if (url.pathname === '/api/suppliers/readiness/portals') {
+    portalCommands.push(JSON.parse(init.body));
+    data = {revision: 9};
   }
   else if (url.pathname === '/api/suppliers/readiness/brands') {
     assignmentCommands.push(JSON.parse(init.body));
@@ -85,9 +89,11 @@ global.fetch = async (path, init = {}) => {
       { subject: 'pending:1', name: 'Pending', code: null, aliases: [], card: 'pending',
         feed_configured: null, b2b_configured: null, formats: null, invoices: null, coverage: null },
     ] };
+    data.portal_revision = 3;
+    data.items[0].invoice_download = {status:'order', configured:false, checked:null};
     data.brand_assignments = {revision: 7, rules: {}};
     if (year === 2024) data.items[0].invoice_check = {source:'b2b', through:'2024-12-30', checked:'2024-12-31',
-      complete:true, expected:4, found:4, review:0, extra:0, missing:0, undated:0};
+      complete:true, invoice_count:3, expected:4, found:4, review:0, extra:0, missing:0, undated:0};
     data.items[0].brands = [{name: 'North Peak', invoices: 1, coverage: data.items[0].coverage}];
     data.unassigned_brands = [
       {name: 'Brand; One', xtrek: null, biketrek: {total: 3, linked: 2}},
@@ -421,10 +427,16 @@ async function input(element, value) {
   assert.match(supplierRows()[0].querySelector('.sr-ready[title*="B2B"]').textContent, /Zhoda do.*2024/);
   assert.match(supplierRows()[1].textContent, /Bez zoznamu/);
   assert.deepEqual([...supplierRows()[0].querySelectorAll('td')].map(cell => cell.textContent.split('Zhoda do')[0]),
-    ['Načítaný', 'Z produktov', 'Nie', 'Áno', '2 / 1', '9', '7', '12 / 3', '—', 'Väzby 2', '9 / 0']);
+    ['Načítaný', 'Z produktov', 'Nie', 'Áno', '2 / 1', 'Áno, z objednávky', '3k ' + new Date('2024-12-30').toLocaleDateString('sk', {timeZone:'Europe/Bratislava'}), '9', '7', '12 / 3', '—', 'Väzby 2', '9 / 0']);
   assert(document.querySelector('.sr-spin'), 'Cached result renders before refresh finishes');
   await act(async () => { finishReadiness(); await tick(); });
   assert.equal(document.querySelector('.sr-spin'), null);
+  assert.equal(supplierRows()[1].querySelectorAll('td')[6].textContent, 'Neznáme');
+  await click(button('Upraviť sťahovanie z B2B'));
+  await input(document.querySelector('select[aria-label="Faktúry z B2B · Acme"]'), 'list');
+  await click(button('Uložiť zmeny (1)'));
+  assert.deepEqual(portalCommands, [{snapshot:'abc', expected:3, confirmed:true, changes:[{subject:'goods:fixture', status:'list'}]}]);
+  await act(async () => { finishReadiness(); await tick(); });
   const csv = require('../src/utils/categoryMappingCsv.ts');
   const originalDownload = csv.downloadCategoryCsv;
   let download;
