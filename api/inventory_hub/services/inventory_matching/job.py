@@ -44,9 +44,13 @@ async def current(db, *, lock=False):
 def public(row):
     if not row:
         return {'id':0, 'state':'off', 'enabled':False, 'minutes':5, 'hours':24}
+    # Historical batch metadata can also contain "skipped". Only persisted
+    # counters are authoritative, including when a run is still in progress.
+    fields = ('enabled', 'minutes', 'hours', 'preview', 'changed', 'linked', 'created',
+              'stats', 'cumulative', 'rescan')
     return dict(id=row.id, state=row.status, total=row.items_total, done=row.items_success+row.items_skipped,
                 skipped=row.items_skipped, error=row.error_message, started=row.started_at, finished=row.finished_at,
-                **{k:v for k,v in row.metadata_.items() if k not in ('actor','stamp','checked','stopped_by')})
+                **{k: row.metadata_[k] for k in fields if k in row.metadata_})
 
 
 def record(db, status, data, total=0):
@@ -188,7 +192,8 @@ async def process(run_id, session=get_session_context):
             if await stamp(db, include_cards=False) != context:
                 raise write.Changed()
             expected = await stamp(db)
-            row.metadata_ = dict(data, stats=stats, cumulative={k:dict(v) for k,v in accumulated.items()}, **totals)
+            row.metadata_ = dict(data, stats=stats, cumulative={k:dict(v) for k,v in accumulated.items()},
+                                 linked=totals['linked'], created=totals['created'])
         await asyncio.sleep(.08)
     async with session() as db:
         row = await current(db, lock=True)
