@@ -67,7 +67,12 @@ pravidlá priraďovania identity sa nemenia. Cenový kontrakt:
 | --- | --- |
 | Veľkoobchodná cena bez DPH | Zachovať ako nákupnú cenu. Pre odvodenú cenu s DPH použiť × 1,23 a centové zaokrúhlenie. Českú VO cenu s DPH ignorovať. |
 | Odporúčaná MOC s DPH | Zachovať nominálnu sumu. Slovenský základ vypočítať delením 1,23; nepripočítať DPH k už hrubej MOC. |
+| Jediná dvojica bez DPH a s DPH bez označenia VO alebo MOC | XML uchová obe sumy ako `unclassified_price`. Nákupná cena aj MOC zostanú prázdne. Pri dvoch nulách (napríklad dopyt na náhradný diel) sa zablokuje aj automatické párovanie a import. Dostupnosť zostane neznáma. |
 | Historická cena faktúry | Zachovať presnú fakturovanú cenu bez DPH; aktuálna ponuka ju nesmie prepísať. |
+
+Pri neoznačenej dvojici sa kontroluje EUR na oboch sumách, ich poradie a rovnaký
+stav núl. Kontrola sa vykoná pre každý variant samostatne. Pri chýbajúcom
+označení VO a MOC sa do výpočtov ani historických nákladov nedostane žiadna suma.
 
 Parser tieto pravidlá vykonáva pomocou `Decimal` a `adapter_settings.vat_rate`
 (predvolene 23). Chýbajúca cena nie je nula. Testy preverujú aj spoločný

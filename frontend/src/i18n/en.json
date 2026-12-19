@@ -2385,6 +2385,8 @@
       "missing_images": "No product image in feed.",
       "missing_ean": "No EAN in feed.",
       "missing_retail_price": "Recommended retail price is missing.",
+      "ariga_unclassified_price": "Ariga shows net and gross amounts without identifying them as wholesale or recommended retail prices. Both price fields remain empty.",
+      "ariga_zero_quote": "Ariga shows two unlabelled zero amounts. Review this item. Import and automatic matching are blocked.",
       "price_basis_unconfirmed": "The supplier's net or gross price basis has not been confirmed. Verify it with the supplier and complete the pricing configuration in Hub.",
       "supplier_stock_unverified": "The listing feed does not establish current stock. Availability requires a working supplier stock feed.",
       "source_language_cs": "The feed contains Czech text. Translate the title, descriptions and text parameters into Slovak with AI or manually before sending.",
