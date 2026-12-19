@@ -222,6 +222,17 @@ def parse(filename, content, supplier=""):
                 supplier = "northfinder"
                 continue
             candidate = columns_for(raw)
+            # In Total Outdoor's invoice export the first column is labelled
+            # "order number". Never reinterpret that label for a generic list.
+            if issuer_key(supplier or "") == "totaloutdoor" and Path(filename).suffix.lower() == ".xlsx":
+                keys = [issuer_key(str(c or "")) for c in raw]
+                if keys[:2] == ["cisloobjednavky", "doklad"]:
+                    required = {"number": "cisloobjednavky", "document_type": "doklad", "invoice_date": "datumvytvorenia",
+                                "due_date": "datumsplatnosti", "amount": "cenasdph", "paid": "uhradene",
+                                "outstanding": "zostatok", "currency": "mena", "status": "stav"}
+                    if not all(keys.count(k) == 1 for k in required.values()):
+                        raise InvoiceArchiveError("invoice_checklist_unreadable", 422)
+                    candidate = {k: keys.index(label) for k, label in required.items()}
             if len(result) >= MAX_ROWS:
                 raise InvoiceArchiveError("invoice_checklist_too_many_rows", 422)
             if "number" in candidate and ("issuer" in candidate or supplier and ("amount" in candidate or "invoice_date" in candidate)):
@@ -269,6 +280,14 @@ def parse(filename, content, supplier=""):
                         raise ValueError
                     if amount not in (None, ""):
                         row.amount = checklist_amount(amount)
+                    if "status" in candidate:
+                        status = issuer_key(str(cell("status") or ""))
+                        if (row.document_type != "invoice" or not re.fullmatch(r"[0-9]{9}", row.number)
+                                or not row.due_date or not row.invoice_date or row.due_date < row.invoice_date
+                                or None in (row.amount, row.paid, row.outstanding) or header_issue(row)
+                                or status not in ("uhradene", "neuhradene")
+                                or (status == "uhradene") != (Decimal(row.outstanding) == 0)):
+                            raise ValueError
                 except (ValueError, ArithmeticError):
                     row.issue = "unreadable"
                     row.amount = row.currency = None

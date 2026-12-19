@@ -100,6 +100,8 @@ Faktúry, Príjem aj Dodávatelia používajú spoločný modal a backend `invoi
 
 [Faktúry Vertone a Warmpeace](docs/invoice-archive.md#vertone-and-warmpeace-originals) sa načítajú pri nahratí aj z uloženého PDF. Vertone nemá kódy variantov, preto sa položky uložia len na kontrolu. Warmpeace pripraví na príjem tovar podľa EAN a ceny po zľave. Príjem treba potvrdiť osobitne. Pri chýbajúcich variantoch Warmpeace možno v detaile faktúry [overiť a prevziať existujúce SKU xTreku](docs/invoice-archive.md#existing-warmpeace-variants-in-xtrek) z úplného exportu Atomeru.
 
+[Total Outdoor](docs/invoice-archive.md#total-outdoor) podporuje kontrolu zoznamu faktúr z B2B XLSX aj spracovanie viacstranových PDF Helios. Pri priradení originálu k zhodnému záznamu sa zachová stav úhrady. Na príjem sa pripravia iba riadky tovaru.
+
 [Vertone](docs/supplier-catalog.md#vertone) má oddelený produktový a skladový XML zdroj. Pripravenosť porovná názov aktívnej konfigurácie s registrom značiek aj pred prvým importom dodávateľa, napríklad Total Outdoor.
 
 Activent 365 spracuje české aj anglické originály v EUR s nulovou DPH. Doprava, zľava za platbu a bonusový dobropis ostávajú oddelené od príjmu tovaru.

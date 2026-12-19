@@ -287,7 +287,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
     && (!credit?.opening_required || (signedMoney(creditOpening) && Number(decimalInput(creditOpening)) <= 0));
   const receipts = invoice?.processing?.receipts.filter(receipt => !receipt.archived) ?? [];
   const activeReceipt = receipts.find(receipt => receipt.id === invoice?.receiving_session_id) || receipts[0];
-  const canReparse = invoice?.direction === 'purchase' && ['northfinder', 'activent-365', 'vertone', 'warmpeace'].includes(invoice.supplier_code ?? '')
+  const canReparse = invoice?.direction === 'purchase' && ['northfinder', 'activent-365', 'vertone', 'warmpeace', 'total-outdoor'].includes(invoice.supplier_code ?? '')
     && invoice.file_type === 'pdf' && !invoice.is_parsed
     && (invoice.source_kind === 'upload' || invoice.source_kind === 'supplier')
     && !invoice.archived_at && invoice.processing_status !== 'processed_without_stock'
