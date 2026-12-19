@@ -216,6 +216,10 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         await db.execute(text('UPDATE uploaded_invoices SET vat_included=:included, payment_assumed_unpaid=:assume_unpaid WHERE id=:id'),
                          {'id': result['id'], 'included': False if proven_net else vat_included,
                           'assume_unpaid': not historical_import})
+    identity_review = code == 'vertone' and await db.scalar(text("""
+        SELECT EXISTS(SELECT FROM uploaded_invoice_lines WHERE invoice_id=:id
+                      AND raw_data->>'vertone_review'='true')
+    """), {'id': result['id']})
     # Preserve original/source facts regardless of preparation. Exact original
     # identity makes a retry safe; preparation failure is a partial result.
     await db.commit()
@@ -224,7 +228,7 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         issues.append(metadata['parse_error'])
     elif not lines:
         issues.append('invoice_parser_unavailable')
-    elif (not alternate and metadata.get('document_type') != 'credit_note'
+    elif (not alternate and not identity_review and metadata.get('document_type') != 'credit_note'
           and (code != 'vertone' or any(line.ean for line in lines))):
         try:
             await lock_supplier(db, supplier_id)
@@ -265,6 +269,7 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
             'size_bytes': len(content), 'items_count': len(lines), 'message': 'Invoice archived',
             'archive': {'status': 'completed', 'id': result['id'], 'replayed': result['replayed']},
             'processing': {**({'alternate_print': True, 'comparison': alternate['comparison']} if alternate else {}),
+                **({'identity_review': True} if identity_review else {}),
                 'status': 'partial' if issues or missing else 'complete',
                 'parsed_lines': len(lines), 'stored_lines': result.get('lines_count', len(lines)),
                 'receiving_ready': prepared is not None, 'issues': issues, 'missing_fields': missing}}

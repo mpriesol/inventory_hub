@@ -111,3 +111,44 @@ class TotalOutdoorDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual(await self.scalar("SELECT source_paid_amount FROM uploaded_invoices"), Decimal('10.04'))
         self.assertEqual(await self.scalar("SELECT count(*) FROM uploaded_invoice_lines"), 3)
         await self.assert_no_inventory_effects()
+
+    async def test_b2b_proof_is_separate_from_pdf_and_never_reuses_a_code_across_brands(self):
+        from sqlalchemy import text
+        from inventory_hub.services import total_outdoor_evidence as service
+        cfg = self.data_root / 'suppliers' / 'total-outdoor' / 'config.json'
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps({'code': 'total-outdoor', 'name': 'Total Outdoor'}))
+        async with self.sessions() as db:
+            with patch.object(adapter, 'parse_invoice_pdf', return_value=adapter.parse_pages(PAGES)):
+                await invoice_upload.upload(db, supplier_code='total-outdoor', filename='example.pdf',
+                    content=b'%PDF-1.6\nsynthetic\n%%EOF', historical_import=True)
+            await db.execute(text("UPDATE products SET brand='Trail Lab' WHERE id=:id"), {'id':self.product_id})
+            await db.execute(text("""
+                INSERT INTO product_identifiers(product_id,value,identifier_type) VALUES (:id,'4000000000006','ean')
+            """), {'id':self.product_id})
+            await db.commit()
+            raw = NUMBER + '\t4000000000006\t00ab-XL\tTrail test\tTrail Lab\t3\t2,84'
+            async def preview(content):
+                return await service.reconcile(db,service.Statement(year=2026,detail=content),'test')
+            for mismatch in [raw.replace('2,84','2,85'), raw.replace('Trail Lab','Other'),
+                             raw.replace('Trail test','Trail helmet'),raw+'\n'+raw,
+                             raw+'\n'+raw.replace('4000000000006','4000000000013').replace('2,84','2,80')]:
+                self.assertEqual((await preview(mismatch))['matched'], 0)
+            details = await preview(raw)
+            self.assertEqual(len(details['items']),1)
+            self.assertEqual(details['matched'],1)
+            self.assertFalse(await db.scalar(text("SELECT count(*) FROM uploaded_invoice_lines WHERE matched_product_id IS NOT NULL")))
+            confirm = service.Statement(year=2026,detail=raw,confirmed=True,preview_hash=details['preview_hash'],codes=['00ab-XL'])
+            with self.assertRaises(InvoiceArchiveError):
+                await service.reconcile(db,confirm.model_copy(update={'codes':['different']}),'test')
+            for replay in (False,True):
+                result = await service.reconcile(db,confirm,'test')
+                self.assertEqual((result['linked'],result['replayed']),(1,replay))
+                await db.commit()
+            line = (await db.execute(text("SELECT * FROM uploaded_invoice_lines WHERE line_number=1"))).first()
+            self.assertEqual(line.matched_product_id, self.product_id)
+            self.assertFalse(line.ean)
+            self.assertEqual(line.raw_data['total_b2b']['ean'],'4000000000006')
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM product_identifiers WHERE value='00ab-XL'")),0)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM sync_log WHERE sync_type='total_outdoor_detail'")),1)
+        await self.assert_no_inventory_effects()

@@ -123,9 +123,36 @@ def barcode_values(line):
     return sorted(set((*values, *(ProductIdentifierService.gtin_key(value) for value in values))))
 
 
-async def _resolved_lines(db, lines, supplier_id):
+def _vertone_review(index, identity, resolved, catalogue):
+    """The same barcode can appear on a different meal, pack size or version."""
+    from inventory_hub.services.product_identity import barcode_keys
+    code = identity.supplier_sku
+    keys = barcode_keys(identity.barcodes)
+    advertised = catalogue.get(code)
+    if resolved.status == 'conflict' or (advertised and advertised != keys):
+        return True
+    if resolved.product_id is None:
+        return False
+    card = index.products.get(resolved.product_id)
+    owners = index.by_supplier_sku.get((identity.supplier_id, code), set())
+    return (not card or not card.is_active or card.item_type != 'stock'
+            or (card.sku != code and owners != {card.id})
+            or barcode_keys(index.product_barcodes.get(card.id)) != keys)
+
+
+async def _resolved_lines(db, lines, supplier_id, *, vertone=False):
     """Only existing explicit identities can link a document line to a card."""
     from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index, verified_barcodes
+    catalogue = {}
+    if vertone:
+        from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, barcode_keys
+        await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': IDENTITY_WRITE_LOCK})
+        codes = {line.supplier_sku for line in lines if line.ean and line.supplier_sku}
+        records = await db.execute(select(SupplierProduct.supplier_sku, SupplierProduct.ean).where(
+            SupplierProduct.supplier_id == supplier_id, SupplierProduct.supplier_sku.in_(codes),
+            SupplierProduct.is_active, ~SupplierProduct.is_discontinued))
+        for code, ean in records:
+            catalogue.setdefault(code, set()).update(barcode_keys([ean]))
     identities = [RemoteIdentity(0, '', supplier_id=supplier_id, supplier_sku=line.supplier_sku or '',
         barcodes=tuple(verified_barcodes((line.ean or '', *line.barcodes))), expected_product_id=line.matched_product_id)
         for line in lines]
@@ -145,6 +172,8 @@ async def _resolved_lines(db, lines, supplier_id):
         elif resolved.status == 'conflict':
             # Source evidence remains searchable even when identity needs review.
             values['matched_product_id'] = None
+        if vertone and line.ean and _vertone_review(index, identity, resolved, catalogue):
+            values.update(matched_product_id=None, vertone_review=True)
         values['barcode_values'] = barcode_values(line)
         result.append(values)
     return result
@@ -217,7 +246,6 @@ async def source_is_archived(db, supplier_id, source_key):
 
 async def _vertone_identifiers(db, row, header, lines, stored, fingerprint, actor):
     """Enrich only the exact old, no-identifiers projection of the same PDF."""
-    from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK
     legacy = [line.model_copy(update={'supplier_sku': None, 'ean': None}) for line in lines]
     if (row['document_facts'] or row['file_type'] != 'pdf' or row['archived_at']
             or row['direction'] != 'purchase' or row['document_type'] != 'invoice'
@@ -241,8 +269,7 @@ async def _vertone_identifiers(db, row, header, lines, stored, fingerprint, acto
     """), params)).mappings().all()
     if conflict or len(records) != len(lines):
         raise InvoiceArchiveError('invoice_reparse_conflict')
-    await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': IDENTITY_WRITE_LOCK})
-    resolved = await _resolved_lines(db, lines, row['supplier_id'])
+    resolved = await _resolved_lines(db, lines, row['supplier_id'], vertone=True)
     for old, new in zip(records, resolved, strict=True):
         if (old['ean'] or old['supplier_sku'] or old['barcode_values'] or old['matched_product_id']
                 or old['matched_supplier_product_id'] or any(old[k] != new[k] for k in
@@ -253,7 +280,8 @@ async def _vertone_identifiers(db, row, header, lines, stored, fingerprint, acto
                 UPDATE uploaded_invoice_lines SET ean=:ean, supplier_sku=:supplier_sku,
                     barcode_values=CAST(:barcode_values AS text[]), matched_product_id=:matched_product_id,
                     raw_data=raw_data || CAST(:extra AS jsonb) WHERE id=:line
-            """), {**new, 'line': old['id'], 'extra': _json({k: new[k] for k in ('ean', 'supplier_sku')})})
+            """), {**new, 'line': old['id'], 'extra': _json({k: new[k] for k in
+                ('ean', 'supplier_sku', 'vertone_review') if k in new})})
     audit = {'isdoc_verification': {'actor': actor, 'previous_hash': row['source_hash'], 'original': params['sha']}}
     await db.execute(text("""
         UPDATE uploaded_invoices SET document_facts=CAST(:details AS jsonb),source_hash=:hash,
@@ -519,7 +547,8 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
     if completing or existing is None and not preserve_source:
         if adopted_lines and not retain_adopted_lines:
             raise InvoiceArchiveError('invoice_archive_existing_lines')
-        for line in ([] if retain_adopted_lines else await _resolved_lines(db, parsed, supplier_id)):
+        vertone = owner_code == 'vertone' and bool(header.document_facts.get('vertone_isdoc'))
+        for line in ([] if retain_adopted_lines else await _resolved_lines(db, parsed, supplier_id, vertone=vertone)):
             await db.execute(text('''INSERT INTO uploaded_invoice_lines
                 (invoice_id,line_number,source_line_key,ean,barcode_values,supplier_sku,product_name,quantity,unit,
                  unit_price,unit_price_before_discount,discount_percent,total_price,vat_rate,unit_price_with_vat,total_price_with_vat,matched_product_id,matched_supplier_product_id,raw_data)

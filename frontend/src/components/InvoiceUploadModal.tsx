@@ -229,7 +229,7 @@ function FileEntry({ item, single, suppliers, working, allowService, onService, 
         {!item.service && <label className="check"><input type="checkbox" checked={item.fields.vat_included} onChange={event => onChange({ ...item.fields, vat_included: event.target.checked })} />{t('invoiceArchive.vatIncluded')}</label>}
       </div></details>}
     </>}
-    {result && <div role="status" className={'notice ' + (result.processing?.status === 'complete' && !dateConflict ? 'success' : 'warning')} data-testid={testId('invoice-upload-result')}>
+    {result && <div role="status" className={'notice ' + (result.processing?.status === 'complete' && !dateConflict && !result.processing.identity_review ? 'success' : 'warning')} data-testid={testId('invoice-upload-result')}>
       <strong>{t(alternate ? 'invoiceUpload.alternateSaved' : 'invoiceUpload.results.' + (result.processing?.status || 'saved'))}</strong>
       {supplierName && <p>{supplierName}{result.invoice_number ? ' · ' + result.invoice_number : ''}</p>}
       {result.archive?.replayed && !alternate && <p>{t('invoiceUpload.existingDocument')}</p>}
@@ -238,6 +238,7 @@ function FileEntry({ item, single, suppliers, working, allowService, onService, 
         {dateConflict && <p>{t('invoiceUpload.reviewDueDate')}</p>}
         {result.archive?.id && <p><Link to={`/invoices/${result.archive.id}`} target="_blank" rel="noreferrer">{t('invoiceArchive.detailTitle')}</Link></p>}
       </> : <p>{t(item.service ? 'invoiceArchive.serviceDocument' : item.isdoc && result.supplier_code === 'vavrys' ? 'invoiceArchive.isdocAccepted' : result.document_type === 'credit_note' ? 'invoiceUpload.creditRecorded' : result.processing?.receiving_ready ? 'invoiceUpload.ready' :
+        result.processing?.identity_review ? 'invoiceArchive.reparseVerifyCodes' :
         result.supplier_code === 'vertone' && result.processing?.status === 'complete' ? 'invoiceArchive.reparseNoCodes' : 'invoiceUpload.notReady')}</p>}
       {!!result.processing?.missing_fields?.length && <p>{t('invoiceUpload.missingFields', { fields: result.processing.missing_fields.map(field => t('invoiceUpload.fields.' + field, { defaultValue: field })).join(', ') })}</p>}
       {!!result.processing?.issues?.length && <ul>{result.processing.issues.map((issue, index) => <li key={index}>{t('invoiceUpload.issues.' + issue, { defaultValue: issue })}</li>)}</ul>}
