@@ -108,6 +108,13 @@ class SupplierShopCoverageTests(unittest.IsolatedAsyncioTestCase):
             ])
             for shop in unknown:
                 self.assertEqual(sum(r[shop]["total"] for r in rows), unknown[shop])
+            reviewed = Breakdown()
+            reviewed.brands['peak'] = 'Peak Sports'
+            reviewed.preferred.update({'Peak Sports': 'receipt-test', 'Beta': 'receipt-test'})
+            data, unknown = await shop_coverage(db, {'receipt-test'}, detail=reviewed)
+            self.assertEqual(unknown, {'biketrek': 0, 'xtrek': 1})
+            self.assertEqual(data['receipt-test']['biketrek']['total'], 3)
+            self.assertEqual(data['receipt-test']['biketrek']['linked'], 1)
             self.assertEqual(len((await db.scalars(select(ProductSupplySource))).all()), 2)
 
     async def test_partial_bike_snapshot_and_hidden_atomer_variant_with_inactive_card(self):

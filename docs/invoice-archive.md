@@ -2,6 +2,12 @@
 
 The Hub archives documents issued by suppliers and by BIKETREK/xTrek. It does not issue, number or send sales invoices. Existing e-shop invoicing remains authoritative. Importing a document does not create a receiving session, a stock movement, an order or a payment.
 
+## Ticket To The Moon
+
+The purchase PDF adapter recognizes the English originals with the issuer and VAT registration, both invoice number layouts and US calendar dates. It checks page order, line prices after discounts, zero tax, intracommunity delivery and totals in EUR. Freight and zero-value samples stay in the archive and are excluded from receiving. Upload, reprocessing and attachment to an exact existing header use the shared pipeline. An order, payment method, reminder or copy of a document cannot certify annual coverage.
+
+Supplier readiness uses the latest saved list for that year, including a prior working name after assignment. It recomputes matches against current records. Only a full match without missing, disputed, additional or undated active documents shows agreement through the list cutoff. The expanded row identifies the list source, comparison date and document counts including credits. The supplier row still counts invoices separately. Without a list the reported count is unverified. This check is independent of parsing, settlement and the presence of original files.
+
 ## One archive with explicit sources
 
 `uploaded_invoices` is the canonical archive header, retaining existing IDs and manual uploads. Migration 033 adds purchase/sale direction, supplier or shop ownership, source identity, original source data and payment observations. Purchase documents belong to one supplier; sales documents belong to one shop. The unique source key is scoped to that owner. Equal invoice numbers from different suppliers or shops are separate documents.

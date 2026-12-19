@@ -276,12 +276,24 @@ export interface SupplierReadiness {
   b2b_configured: boolean | null;
   formats: string[] | null;
   invoices: {total: number; parsed: number; headers: number; credits: number} | null;
+  invoice_check?: {source: 'owner' | 'b2b' | 'email' | 'combined'; through: string; checked: string;
+    complete: boolean; expected: number; found: number; review: number; extra: number; missing: number; undated: number} | null;
   coverage: Coverage | null;
   brands: ReadinessBrand[];
   availability: {source: 'products' | 'stock' | 'b2b' | 'unknown'; as_of: string | null; error: boolean};
 }
 
+export type BrandRule = { name: string; supplier: string | null; links_only: boolean };
+
+export function saveBrandRules(snapshot: string, expected: number, changes: BrandRule[]) {
+  return fetchJSON<{revision: number}>(`${API_BASE}/suppliers/readiness/brands`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({snapshot, expected, changes, confirmed: true}),
+  });
+}
+
 export interface SupplierReadinessReport {
+  brand_assignments?: {revision: number; rules: Record<string, BrandRule>};
   as_of: string;
   snapshot: string;
   year: number;

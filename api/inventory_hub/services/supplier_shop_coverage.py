@@ -244,6 +244,9 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop):
             conflict = True
         linked = bool(card and not conflict)
         suppliers = sources.get(resolved.product_id)
+        if not suppliers and shop_brand in detail.preferred and not (card_brand and card_brand != shop_brand):
+            # The operator assigns responsibility, never a GTIN, card or source link.
+            suppliers = {detail.preferred[shop_brand]}
         if not suppliers:
             candidates = {detail.shop_supplier(key, label) for key in labels}
             if label in detail.owners:

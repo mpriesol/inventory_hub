@@ -59,6 +59,10 @@ def _physical(snapshot, shop, registry, proof):
         brand = registry.brand(manufacturer)
         owners = {registry.names.get(brand_key(s)) for s in labels}
         if brand in registry.owners:
+            # Unknown shop labels can be resolved by a reviewed rule. A known
+            # competing supplier still blocks automatic identity creation.
+            if brand in registry.preferred:
+                owners.discard(None)
             owners.add(registry.owners[brand])
         values = verified_barcodes(identity.barcodes)
         ean = values[0] if len(values) == 1 else ''

@@ -14,6 +14,9 @@ class Breakdown:
         self.shop_labels = {}
         self.brands = {}
         self.owners = {}
+        self.preferred = {}
+        self.links_only = set()
+        self.assignments = dict(revision=0, rules={})
         self.labels = defaultdict(set)
         self.cards = defaultdict(dict)
         self.counts = Counter()
@@ -40,12 +43,18 @@ class Breakdown:
 
     async def register(self, db, codes, connections=()):
         names = defaultdict(set)
-        for code, name in await db.execute(select(Supplier.code, Supplier.name).where(Supplier.is_active)):
+        inactive = set()
+        connections = tuple(connections)
+        for code, name, enabled in await db.execute(select(Supplier.code, Supplier.name, Supplier.is_active)):
+            if not enabled:
+                inactive.add(code)
+                continue
             names[brand_key(name)].add(code)
             names[brand_key(code)].add(code)
         # Registered brands exist before a first invoice or feed creates the DB owner.
         for connection in connections:
-            if connection.code in codes and connection.is_active and not connection.config_error:
+            if (connection.code in codes and connection.code not in inactive
+                    and connection.is_active and not connection.config_error):
                 names[brand_key(connection.name)].add(connection.code)
                 names[brand_key(connection.code)].add(connection.code)
         self.names = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1}
@@ -65,6 +74,18 @@ class Breakdown:
                     self.labels[code].add(label)
                     if len(item["suppliers"]) == 1:
                         self.owners[label] = code
+
+        from inventory_hub.services.supplier_brand_rules import current
+        self.assignments = await current(db)
+        active = {cfg.code for cfg in connections if cfg.is_active and not cfg.config_error}
+        valid = (active if connections else set(self.names.values())) - inactive
+        for rule in self.assignments['rules'].values():
+            label, code = self.brand(rule['name']), rule['supplier']
+            if rule['links_only']:
+                self.links_only.add(label)
+            if code in codes and code in valid:
+                self.preferred[label] = self.owners[label] = code
+                self.labels[code].add(label)
 
     def brand(self, name):
         name = " ".join((name or "").split())

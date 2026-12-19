@@ -515,8 +515,16 @@ async def inspect_source(db, supplier, feed_key, definition, sample_id=None):
 async def upload_sample(db, supplier, feed_key, upload, definition):
     from inventory_hub.services import catalog
     _listing_scope(catalog.supplier_config(supplier), feed_key)
-    sample_id = uuid4().hex
-    destination = upload_path(supplier, feed_key, sample_id)
+    path = await store_upload(supplier, feed_key, upload)
+    try:
+        return await inspect_source(db, supplier, feed_key, definition, path.stem)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
+async def store_upload(supplier, feed_key, upload, limit=MAX_BYTES):
+    destination = upload_path(supplier, feed_key, uuid4().hex)
     destination.parent.mkdir(parents=True, exist_ok=True)
     size = 0
     try:
@@ -524,10 +532,10 @@ async def upload_sample(db, supplier, feed_key, upload, definition):
             destination.chmod(0o600)
             while chunk := await upload.read(65536):
                 size += len(chunk)
-                if size > MAX_BYTES:
-                    raise _error("feed_too_large", "Feed exceeds the 100 MB limit", 413)
+                if size > limit:
+                    raise _error("feed_too_large", f"Feed exceeds the {limit // 1048576} MB limit", 413)
                 output.write(chunk)
-        return await inspect_source(db, supplier, feed_key, definition, sample_id)
+        return destination
     except Exception:
         destination.unlink(missing_ok=True)
         raise

@@ -12,6 +12,7 @@ import { Modal } from '../components/ui/Modal';
 import { Button } from '../components/ui/Button.new';
 import { formatNumber, todayDate } from '../utils/format';
 import { downloadCategoryCsv, spreadsheetCsv } from '../utils/categoryMappingCsv';
+import { SupplierBrandRules } from './SupplierBrandRules';
 import { InventoryMatching } from './InventoryMatching';
 import './supplierReadiness.css';
 
@@ -57,6 +58,19 @@ function Preview({ data }: { data?: CardCoverage['preview'] }) {
   })}</p>;
 }
 
+function InvoiceCheck({row, detail = false}: {row: SupplierReadiness; detail?: boolean}) {
+  const { t, i18n } = useTranslation();
+  const check = row.invoice_check;
+  if (!check) return detail ? <p>{t('readiness.unverifiedHelp')}</p> : <small>{t('readiness.unverified')}</small>;
+  const date = (value: string) => new Date(value).toLocaleDateString(i18n.language, {timeZone: 'Europe/Bratislava'});
+  const label = t('readiness.' + (check.complete ? 'confirmedList' : check.missing ? 'incompleteList' : 'reviewList'),
+    {date: date(check.through)});
+  const source = t('invoiceProgress.sources.' + check.source);
+  const facts = t('readiness.reference', {...check, checked: date(check.checked)});
+  return detail ? <p>{label} · {source} · {facts}</p> :
+    <small className={check.complete ? 'sr-ready' : 'sr-gap'} title={source + ' · ' + facts}>{label}</small>;
+}
+
 function Details({ row, year }: { row: SupplierReadiness; year: number }) {
   const { t, i18n } = useTranslation();
   const { code, coverage, invoices, formats } = row;
@@ -70,6 +84,7 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
       {formats?.length > 0 && <span> · {t('readiness.parser')} {formats.join(', ')}</span>}
       {invoices && <p>{t('readiness.breakdown', { year, total: invoices.total, headers: invoices.headers,
         original: invoices.total - invoices.parsed - invoices.headers, parsed: invoices.parsed, credits: invoices.credits })}</p>}
+      <InvoiceCheck row={row} detail/>
       {!code && <p>{t('invoiceProgress.pendingHelp')}</p>}
     </div>
     {coverage && <div className="sr-sources">
@@ -269,7 +284,7 @@ function ReadinessTable({ rows, year, snapshot }: { rows: SupplierReadiness[]; y
       <td data-label="B2B">{status(row.b2b_configured, row.coverage?.b2b.total != null)}</td>
       <td data-label={columns[4][1]}><Capability value={row.formats && row.formats.length > 0}/></td>
       <td data-label={columns[5][1]}>{brand ? <>— / {formatNumber(brand.invoices, i18n.language)}</> : row.invoices
-        ? <>{row.invoices.total - row.invoices.parsed} <span className="sr-muted">/</span> {row.invoices.parsed}</> : '—'}</td>
+        ? <>{row.invoices.total - row.invoices.parsed} <span className="sr-muted">/</span> {row.invoices.parsed}</> : '—'}{!brand && <InvoiceCheck row={row}/>}</td>
       <td data-label={columns[6][1]}><strong>{formatNumber(coverage?.cards, i18n.language)}</strong></td>
       <td data-label={columns[7][1]}>{formatNumber(coverage?.linked_cards, i18n.language)}</td>
       {sources.map(key => <td key={key} data-label={t('readiness.' + key)}>
@@ -315,7 +330,7 @@ function ReadinessTable({ rows, year, snapshot }: { rows: SupplierReadiness[]; y
   </>;
 }
 
-function UnassignedBrands({ report }: { report: SupplierReadinessReport }) {
+function UnassignedBrands({ report, saved, loading }: { report: SupplierReadinessReport; saved: () => void; loading: boolean }) {
   const { t, i18n } = useTranslation();
   const [search, setSearch] = useState('');
   const rows = report.unassigned_brands;
@@ -347,6 +362,7 @@ function UnassignedBrands({ report }: { report: SupplierReadinessReport }) {
         {t('readiness.downloadBrands')}
       </Button>
     </div>
+    {!loading && (!hubUser() || hubUser()?.role === 'admin') && <SupplierBrandRules report={report} saved={saved}/>}
     <div className="sr-summary">
       <span>{t('readiness.namedBrands')} <strong>{rows.filter(row => row.name).length}</strong></span>
       <span>xTrek <strong>{number(report.unassigned.xtrek)}</strong></span>
@@ -436,7 +452,7 @@ export function SupplierReadinessPage() {
       <Link to={'?view=unassigned&year=' + year}>{t('readiness.unassignedBrands')}</Link>
     </div>}
     {failed && <p role="alert">{t('invoiceProgress.failed')}</p>}
-    {report?.year === year && (unassigned ? <UnassignedBrands key={access} report={report}/> : <>
+    {report?.year === year && (unassigned ? <UnassignedBrands key={access} report={report} loading={loading} saved={() => setRefresh(n => n+1)}/> : <>
       <div className="sr-summary">
         <span>{t('nav.suppliers')} <strong>{visible.length} / {rows.length}</strong></span>
         <span>{t('readiness.feed')} <strong>{visible.filter(x => x.feed_configured).length}</strong></span>

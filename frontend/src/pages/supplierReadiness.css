@@ -51,7 +51,13 @@
 .sr-row:hover, .sr-row[data-open=true] { background: var(--color-bg-hover); }
 .sr-row button { display: flex; align-items: center; gap: 6px; text-align: left; white-space: normal; max-width: 220px; overflow-wrap: anywhere; }
 .sr-row svg { flex-shrink: 0; color: var(--color-accent); }
-.sr-ready { color: var(--color-success); }
+.sr-ready, .supplier-readiness small.sr-ready { color: var(--color-success); }
+.supplier-readiness small.sr-gap { color: var(--color-accent); }
+.sr-rules { min-width: 0; display: grid; gap: 12px; }
+.sr-rules .sr-controls input[type="checkbox"] { min-height: auto; flex: none; }
+.sr-rules select { color: var(--color-text-primary); background: var(--color-bg-tertiary); max-width: 100%; padding: 6px; }
+.sr-rules td { white-space: normal; }
+.sr-rules .sr-row { cursor: auto; }
 .sr-gap { color: var(--color-accent); font-weight: 600; }
 .sr-detail { white-space: normal; display: grid; gap: 14px; padding: 16px 22px; line-height: 1.6; }
 .sr-sources { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; font-size: 13px; }

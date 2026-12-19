@@ -102,8 +102,8 @@ export class CatalogApiError extends Error {
 }
 export async function catalogRequest<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api${path}`, { method: body === undefined ? 'GET' : 'POST', signal,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body) });
+    headers: body === undefined || body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
+    body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body) });
   let data: any;
   try { data = await response.json(); } catch { throw new CatalogApiError('request_failed', String(response.status)); }
   if (!response.ok) throw new CatalogApiError(data?.detail?.code || 'request_failed', data?.detail?.message || String(response.status));

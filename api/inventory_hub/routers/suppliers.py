@@ -22,7 +22,7 @@ from inventory_hub.database import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
-from inventory_hub.services import readiness_cards
+from inventory_hub.services import readiness_cards, supplier_brand_rules
 from inventory_hub.services.inventory_matching import job as matching
 from inventory_hub.settings import settings
 from inventory_hub.config_normalize import (
@@ -398,6 +398,17 @@ async def inventory_matching_command(request: Request, payload: matching.Command
     user = getattr(request.state, 'hub_user', None)
     actor = f"user:{user['id']}" if user and user.get('id') is not None else 'operator-token'
     return await matching.command(db, payload, actor)
+
+
+@router.post("/suppliers/readiness/brands", dependencies=[Depends(admin_access)])
+async def save_readiness_brands(request: Request, payload: supplier_brand_rules.Change,
+                                db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.supplier_readiness import connections
+    user = getattr(request.state, 'hub_user', None)
+    actor = f"user:{user['id']}" if user and user.get('id') is not None else 'operator-token'
+    entry = _reports(request).snapshots.get(payload.snapshot)
+    configs = await asyncio.to_thread(lambda: connections(_list_supplier_codes()))
+    return await supplier_brand_rules.save(db, payload, entry, configs, actor)
 
 
 @router.post("/suppliers/readiness/cards/{mode}", dependencies=[Depends(admin_access)])

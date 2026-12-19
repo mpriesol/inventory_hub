@@ -65,6 +65,22 @@ class InvoiceProgressTests(InvoiceDatabaseCase):
         self.assertEqual((await self.report())['goods:archive-fixture']['documents'][0]['state'], 'unavailable')
         await self.assert_no_inventory_effects()
 
+    async def test_readiness_distinguishes_unverified_incomplete_and_confirmed(self):
+        s = self.statement(['001'], source='b2b')
+        async with self.sessions.begin() as db:
+            owners = await progress.supplier_roster(db, self.configs)
+            self.assertFalse(await progress.coverage(db, owners, 2024))
+            await progress.save_list(db, self.configs, s, 'test')
+            self.assertFalse(await progress.coverage(db, owners, 2025))
+            check = (await progress.coverage(db, owners, 2024))[s.subject]
+            self.assertEqual((check['complete'],check['missing']), (False,1))
+            await register_missing(db, s.checklist, 'test')
+            check = (await progress.coverage(db, owners, 2024))[s.subject]
+            self.assertEqual((check['complete'],check['source'],str(check['through'])), (True,'b2b','2024-12-31'))
+            await register_missing(db, self.statement(['002']).checklist, 'test')
+            check = (await progress.coverage(db, owners, 2024))[s.subject]
+            self.assertEqual((check['complete'], check['extra']), (False,1))
+
     async def test_latest_list_rechecked_and_retries_do_not_post_documents(self):
         s = self.statement(['001', '002'])
         async with self.sessions.begin() as db:
