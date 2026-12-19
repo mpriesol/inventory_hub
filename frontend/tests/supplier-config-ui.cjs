@@ -97,6 +97,8 @@ global.fetch = async (path, init = {}) => {
       data={items:[{code:'00052',name:'A',hub_sku:'B',hub_name:'Item',brand:'Acme',ean:'4000000000006'}],preview_hash:'abc',total:1,checked:1};
       if (b.supplier === 'tilak') {
         assert.equal(b.brand,'Tilak');
+        data.total = data.checked = 2;
+        data.excluded = [{code:'123456',reason:'tilakCode'}];
         data.items = [{code:'TI-TEST-BLACK-L',name:'Tilak | Test L Black',brand:'Tilak',ean:'',bike_parent:'TI-TEST'}];
       }
     } else {
@@ -469,6 +471,8 @@ async function input(element, value) {
   await click(action('Skontrolovať karty podľa xTreku'));
   assert(document.querySelector('.sr-gaps').textContent.includes('BIKETREK · TI-TEST'));
   assert(document.querySelector('.sr-gaps').textContent.includes('EAN —'));
+  assert(document.querySelector('.sr-gaps details').textContent.includes('123456 · Chýba opisné SKU'));
+  assert(!document.querySelector('.sr-gaps details input'));
   assert(action('Založiť vybrané').disabled);
   await click(document.querySelector('.sr-gaps input[aria-label="TI-TEST-BLACK-L"]'));
   assert(!action('Založiť vybrané').disabled);

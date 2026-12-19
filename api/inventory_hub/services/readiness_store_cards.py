@@ -71,7 +71,7 @@ def _tilak(sku, name, bike, reference):
             and (not axes or set(_words(axes, 'Tilak')) <= local))
 
 
-def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed, references):
+def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed, references, excluded):
     proof = Evidence(content)
     refs = _admin_refs(proof.admin)
     brand = BRANDS[supplier]
@@ -97,42 +97,71 @@ def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed,
     result = []
     for sku, name, ean, _ in page:
         key = sku.casefold()
-        if (len(sku) > 100 or not goods(name) or key in blocked or key in parents or key in quarantine
-                or len(xt[key]) != 1 or _words(name, brand) in taken_names or names[_words(name, brand)] != {key}):
+        if len(sku) > 100 or not goods(name) or key in quarantine:
+            excluded[sku] = 'invalid'
+            continue
+        if key in blocked or len(xt[key]) != 1:
+            excluded[sku] = 'shop'
+            continue
+        if key in parents:
+            excluded[sku] = 'root'
+            continue
+        if _words(name, brand) in taken_names:
+            excluded[sku] = 'hubTitle'
+            continue
+        if names[_words(name, brand)] != {key}:
+            excluded[sku] = 'shopTitle'
             continue
         shop, _, _, _, title = xt[key][0]
         if (shop.code != sku or title != name or tuple(filter(None, shop.barcodes)) != ((ean,) if ean else ())
                 or (shop.parent_code or '').casefold() in quarantine):
+            excluded[sku] = 'changed'
             continue
         old = proof.admin.get(sku)
         raw_parent = shop.parent_code if shop.parent_code != sku else ''
         parent = refs.get(raw_parent, raw_parent)
         old_parent = (old or {}).get('parent') or ''
         if parent is None or old_parent and parent and refs.get(old_parent, old_parent) != parent:
+            excluded[sku] = 'family'
             continue
-        if proof.codes[key] and (not proof.unique(sku) or (old['ean'] or '') != ean
-                or old['brand'] and detail.brand(old['brand']) != brand):
+        if proof.codes[key] and not proof.unique(sku):
+            excluded[sku] = 'adminCode'
+            continue
+        if old and ((old['ean'] or '') != ean or old['brand'] and detail.brand(old['brand']) != brand):
+            excluded[sku] = 'adminData'
             continue
         parent = parent or refs.get(old_parent, old_parent)
         if parent and proof.codes[parent.casefold()] and (not proof.unique(parent)
                 or proof.admin[parent]['parent'] or detail.brand(proof.admin[parent]['brand']) != brand):
+            excluded[sku] = 'adminParent'
             continue
         item = dict(code=sku, name=name, ean=ean, brand=brand, parent=parent,
                     native_id=old['internal_id'] if old else None)
         if supplier == 'vavrys':
             gtin = Identifiers.gtin_key(ean)
-            if (not re.fullmatch(r'P[0-9]{6}', sku) or not name.startswith('Primus | ') or bt[key]
-                    or len(ean) != 13 or not gtin or owners[gtin] != 1 or proof.owners[gtin] != int(bool(old))
-                    or set(Identifiers.gtin_equivalents(ean)) & quarantine):
+            if (not re.fullmatch(r'P[0-9]{6}', sku) or not name.startswith('Primus | ')
+                    or len(ean) != 13 or not gtin or set(Identifiers.gtin_equivalents(ean)) & quarantine):
+                excluded[sku] = 'primus'
+                continue
+            if bt[key]:
+                excluded[sku] = 'bikeCode'
+                continue
+            if owners[gtin] != 1:
+                excluded[sku] = 'shopEan'
+                continue
+            if proof.owners[gtin] != int(bool(old)):
+                excluded[sku] = 'adminEan'
                 continue
         else:
             ref = references.get(sku)
             if (ean or not _tilak(sku, name, bt[key], ref) or references and not ref):
+                excluded[sku] = 'tilak' if TILAK_SKU.fullmatch(sku) else 'tilakCode'
                 continue
             if ref:
                 native = ref[0]
                 if (old and old['internal_id'] != native or proof.ids[native] != int(bool(old))
                         or native in proof.admin.quarantined or native in quarantine or proof.codes[native]):
+                    excluded[sku] = 'native'
                     continue
                 item['native_id'] = native
             if not bt[key]:
@@ -140,6 +169,7 @@ def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed,
                 continue
             remote = bt[key][0][0]
             if remote.external_id in claimed:
+                excluded[sku] = 'bikeId'
                 continue
             item.update(bike_variant_id=remote.external_id, bike_product_id=remote.external_product_id,
                         bike_parent=remote.parent_code, offer_name=bt[key][0][4])
@@ -162,5 +192,7 @@ async def store_cards(db, source, page, supplier, detail, evidence):
     brand = BRANDS[supplier]
     existing = await db.execute(select(Product.brand, Product.name))
     names = {_words(title, brand) for maker, title in existing if not maker or detail.brand(maker) == brand}
-    items = await asyncio.to_thread(_verified, source.content, page, supplier, detail, trek, bike, names, claimed, references)
-    return items, dict(admin=source.source_sha256, xtrek=trek[:2], biketrek=bike[:2])
+    excluded = {}
+    items = await asyncio.to_thread(_verified, source.content, page, supplier, detail, trek, bike, names, claimed,
+                                    references, excluded)
+    return items, dict(admin=source.source_sha256, xtrek=trek[:2], biketrek=bike[:2]), excluded

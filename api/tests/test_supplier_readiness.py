@@ -536,6 +536,14 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             preview = await self.client.post(route+'preview', json=scope)
             self.assertEqual(preview.status_code, 200, preview.text)
             self.assertCountEqual([row['code'] for row in preview.json()['items']], expected)
+            excluded = {i['code']: i['reason'] for i in preview.json()['excluded']}
+            self.assertEqual(preview.json()['checked'], len(expected) + len(excluded))
+            if supplier == 'vavrys':
+                self.assertEqual(excluded, {'P100002':'primus', 'P100003':'shopEan', 'P100004':'shopEan'})
+            else:
+                self.assertEqual(excluded['TI-ALFA-BLACK-XS'], 'tilak')
+            blocked = dict(scope, codes=[next(iter(excluded))], confirmed=True, preview_hash=preview.json()['preview_hash'])
+            self.assertEqual((await self.client.post(route+'apply', json=blocked)).status_code, 409)
             data = dict(scope, codes=expected, confirmed=True, preview_hash=preview.json()['preview_hash'])
             if supplier == 'tilak':
                 ref = 'TI-ALFA-BLACK-XS\t300\tAlfa\tBlack\tXS'

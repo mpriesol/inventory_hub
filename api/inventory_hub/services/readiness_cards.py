@@ -140,6 +140,7 @@ async def prepare(db, entry, payload, list_codes, actor):
     detail = Breakdown()
     await detail.register(db, set(configs), configs.values())
     origin = None
+    excluded = {}
     if xtrek:
         if supplier == 'total-outdoor' or supplier in BRANDS:
             require(detail.owners.get(payload.brand) == supplier)
@@ -149,7 +150,7 @@ async def prepare(db, entry, payload, list_codes, actor):
         require(source)
         if supplier in BRANDS:
             require(payload.brand == BRANDS[supplier] and not new_card_zero_configured())
-            items, origin = await store_cards(db, source, page, supplier, detail, payload.variant_evidence)
+            items, origin, excluded = await store_cards(db, source, page, supplier, detail, payload.variant_evidence)
         else:
             origin = source.source_sha256
             items = await asyncio.to_thread(_variants, source.content, page, payload.brand, detail)
@@ -157,12 +158,21 @@ async def prepare(db, entry, payload, list_codes, actor):
             items = await _verified_leaves(db, items, detail)
         if items and not await unclaimed(db, [(item['code'], item['ean']) for item in items]):
             require(supplier in BRANDS)
-            items = [item for item in items if await unclaimed(db, [(item['code'], item['ean'])])]
+            available = []
+            for item in items:
+                if await unclaimed(db, [(item['code'], item['ean'])]):
+                    available.append(item)
+                else:
+                    excluded[item['code']] = 'occupied'
+            items = available
     else:
         items = await _offers(db, page, detail)
     digest = hashlib.sha256(json.dumps([scope, origin, items], sort_keys=True).encode()).hexdigest()
     if not payload.confirmed:
-        return dict(items=items, preview_hash=digest, total=len(rows), checked=len(page))
+        result = dict(items=items, preview_hash=digest, total=len(rows), checked=len(page))
+        if excluded:
+            result['excluded'] = [dict(code=sku, reason=excluded[sku]) for sku, *_ in page if sku in excluded]
+        return result
     chosen = [item for item in items if item['code'] in payload.codes]
     require(payload.preview_hash == digest and len(chosen) == len(set(payload.codes)) == len(payload.codes) > 0)
     if xtrek:
