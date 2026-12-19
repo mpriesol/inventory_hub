@@ -303,3 +303,23 @@ export function readinessGaps(snapshot: string, supplier: string, source: Covera
   if (brand !== undefined) params.set('brand', brand);
   return fetchJSON<GapPage>(`${API_BASE}/suppliers/readiness/gaps?${params}`, { signal });
 }
+
+export type ReadinessScope = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; offset: number };
+export type ReadinessReview = {
+  total: number; checked: number; preview_hash: string;
+  items: Array<{ code: string; name: string; ean: string; brand: string; parent?: string; offer_name?: string; hub_sku?: string; hub_name?: string }>;
+};
+export type ReadinessReceipt = { saved: number; skipped: number; replayed: boolean };
+
+export function previewReadiness(scope: ReadinessScope) {
+  return fetchJSON<ReadinessReview>(`${API_BASE}/suppliers/readiness/cards/preview`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(scope),
+  });
+}
+
+export function confirmReadiness(scope: ReadinessScope, preview_hash: string, codes: string[]) {
+  return fetchJSON<ReadinessReceipt>(`${API_BASE}/suppliers/readiness/cards/apply`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...scope, preview_hash, codes, confirmed: true }),
+  });
+}

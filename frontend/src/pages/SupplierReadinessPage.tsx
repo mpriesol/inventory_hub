@@ -2,8 +2,9 @@ import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
-import { accessRevision, subscribeAccess } from '../api/access';
+import { accessRevision, subscribeAccess, hubUser } from '../api/access';
 import {
+  previewReadiness, confirmReadiness, ReadinessReview, ReadinessReceipt,
   CardCoverage, CoverageSource, ReadinessBrand, GapPage, readinessGaps, cachedReadiness, SupplierReadiness, SupplierReadinessReport, supplierReadiness,
 } from '../api/suppliers';
 import { HelpHint } from '../components/ui/HelpHint';
@@ -107,11 +108,70 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
 
 type GapQuery = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; title: string; preview?: CardCoverage['preview'] };
 
+function CardReview({query}: {query: GapQuery}) {
+  const { t } = useTranslation();
+  const [offset, setOffset] = useState(0);
+  const [review, setReview] = useState<ReadinessReview>();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [receipt, setReceipt] = useState<ReadinessReceipt>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const source = { snapshot: query.snapshot, supplier: query.supplier, source: query.source, brand: query.brand };
+  const existing = query.source === 'feed';
+  async function preview(next: number) {
+    setBusy(true); setError(false);
+    try {
+      const result = await previewReadiness({ ...source, offset: next });
+      setOffset(next); setReview(result); setReceipt(undefined); setSelected([]);
+    } catch { setError(true); } finally { setBusy(false); }
+  }
+  async function confirm() {
+    if (!review || !selected.length || receipt || busy) return;
+    setBusy(true); setError(false);
+    try { setReceipt(await confirmReadiness({ ...source, offset }, review.preview_hash, selected)); }
+    catch { setError(true); } finally { setBusy(false); }
+  }
+  useEffect(() => { void preview(0); }, []);
+  return <>
+    <p>{t(existing ? 'readiness.verifyLink' : query.supplier === 'vertone' ? 'readiness.verifyOffer' : 'readiness.verifyNew')}</p>
+    {busy && <p role="status">{t('common.loading')}</p>}
+    {error && <p role="alert">{t(review ? 'readiness.checkResult' : 'readiness.expired')}</p>}
+    {review && <>
+      <div className="sr-actions">
+        <button type="button" disabled={busy || !offset} onClick={() => preview(offset - 50)}>←</button>
+        {offset + 1}–{offset + review.checked} / {review.total}
+        <button type="button" disabled={busy || offset + review.checked >= review.total} onClick={() => preview(offset + 50)}>→</button>
+        <span>{t('readiness.eligible', {count:review.items.length})}</span>
+      </div>
+      {receipt ? <p role="status">{t('readiness.receipt', receipt)}</p> : <>
+        <label><input type="checkbox" disabled={busy || error || !review.items.length}
+          checked={!!review.items.length && selected.length === review.items.length}
+          onChange={event => setSelected(event.target.checked ? review.items.map(row => row.code) : [])}/>
+          {' '}{t('readiness.reviewPage')}</label>
+        <div className="sr-gap-list" key={offset}>{review.items.map(row =>
+          <div key={row.code}>
+            <input type="checkbox" aria-label={row.code} disabled={busy || error} checked={selected.includes(row.code)}
+              onChange={event => setSelected(event.target.checked ? [...selected,row.code] : selected.filter(c => c !== row.code))}/>
+            <div><strong>{row.code}</strong> {row.name}<small>{row.brand} · EAN {row.ean}</small></div>
+            <span>{existing ? <><b>{row.hub_sku}</b><small>{row.hub_name}</small></> : <>{row.parent}<small>{row.offer_name}</small></>}</span>
+          </div>)}</div>
+        <Button type="button" disabled={busy || error || !selected.length} onClick={confirm}>
+          {t(existing ? 'readiness.saveLinks' : 'readiness.saveCards')} ({selected.length})
+        </Button>
+      </>}
+    </>}
+  </>;
+}
+
 function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   const { t } = useTranslation();
   const [offset, setOffset] = useState(0);
+  const [reviewing, setReviewing] = useState(false);
   const [result, setResult] = useState<{offset: number; page: GapPage}>();
   const page = result?.offset === offset ? result.page : undefined;
+  const canReview = (!hubUser() || hubUser()?.role === 'admin') && (
+    (['total-outdoor','vertone'].includes(query.supplier) && query.source === 'xtrek' && !!query.brand && page?.items.some(item => item.reason === 'unresolved')) ||
+    (query.supplier === 'vertone' && query.source === 'feed' && !query.brand && !!query.preview?.candidate));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -123,8 +183,11 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   }, [query, offset]);
   return <Modal open onClose={close} align="center" title={query.title}>
     <div role="dialog" aria-label={query.title} className="sr-gaps">
-      {failed ? <p role="alert">{t('readiness.expired')}</p> : !page ? <p>{t('common.loading')}</p> : <>
+      {reviewing ? <CardReview query={query}/> : failed ? <p role="alert">{t('readiness.expired')}</p> : !page ? <p>{t('common.loading')}</p> : <>
         <Preview data={query.preview}/>
+        {canReview && <Button type="button" variant="secondary" onClick={() => setReviewing(true)}>
+          {t(query.source === 'feed' ? 'readiness.previewLinks' : 'readiness.previewCards')}
+        </Button>}
         <p>{t(query.preview ? 'readiness.proposalHelp' : 'readiness.gapHelp')}</p>
         <div className="sr-gap-list">{page.items.map((item, index) =>
           <div key={index}><div><strong>{item.code}</strong> {item.name}
