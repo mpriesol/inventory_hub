@@ -53,7 +53,7 @@ The modal accepts several files and submits them in order through the same uploa
 | SK Profi Bike | Validated text PDF via the existing supplier parser. |
 | Zookee | Original PDF with embedded ISDOC; arbitrary scanned/text PDFs are not equivalent. |
 | Lasting | Original ISDOC or PDF with embedded ISDOC. Both formats resolve to the same verified invoice. See [Lasting](lasting.md). |
-| Vertone | Text PDF in EUR with zero VAT and a CZK recap. Freight and used samples are separate. No inferred product identifiers or receiving CSV. |
+| Vertone | Text PDF in EUR with zero VAT and a CZK recap. Freight and used samples are separate. Only verified embedded ISDOC identifiers can prepare receiving. |
 | Warmpeace | Pavel Habětín EUR reverse-charge text PDF with variant EANs. Model references and tariff numbers are evidence only. GLS freight stays outside receiving. |
 | Northfinder | Text PDF in the verified Money S5 layouts, including multi-page invoices, or the supported XLS/XLSX export with explicit EUR/net columns. If a spreadsheet omits the invoice number, enter it in the modal. |
 | Paul Lange | Supplier CSV obtained through the existing verified download adapter. Generic manual CSV can be archived but does not manufacture the trusted currency/tax/source contract required for receiving. |
@@ -171,6 +171,8 @@ In **Kontrola úplnosti faktúr**, select an issue-date period and read a CSV, X
 
 Vertone requires an exact invoice number, matching variable symbol, issuer, dates, zero tax, all row amounts, subtotal and amount due in EUR. A second page can contain the Czech currency recap and footer. When a single ISDOC is embedded, the parser checks supplier ID, currency, dates, number, symbol, ordered descriptions, quantities and EUR totals against the PDF. CZK unit costs never replace printed EUR prices. Seller codes and validated barcodes identify goods only. Unprinted zero-value stickers stay in the document facts. Freight, samples and unprinted items do not enter the receiving file. Without ISDOC only the printed lines are archived. On a previously parsed text-only invoice, **Process saved PDF** can add identifiers to the same unchanged lines after rechecking the original bytes, previous facts, absence of receipts, and missing identities. This preserves invoice IDs and settlements.
 
+On first import or identifier enrichment a conflicting Vertone barcode, a discrepancy with the active supplier catalogue or an unrelated card cannot authorise a match. To corroborate an existing barcode owner, the card needs the same SKU or the explicit supplier-scoped code. The source identifiers remain visible. Review rows have no product link or draft action. No receiving CSV is generated for the document while a row needs review. Reprocessing an unchanged original retains that decision.
+
 Warmpeace checks page sequence, the number on every page, unique line numbers, EAN checksums, discounts, rounded line totals and amount due. A one-cent difference between the sum of rounded rows and the total is accepted only when the unrounded discounted positions reproduce the printed total on rounding once. The archive keeps both printed values. Advances and unsupported layouts require review. The effective unit cost is the printed discounted line net divided by the invoiced quantity to four decimals. Only goods with verified EANs enter the receiving file. Neither operation changes physical stock.
 
 ### Total Outdoor
@@ -178,6 +180,10 @@ Warmpeace checks page sequence, the number on every page, unique line numbers, E
 Select Total Outdoor in the annual checklist before importing the original B2B **Faktúry** XLSX. The first column says **Číslo objednávky** even on the invoice report. Only this supplier's invoice layout qualifies. Compare issue dates, due dates, EUR amounts, paid and outstanding amounts. Register only missing, reviewed headers. Paid amounts reflect the supplier's statement cut-off. The import does not assign a bank, transaction date or payment method.
 
 The Helios text PDF parser checks the issuer, invoice number on every page, variable symbol, page order, printed quantities, original prices, discounts, line totals, zero tax and both totals in EUR. The second half of an item and the final total can continue onto another page. The archive retains brand, supplier code, country, pre-discount price, printed weight and costs after discount. Only goods enter the receiving file. Shipping and collection charges remain separate. The PDF has no EAN. Never infer a Hub SKU from the supplier code. Adding a matching PDF to a registered header keeps its ID and settlement evidence and does not receive stock.
+
+In the annual checklist, an administrator can also compare the B2B detail against saved, unprocessed invoices. Use a UTF-8 TSV without a header. Fields in order are invoice number, barcode, supplier code, portal item name, brand, integer quantity and net line amount in EUR with two decimals. Include all goods together so conflicting uses of a code across invoices are visible. Leave out freight and fees.
+
+Preview checks one-to-one line identity, code, name, brand, quantity and amount. Ambiguous or conflicting rows are skipped. Confirming records the matched EAN with a **B2B** label and an audit reference, separately from the original PDF fields. Check each offered card and select only verified variants. This links the selected invoice lines only. It creates no permanent supplier alias, product, payment or movement. The server verifies the preview again and recognises an exact retry. After an uncertain response check the invoice and sync log before any further action.
 
 ### Existing Warmpeace variants in xTrek
 

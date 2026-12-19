@@ -88,3 +88,30 @@ class UpgradeTests(InvoiceDatabaseCase):
             self.assertEqual(await self.scalar("SELECT source_paid_amount FROM uploaded_invoices"), Decimal(14))
             self.assertEqual(await self.scalar("SELECT payment_revision FROM uploaded_invoices"), 3)
             await self.assert_no_inventory_effects()
+
+    async def test_unrelated_barcode_owner_does_not_override_invoice_code(self):
+        from inventory_hub.services import invoice_products
+        cfg = self.data_root / 'suppliers' / 'vertone' / 'config.json'
+        cfg.parent.mkdir(parents=True)
+        cfg.write_text(json.dumps({'code': 'vertone', 'name': 'Vertone'}))
+        original = vi.with_isdoc(vi.parse_pages([VERTONE]), xml())
+        async with self.sessions() as db:
+            await db.execute(text("""
+                INSERT INTO product_identifiers(product_id,value,identifier_type) VALUES (:id,'4000000000006','ean')
+            """), {'id': self.product_id})
+            await db.commit()
+            with patch.object(vi, 'parse_invoice_pdf', return_value=original):
+                for _ in range(2):
+                    result = await invoice_upload.upload(db, supplier_code='vertone', filename='example.pdf',
+                        content=b'%PDF-1.6\nsynthetic\n%%EOF', historical_import=True)
+                    self.assertTrue(result['processing']['identity_review'])
+                    self.assertFalse(result['processing']['receiving_ready'])
+                    self.assertIsNone(result['csv_path'])
+            header = (await db.execute(text('SELECT * FROM uploaded_invoices'))).one()
+            rows = (await db.execute(text('SELECT * FROM uploaded_invoice_lines ORDER BY line_number'))).all()
+            self.assertEqual((rows[0].supplier_sku, rows[0].ean), ('00-TEST', '4000000000006'))
+            self.assertIsNone(rows[0].matched_product_id)
+            view = await invoice_products.project(db, header, rows)
+            self.assertEqual(view[rows[0].id]['card_status'], 'ambiguous')
+            self.assertFalse(view[rows[0].id]['can_prepare'])
+            await self.assert_no_inventory_effects()

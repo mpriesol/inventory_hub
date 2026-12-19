@@ -56,6 +56,8 @@ async def _document(db, header, rows, *, for_draft=False):
     supplier = await db.get(Supplier, header.supplier_id)
     lines = []
     for line in rows:
+        if (line.raw_data or {}).get('vertone_review'):
+            continue
         facts = line.raw_data.get('source_facts') if isinstance(line.raw_data, dict) else None
         if isinstance(facts, dict) and facts.get('line_type') not in (None, 'goods'):
             continue
@@ -125,12 +127,14 @@ def presentation(original, product, source, item):
 
 async def project(db, header, rows):
     document = await _document(db, header, rows)
+    review = {row.id: {'card_status': 'ambiguous', 'matched_product_id': None, 'can_prepare': False}
+              for row in rows if (row.raw_data or {}).get('vertone_review')}
     if document is None:
-        return {}
+        return review
     originals = {row.id: row for row in rows}
     report, resolved = await inspect_products(db, document, get_supplier_prefix(document.supplier_cfg),
                                        supplier_cfg=document.supplier_cfg)
-    return {row['line_id']: {
+    return review | {row['line_id']: {
         **presentation(originals[row['line_id']], *resolved[row['line_id']][:2], row),
         'card_status': row['status'], 'matched_product_id': row['product_id'],
         'product_sku': row['product_code'] if row['product_id'] else None,

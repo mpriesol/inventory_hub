@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from inventory_hub.database import get_session
 from inventory_hub.services.invoice_issuers import related_purchase_invoices
-from inventory_hub.services import invoice_completeness, invoice_products, invoice_progress
+from inventory_hub.services import invoice_completeness, invoice_products, invoice_progress, total_outdoor_evidence
 from inventory_hub.services import invoice_batch_payments as batch_payments
 from inventory_hub.services import invoice_finance as finance
 from inventory_hub.services import invoice_processing as processing
@@ -156,6 +156,22 @@ async def compare_progress_list(payload: invoice_progress.Statement, db: AsyncSe
 async def save_progress_list(payload: invoice_progress.Statement, request: Request,
                              db: AsyncSession = Depends(get_session)):
     return await _progress_write(invoice_progress.save_list, payload, request, db)
+
+
+@router.post("/progress/total-outdoor/{mode}", dependencies=[Depends(admin_access)])
+async def total_outdoor_details(mode: Literal["preview", "apply"], payload: total_outdoor_evidence.Statement,
+                                request: Request, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.invoice_archive import InvoiceArchiveError
+    if (mode == "apply") != payload.confirmed:
+        raise HTTPException(422, detail={"code": "invoice_invalid_request", "known_unapplied": True})
+    try:
+        result = await total_outdoor_evidence.reconcile(db, payload, _actor(request))
+        if payload.confirmed:
+            await db.commit()
+        return result
+    except InvoiceArchiveError as error:
+        await db.rollback()
+        raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
 
 
 @router.get("/supplier-options")
@@ -646,6 +662,7 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
             "unit_price": float(line.unit_price) if line.unit_price is not None else None,
             "unit_price_before_discount": float(line.unit_price_before_discount) if line.unit_price_before_discount is not None else None,
             "source_facts": facts,
+            "b2b_ean": ((line.raw_data or {}).get("total_b2b") or {}).get("ean"),
             "line_type": facts.get('line_type'),
             "discount_percent": float(line.discount_percent) if line.discount_percent is not None else None,
             "total_price": float(line.total_price) if line.total_price is not None else None,

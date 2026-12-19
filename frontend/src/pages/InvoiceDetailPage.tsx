@@ -229,6 +229,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
       if (currentId.current !== id || startedAccess !== accessRevision()) return;
       if (result.document_type === 'credit_note' && result.processing?.status === 'complete') setMessage(t('invoiceUpload.creditRecorded'));
       else if (result.processing?.receiving_ready) setMessage(t('invoiceArchive.reparseReady'));
+      else if (result.processing?.identity_review) setMessage(t('invoiceArchive.reparseVerifyCodes'));
       else if (result.supplier_code === 'vertone' && result.processing?.status === 'complete') setMessage(t('invoiceArchive.reparseNoCodes'));
       else setError(t('invoiceArchive.reparsePartial'));
     } catch (reason) {

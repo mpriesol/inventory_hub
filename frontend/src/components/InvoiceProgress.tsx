@@ -7,6 +7,7 @@ import { addProgressNames, invoiceProgress, InvoiceSupplierOption, ProgressDocum
 import { invoiceDate } from '../pages/invoiceArchiveUi';
 import { todayDate } from '../utils/format';
 import { InvoiceCompleteness } from './InvoiceCompleteness';
+import { InvoiceOutdoorEvidence } from './InvoiceOutdoorEvidence';
 import './invoiceProgress.css';
 
 const summarize = (item: SupplierProgress) => {
@@ -70,6 +71,8 @@ function Detail({ row, year, onSaved }: {row: Summary; year: number; onSaved: ()
       <InvoiceCompleteness progress={item} from={year + '-01-01'} to={dateTo} suppliers={[]}
         initialSupplier={item.code || ''} onSaved={onSaved} />
     </details>
+    {item.code === 'total-outdoor' && !item.service && (!hubUser() || hubUser()?.role === 'admin')
+      && <InvoiceOutdoorEvidence year={year} key={year}/>}
   </div>;
 }
 

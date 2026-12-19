@@ -47,7 +47,7 @@ export interface ArchivedInvoiceLine {
   is_new_product: boolean;
   card_status?: ReceivingProductStatus | null; can_prepare?: boolean; draft_id?: string | null;
   unit_price_before_discount?: InvoiceAmount | null; discount_percent?: InvoiceAmount | null;
-  line_type?: string | null; source_facts?: Record<string, unknown>;
+  b2b_ean?: string | null; line_type?: string | null; source_facts?: Record<string, unknown>;
 }
 export interface InvoiceDocumentFacts {
   issued_by_hub?: boolean;
@@ -121,7 +121,7 @@ export const getArchiveShops = (signal?: AbortSignal) => hubRequest<{ shops: { c
 export interface InvoiceUploadResult {
   id: number; invoice_number: string | null; supplier_code: string; document_type?: string;
   archive?: { status: string; id: number; replayed?: boolean };
-  processing?: { status: 'complete' | 'partial'; parsed_lines: number; stored_lines: number;
+  processing?: { status: 'complete' | 'partial'; identity_review?: boolean; parsed_lines: number; stored_lines: number;
     receiving_ready: boolean; issues: string[]; missing_fields: string[];
     alternate_print?: boolean; comparison?: InvoiceOriginalFile['comparison'] };
 }
@@ -390,3 +390,13 @@ export const compareProgress = (body: ProgressStatement) =>
   hubRequest<InvoiceChecklistResult>(`${base}/progress/compare`, body);
 export const saveProgress = (body: ProgressStatement) =>
   hubRequest<{revision: number}>(`${base}/progress/lists`, body);
+
+export interface TotalOutdoorPreview {
+  preview_hash: string; total: number; matched: number;
+  items: Array<{ code: string; name: string; ean: string; brand: string; hub_sku: string; hub_name: string; count: number }>;
+}
+export interface TotalOutdoorReceipt { matched: number; linked: number; codes: number; skipped: number; replayed: boolean }
+export const compareOutdoorDetails = (year: number, detail: string) =>
+  hubRequest<TotalOutdoorPreview>(`${base}/progress/total-outdoor/preview`, {year, detail});
+export const saveOutdoorDetails = (year: number, detail: string, preview_hash: string, codes: string[]) =>
+  hubRequest<TotalOutdoorReceipt>(`${base}/progress/total-outdoor/apply`, {year, detail, preview_hash, codes, confirmed: true});

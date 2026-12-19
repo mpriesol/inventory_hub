@@ -203,13 +203,21 @@ global.fetch = async (path, init = {}) => {
     const year = Number(url.searchParams.get('year'));
     const previous = calls.find(call => call.path === '/api/invoices/progress/lists');
     return reply({year, items: [
-      {subject:'goods:fixture-vendor', code:'fixture-vendor', name:'Fixture vendor', aliases:['Outdoor alias'], service:false, card:'active',
+      {subject:'goods:fixture-vendor', code:'total-outdoor', name:'Fixture vendor', aliases:['Outdoor alias'], service:false, card:'active',
         documents:[{id:10,number:'001',date:year+'-01-03',archived:false,state:'header'},
           {id:11,number:'OLD',date:null,archived:true,state:'available'}, {id:12,number:'OLD-2',date:year+'-01-01',archived:true,state:'available'}],
         evidence:{csv:4,unlinked:1,numbers:['SOURCE-1']},
         check:previous ? {revision:1,through:'2024-12-31',checked:'2025-01-03',source:'owner',found:0,expected:1,missing:['NEW'],review:[],extra:[10]} : null},
       {subject:'service:s',code:null,name:'Service fixture',aliases:[],service:true,card:'service',documents:[],evidence:null,check:null}
     ]});
+  }
+  if (url.pathname === '/api/invoices/progress/total-outdoor/preview') {
+    assert.equal(body.year,2024); assert.equal(body.detail,'synthetic'); assert(!body.confirmed);
+    return reply({matched:2,total:3,preview_hash:'sample',items:[{code:'C1',name:'Variant',brand:'Test',ean:'4000000000006',count:2,hub_sku:'T1',hub_name:'Variant'}]});
+  }
+  if (url.pathname === '/api/invoices/progress/total-outdoor/apply') {
+    assert.deepEqual(body.codes,['C1']); assert.equal(body.preview_hash,'sample'); assert(body.confirmed);
+    return reply({matched:2,linked:2,skipped:1,codes:1,replayed:false});
   }
   if (url.pathname === '/api/invoices/progress/names') return reply({count:body.names.length});
   if (url.pathname === '/api/invoices/completeness/preview') return reply({rows:[{row:1,issuer:'fixture-vendor',invoice_date:'2024-02-01',number:'NEW'}]});
@@ -801,6 +809,18 @@ global.fetch = async (path, init = {}) => {
   assert(progress.textContent.includes('SOURCE-1'));
   assert(progress.querySelector('a[href="/invoices/11"]'));
   const detail = required(progress.querySelector('.progress-detail'));
+  await act(async () => {
+    Object.defineProperty(required('outdoor-tsv'),'files',{value:[{size:9,text:async()=>'synthetic'}],configurable:true});
+    required('outdoor-tsv').dispatchEvent(new dom.window.Event('change',{bubbles:true})); await tick();
+  });
+  await click('outdoor-preview');
+  assert(!calls.some(c=>c.path.endsWith('/total-outdoor/apply')));
+  const candidate = required(detail.querySelector('input[aria-label="C1"]'));
+  assert(!candidate.checked);
+  await click(candidate);
+  await click('outdoor-apply');
+  assert(required('outdoor-saved').textContent.includes('2'));
+  assert(!element('outdoor-apply'));
   await click(detail.querySelector('summary'));
   await input(detail.querySelector('textarea'), 'number,invoice_date\nNEW,2024-02-01');
   await click(detail.querySelector('.actions button'));
