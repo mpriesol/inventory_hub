@@ -309,7 +309,7 @@ export type ReadinessReview = {
   total: number; checked: number; preview_hash: string;
   excluded?: Array<{code: string; reason: string}>;
   items: Array<{ code: string; name: string; ean: string; brand: string; parent?: string; bike_parent?: string;
-    product_id?: number; bike_code?: string; colour?: string; size?: string;
+    product_id?: number; bike_code?: string; colour?: string; size?: string; require_hub_axes?: boolean;
     native_id?: string | null; bike_product_id?: string; bike_variant_id?: string; offer_name?: string; hub_sku?: string; hub_name?: string }>;
 };
 export type ReadinessReceipt = { saved: number; skipped: number; replayed: boolean };
