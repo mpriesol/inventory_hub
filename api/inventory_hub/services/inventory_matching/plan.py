@@ -179,7 +179,9 @@ def _ariga_keys(index, row):
 async def build(db):
     index = Index()
     await index.load(db)
-    references = {s: supplier_references(s) for s in index.configs}
+    # Config reads take the shared file lock. Wait in a thread, not in the
+    # event loop where temporary contention is reported as a prefix error.
+    references = await asyncio.to_thread(lambda: {s: supplier_references(s) for s in index.configs})
     mapped = set((await db.execute(text("""
         SELECT supplier_id,feed_key FROM product_feed_mappings
         WHERE shop_code='' AND definition::text LIKE '%"manufacturer_code_confirmed": true%'

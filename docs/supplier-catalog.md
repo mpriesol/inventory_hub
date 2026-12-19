@@ -95,6 +95,8 @@ Chránené operácie `POST /api/suppliers/readiness/cards/preview` a `/apply` po
 
 ### Spoločné párovanie kariet
 
+Počet preskočených operácií v stave úlohy vychádza z uloženého počítadla dávok aj pri starších záznamoch s rovnakým údajom v metadátach. Obnovenie stavu neopakuje zápis. Pri príprave plánu sa na konfiguráciu čaká mimo hlavnej slučky API.
+
 V **Dodávatelia → Pripravenosť → Párovanie kariet** správca najprv zvolí **Skontrolovať bez zápisu**. Náhľad zahŕňa všetkých aktívnych dodávateľov bez ohľadu na filter tabuľky či rok dokladov. Uloží sa iba stav kontroly. Správca môže zvoliť jednorazové spracovanie alebo zapnúť pravidelné kontroly. Po nasadení je služba vypnutá, pokiaľ správca automatiku nezapol už skôr.
 
 1. Skontroluje sa posledný dokončený produktový katalóg každého aktívneho dodávateľa a jeho súborové nastavenia. Najskôr sa doplnia priame väzby na jednoznačné existujúce karty. Samotný podobný názov nestačí. Musí súhlasiť značka, identita konkrétneho variantu, použiteľné GTIN a názov alebo presný kód s modelom. Konflikt variantov, druhý vlastník, zrušená väzba alebo existujúci samostatný dodávateľský identifikátor ostávajú na kontrolu.

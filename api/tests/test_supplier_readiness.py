@@ -458,6 +458,24 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             self.assertEqual(await db.scalar(text("SELECT count(*) FROM shop_products")), 0)
         await self.assert_no_inventory_effects()
 
+    async def test_matching_status_with_skipped_batch_is_readable_without_replay(self):
+        from inventory_hub.services.inventory_matching import job
+        route = '/suppliers/readiness/matching'
+        async with self.sessions.begin() as db:
+            row = job.record(db, 'watching', dict(enabled=True, hours=24, minutes=5, skipped=7,
+                created=1, linked=2, actor='fixture', stamp='private', checked=0), total=3)
+            row.items_success, row.items_skipped = 2, 1
+        for _ in range(2):
+            response = await self.client.get(route)
+            self.assertEqual(response.status_code, 200)
+            result = response.json()
+            self.assertEqual((result['done'], result['skipped'], result['linked'], result['created']), (3,1,2,1))
+            self.assertFalse({'actor','stamp','checked'} & result.keys())
+        response = await self.client.post(route, json=dict(action='schedule', expected=result['id'], minutes=15))
+        self.assertEqual(response.json()['minutes'], 15)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM sync_log WHERE sync_type='inventory_match_batch'"), 0)
+        await self.assert_no_inventory_effects()
+
     async def test_inventory_worker(self):
         from inventory_hub.services.inventory_matching import job
         await self.inventory_fixture()
