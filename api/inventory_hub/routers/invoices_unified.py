@@ -264,6 +264,32 @@ async def register_checklist(payload: invoice_completeness.ChecklistRequest, req
         raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
 
 
+class AtomerInvoiceCards(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    line_ids: list[StrictInt] = Field(min_length=1, max_length=100)
+    preview_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    confirmed: bool = False
+
+
+@router.post("/{invoice_id}/warmpeace-cards/{mode}", dependencies=[Depends(admin_access)])
+async def warmpeace_cards(invoice_id: int, mode: Literal["preview", "apply"], payload: AtomerInvoiceCards,
+                          request: Request, db: AsyncSession = Depends(get_session)):
+    from sqlalchemy.exc import IntegrityError
+    from inventory_hub.services import warmpeace_cards as service
+    from inventory_hub.services.invoice_archive import InvoiceArchiveError
+    if (mode == 'apply') != payload.confirmed or payload.confirmed != bool(payload.preview_hash):
+        raise HTTPException(422, detail={"code": "invoice_invalid_request", "known_unapplied": True})
+    try:
+        result = await service.prepare(db, invoice_id, payload.line_ids, actor=_actor(request),
+                                       preview_hash=payload.preview_hash)
+        if mode == 'apply':
+            await db.commit()
+        return result
+    except (InvoiceArchiveError, IntegrityError) as error:
+        await db.rollback()
+        raise HTTPException(409, detail={"code": "invoice_atomer_identity_changed", "known_unapplied": True}) from error
+
+
 @router.post("/{invoice_id}/reparse-northfinder-pdf")
 async def reparse_northfinder_pdf(invoice_id: int, request: Request, db: AsyncSession = Depends(get_session)):
     return await _reparse_pdf(invoice_id, request, db, northfinder_only=True)

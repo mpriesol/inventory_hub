@@ -6,7 +6,7 @@ import { accessRevision, hubUser, subscribeAccess } from '../api/access';
 import {
   ArchivedInvoiceDetail, InvoiceOriginalFile, InvoiceMetadataChange, InvoicePaymentMethod, invoicePaymentMethods, InvoicePaymentRequest, InvoicePaymentResult, InvoiceReversalRequest,
   CreditCandidate, getCreditCandidates, addInvoicePayment, downloadInvoiceArchive, downloadInvoiceFile, getArchivedInvoice,
-  getInvoicePaymentOperation, prepareInvoiceProducts, reparseNorthfinderPdf, reparseSupplierPdf, reverseInvoicePayment, updateArchivedInvoice, useInvoiceFileDueDate,
+  getInvoicePaymentOperation, prepareInvoiceProducts, previewWarmpeaceCards, saveWarmpeaceCards, reparseNorthfinderPdf, reparseSupplierPdf, reverseInvoicePayment, updateArchivedInvoice, useInvoiceFileDueDate,
 } from '../api/invoiceArchive';
 import { invoiceDate, invoiceError, invoiceMoney, InvoicePaymentBadge } from './invoiceArchiveUi';
 import { todayDate } from '../utils/format';
@@ -161,6 +161,26 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
       setConflict((reason as { status?: number }).status === 409);
       setError(invoiceError(reason, t((reason as { status?: number }).status === 409 ? 'invoiceArchive.conflict' : 'invoiceArchive.metadataFailed')));
     } finally { working.current = false; setBusy(false); }
+  };
+  const atomerCards = async (ids: number[], hash?: string) => {
+    if (working.current) return null;
+    const context = view.current;
+    const startedAccess = accessRevision();
+    const active = () => context === view.current && startedAccess === accessRevision();
+    working.current = true; setBusy(true); setError(''); setMessage('');
+    try {
+      if (!hash) {
+        const preview = await previewWarmpeaceCards(id, ids);
+        return active() ? preview : null;
+      }
+      const result = await saveWarmpeaceCards(id, ids, hash);
+      if (active()) await fresh();
+      if (active()) setMessage(t(result.replayed ? 'invoiceArchive.atomerExisting' : 'invoiceArchive.atomerSaved', { count: result.created }));
+    } catch (reason) {
+      if (active()) setError(t((reason as { status?: number }).status === 409 || !hash
+        ? 'invoiceArchive.atomerMismatch' : 'invoiceArchive.atomerUncertain'));
+    } finally { working.current = false; setBusy(false); }
+    return null;
   };
   const prepareProducts = async (lineIds: number[]) => {
     if (working.current || !lineIds.length) return;
@@ -442,7 +462,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
       <section className="panel"><header><h2>{t('invoiceArchive.lines', { count: invoice.lines.length })}</h2>
         {canReparse && <button type="button" data-testid="invoice-reparse-pdf" disabled={locked || editing} onClick={reparse}>{t('invoiceArchive.reparsePdf')}</button>}
       </header>{invoice.parse_error && <p className="notice warning">{t('invoiceArchive.parseIncomplete')}</p>}
-        <InvoiceProductLines key={id} invoice={invoice} disabled={locked || editing} onPrepare={prepareProducts} />
+        <InvoiceProductLines key={id} invoice={invoice} disabled={locked || editing} onPrepare={prepareProducts} onAtomerCards={atomerCards} />
       </section>
     </>}
   </div>;
