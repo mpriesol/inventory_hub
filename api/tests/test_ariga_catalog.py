@@ -46,6 +46,19 @@ def snapshot(records):
     return etree.tostring(root)
 
 
+def unlabelled(net='4,96 €', gross='6,00 €', *, variants=False):
+    doc = adapter.document(page(variants=variants))
+    block = adapter.nodes(doc, 'product-detail-prices')[0]
+    for child in list(block):
+        block.remove(child)
+    price = etree.SubElement(block, 'div', {'class': 'product-detail-price'})
+    etree.SubElement(price, 'span').text = net + ' bez DPH'
+    etree.SubElement(price, 'strong').text = gross
+    price[-1].tail = ' s DPH'
+    etree.SubElement(price, 'div', {'class': 'product-detail-availability'}).text = 'Skladem'
+    return etree.tostring(doc, method='html', encoding='unicode')
+
+
 class ArigaParserTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -80,6 +93,40 @@ class ArigaParserTests(unittest.TestCase):
         self.assertEqual([p.group_code for p, _ in records], ['100', '100'])
         self.assertEqual([p.variant_attributes[0].value for p, _ in records], ['černá', 'zlatá'])
         self.assertTrue(records[1][0].images[0].endswith('/102.jpg'))
+
+    def test_unlabelled_euro_pair_is_only_evidence_for_one_variant(self):
+        (a, raw), (b, _) = self.parse(html=unlabelled(variants=True))
+        self.assertIn('<unclassified_price net="4.96" gross="6.00"', raw['xml'])
+        self.assertEqual((a.code, b.code), ('SUP-A', 'SUP-B'))
+        self.assertIs(a.supplier_available, True)
+        self.assertIn('ariga_unclassified_price', a.warnings)
+        self.assertFalse(a.import_blockers)
+        for field in ('purchase_net', 'purchase_gross', 'retail_gross', 'retail_net'):
+            self.assertIsNone(getattr(a.prices, field))
+        self.assertEqual((b.prices.purchase_net, b.prices.retail_gross), (Decimal('92.50'), Decimal('159.90')))
+        self.assertNotIn('ariga_unclassified_price', b.warnings)
+
+    def test_zero_placeholder_is_not_stock_or_a_price(self):
+        product, _ = self.parse(html=unlabelled('0,00 €', '0,00 €'))[0]
+        self.assertEqual(product.import_blockers, ['ariga_zero_quote'])
+        self.assertIsNone(product.prices.purchase_net)
+        self.assertIsNone(product.prices.retail_gross)
+        self.assertIsNone(product.supplier_available)
+        facts = parse_availability(self.path, 'ariga', {'feeds': {'sources': {'products': {}}}, **CFG}, 'products', 'ariga')
+        self.assertEqual(len(facts), 0)
+        self.assertEqual(facts.issues[0]['kind'], 'unknown')
+
+    def test_unlabelled_pair_requires_consistent_explicit_euro_amounts(self):
+        for source in (unlabelled('4,96 Kč'), unlabelled(gross='6,00 Kč'), unlabelled('0 €'),
+                       unlabelled('7 €'), unlabelled().replace(' bez DPH', ' incl. VAT'),
+                       page().replace('92,50 €', '0,00 €'), page().replace('159,90 €', '0,00 €')):
+            with self.assertRaises(ValueError):
+                self.parse(html=source)
+        for fragment in (b'gross="0.00"', b'gross="6.00"/><purchase_net>4.96</purchase_net><other flag="1"'):
+            self.parse(html=unlabelled())
+            self.path.write_bytes(self.path.read_bytes().replace(b'gross="6.00"', fragment))
+            with self.assertRaises(ValueError):
+                adapter.parse_catalog(self.path, 'ariga', CFG)
 
     def test_only_sellable_colour_can_have_an_independent_page_id(self):
         leaf = page().replace('data-product-variant-id="100"', 'data-product-variant-id="2918"')

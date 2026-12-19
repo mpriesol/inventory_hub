@@ -56,13 +56,13 @@ def image_url(value):
     return value
 
 
-def money(value):
+def money(value, *, allow_zero=False):
     """Only the explicitly rendered EUR amount; never currency conversion."""
     token = re.sub(r"\s+", "", value)
     if not re.fullmatch(r"\d+(?:,\d{2})?€", token):
         raise ValueError("Invalid ARIGA EUR price")
     amount = Decimal(token[:-1].replace(",", "."))
-    if not 0 < amount < 10000000:
+    if amount >= 10000000 or (not allow_zero and not amount):
         raise ValueError("Invalid ARIGA EUR price")
     return format(amount, ".2f")
 
@@ -70,6 +70,13 @@ def money(value):
 def _add(parent, name, value):
     if value is not None:
         etree.SubElement(parent, name).text = str(value)
+
+
+def _zero_pair(net, gross):
+    if (not all(re.fullmatch(r"\d{1,7}\.\d{2}", v) for v in (net, gross))
+            or Decimal(net) > Decimal(gross) or bool(Decimal(net)) != bool(Decimal(gross))):
+        raise ValueError("Inconsistent ARIGA EUR amounts")
+    return not Decimal(net)
 
 
 def product_evidence(doc, url):
@@ -171,7 +178,8 @@ def product_evidence(doc, url):
         # These are independently labelled price blocks. Never use the prominent
         # wholesale gross amount or a category/listing price as acquisition net.
         seen = set()
-        for price in nodes(block, "product-detail-price"):
+        price_blocks = nodes(block, "product-detail-price")
+        for price in price_blocks:
             spans = price.xpath("./span")
             strong = price.xpath("./strong")
             if spans and text(spans[0]) == "Doporučená MO cena":
@@ -184,6 +192,18 @@ def product_evidence(doc, url):
                 if len(spans) != 1 or not text(spans[0]).endswith(" bez DPH"):
                     raise ValueError("Invalid ARIGA wholesale price")
                 amount = money(text(spans[0]).removesuffix(" bez DPH"))
+            elif (len(price_blocks) == 1 and len(spans) == len(strong) == 1
+                  and not nodes(price, "product-detail-amounts")
+                  and len(nodes(price, "product-detail-availability")) == 1
+                  and text(spans[0]).endswith(" bez DPH")
+                  and " ".join((strong[0].tail or "").split()) == "s DPH"):
+                # Some spares have one unlabelled net / gross pair. VAT labels
+                # do not establish which commercial price is being displayed.
+                net = money(text(spans[0]).removesuffix(" bez DPH"), allow_zero=True)
+                gross = money(text(strong[0]), allow_zero=True)
+                _zero_pair(net, gross)
+                etree.SubElement(item, "unclassified_price", net=net, gross=gross)
+                continue
             else:
                 raise ValueError("Unknown ARIGA price block")
             if key in seen:
@@ -248,7 +268,18 @@ def parse_catalog(path, supplier, cfg, feed_key="products", *, first_index=False
             else:
                 warnings.append("missing_purchase_price" if key == "purchase_net" else "missing_retail_price")
         purchase, retail = amounts.get("purchase_net"), amounts.get("retail_gross")
-        availability = value("availability")
+        blockers = []
+        pair = item.find("unclassified_price")
+        if pair is not None:
+            if amounts or len(item.findall("unclassified_price")) != 1:
+                raise ValueError("Invalid ARIGA unclassified price")
+            warnings.append("ariga_unclassified_price")
+            if _zero_pair(pair.get("net", ""), pair.get("gross", "")):
+                # The generic spare-part enquiry is displayed as in stock at
+                # zero. Do not offer it as a purchasable or matchable item.
+                blockers.append("ariga_zero_quote")
+                warnings.extend(blockers)
+        availability = "" if blockers else value("availability")
         available = True if availability == "Skladem" else False if availability == "Není skladem" else None
         attrs = [CatalogParameter(name=v.get("name"), value=v.text) for v in item.findall("variant")]
         params = [CatalogParameter(name=p.get("name"), value=p.text or "") for p in item.findall("parameters/parameter")]
@@ -266,7 +297,7 @@ def parse_catalog(path, supplier, cfg, feed_key="products", *, first_index=False
             prices=CatalogPrices(currency="EUR", vat_percent=vat, purchase_net=purchase, retail_gross=retail,
                 purchase_gross=(purchase * factor).quantize(Decimal(".01"), rounding=ROUND_HALF_UP) if purchase is not None else None,
                 retail_net=(retail / factor).quantize(Decimal(".01"), rounding=ROUND_HALF_UP) if retail is not None else None),
-            warnings=warnings)
+            warnings=warnings, import_blockers=blockers)
         xml = etree.tostring(item, encoding="unicode", with_tail=False)
         product.source_hash = hashlib.sha256(xml.encode()).hexdigest()
         result.append((product, {"xml": xml, "fields": _source_fields(item)}))
