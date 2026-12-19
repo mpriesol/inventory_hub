@@ -109,7 +109,7 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
 
 type GapQuery = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; title: string; preview?: CardCoverage['preview'] };
 
-function CardReview({query}: {query: GapQuery}) {
+function CardReview({query, references}: {query: GapQuery; references?: string}) {
   const { t } = useTranslation();
   const [offset, setOffset] = useState(0);
   const [review, setReview] = useState<ReadinessReview>();
@@ -117,7 +117,8 @@ function CardReview({query}: {query: GapQuery}) {
   const [receipt, setReceipt] = useState<ReadinessReceipt>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const source = { snapshot: query.snapshot, supplier: query.supplier, source: query.source, brand: query.brand };
+  const source = { snapshot: query.snapshot, supplier: query.supplier, source: query.source, brand: query.brand,
+    variant_evidence: references || undefined };
   const existing = query.source === 'feed';
   async function preview(next: number) {
     setBusy(true); setError(false);
@@ -134,7 +135,8 @@ function CardReview({query}: {query: GapQuery}) {
   }
   useEffect(() => { void preview(0); }, []);
   return <>
-    <p>{t(existing ? 'readiness.verifyLink' : query.supplier === 'vertone' ? 'readiness.verifyOffer' : 'readiness.verifyNew')}</p>
+    <p>{t(existing ? 'readiness.verifyLink' : query.supplier === 'vertone' ? 'readiness.verifyOffer'
+      : query.supplier === 'tilak' ? 'readiness.verifyTilak' : query.supplier === 'vavrys' ? 'readiness.verifyPrimus' : 'readiness.verifyNew')}</p>
     {busy && <p role="status">{t('common.loading')}</p>}
     {error && <p role="alert">{t(review ? 'readiness.checkResult' : 'readiness.expired')}</p>}
     {review && <>
@@ -153,8 +155,10 @@ function CardReview({query}: {query: GapQuery}) {
           <div key={row.code}>
             <input type="checkbox" aria-label={row.code} disabled={busy || error} checked={selected.includes(row.code)}
               onChange={event => setSelected(event.target.checked ? [...selected,row.code] : selected.filter(c => c !== row.code))}/>
-            <div><strong>{row.code}</strong> {row.name}<small>{row.brand} · EAN {row.ean}</small></div>
-            <span>{existing ? <><b>{row.hub_sku}</b><small>{row.hub_name}</small></> : <>{row.parent}<small>{row.offer_name}</small></>}</span>
+            <div><strong>{row.code}</strong> {row.name}<small>{row.brand} · EAN {row.ean || '—'}
+              {references && row.native_id && <> · xTrek ID {row.native_id}</>}</small></div>
+            <span>{existing ? <><b>{row.hub_sku}</b><small>{row.hub_name}</small></> :
+              <>{row.bike_parent ? <>BIKETREK · {row.bike_parent}</> : row.parent}<small>{row.offer_name}</small></>}</span>
           </div>)}</div>
         <Button type="button" disabled={busy || error || !selected.length} onClick={confirm}>
           {t(existing ? 'readiness.saveLinks' : 'readiness.saveCards')} ({selected.length})
@@ -168,10 +172,25 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   const { t } = useTranslation();
   const [offset, setOffset] = useState(0);
   const [reviewing, setReviewing] = useState(false);
+  const [references, setReferences] = useState('');
+  const [reading, setReading] = useState(false);
+  const [badFile, setBadFile] = useState(false);
+  async function loadReferences(file?: File) {
+    setReferences(''); setBadFile(false);
+    if (!file) return;
+    setReading(true);
+    try {
+      if (!file.size || file.size > 96000) throw Error();
+      const value = (await file.text()).trimEnd();
+      if (!value || value.split(/\r?\n/).some(line => !/^TI-[A-Z0-9-]+\t[1-9]\d*\t[^\t]+\t[^\t]+\t[^\t]+$/.test(line))) throw Error();
+      setReferences(value);
+    } catch { setBadFile(true); } finally { setReading(false); }
+  }
   const [result, setResult] = useState<{offset: number; page: GapPage}>();
   const page = result?.offset === offset ? result.page : undefined;
   const canReview = (!hubUser() || hubUser()?.role === 'admin') && (
-    (['total-outdoor','vertone'].includes(query.supplier) && query.source === 'xtrek' && !!query.brand && page?.items.some(item => item.reason === 'unresolved')) ||
+    ((['total-outdoor','vertone'].includes(query.supplier) || (query.supplier === 'vavrys' && query.brand === 'Primus')
+      || (query.supplier === 'tilak' && query.brand === 'Tilak')) && query.source === 'xtrek' && !!query.brand && page?.items.some(item => item.reason === 'unresolved')) ||
     (query.supplier === 'vertone' && query.source === 'feed' && !query.brand && !!query.preview?.candidate));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -184,9 +203,15 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   }, [query, offset]);
   return <Modal open onClose={close} align="center" title={query.title}>
     <div role="dialog" aria-label={query.title} className="sr-gaps">
-      {reviewing ? <CardReview query={query}/> : failed ? <p role="alert">{t('readiness.expired')}</p> : !page ? <p>{t('common.loading')}</p> : <>
+      {reviewing ? <CardReview query={query} references={references}/> : failed ? <p role="alert">{t('readiness.expired')}</p> : !page ? <p>{t('common.loading')}</p> : <>
         <Preview data={query.preview}/>
-        {canReview && <Button type="button" variant="secondary" onClick={() => setReviewing(true)}>
+        {canReview && query.supplier === 'tilak' && <div>
+          <label>{t('readiness.variantFile')} <input type="file" accept=".tsv,.txt" disabled={reading}
+            onChange={event => void loadReferences(event.currentTarget.files?.[0])}/></label>
+          {badFile && <p role="alert">{t('readiness.invalidFile')}</p>}
+          {references && <p role="status">{t('readiness.variantRows', { count: references.split('\n').length })}</p>}
+        </div>}
+        {canReview && <Button type="button" disabled={reading || badFile} variant="secondary" onClick={() => setReviewing(true)}>
           {t(query.source === 'feed' ? 'readiness.previewLinks' : 'readiness.previewCards')}
         </Button>}
         <p>{t(query.preview ? 'readiness.proposalHelp' : 'readiness.gapHelp')}</p>

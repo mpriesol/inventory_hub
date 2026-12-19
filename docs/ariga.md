@@ -113,7 +113,9 @@ závislosť. Testy používajú syntetické HTML; úspešné CI nenahrádza prv�
 z B2B so skutočným predajným SKU v e-shope, aktívnym prefixom značky a modelom.
 Bez EAN na oboch stranách musí existovať jediný zodpovedajúci variant BIKETREK
 s natívnym ID, známym dodávateľom a presnou zhodou značky, kódu a modelu.
-Neplatný EAN sa nepovažuje za chýbajúci. Karta zostane bez čiarového kódu.
+Pri kontrole modelu prečíta Hub z uloženého katalógu BIKETREK slovenský názov
+(`title`, v staršom formáte `name`) a parametre predajného variantu. Dlhé popisy
+sa pri párovaní nepoužívajú. Neplatný EAN sa nepovažuje za chýbajúci. Karta zostane bez čiarového kódu.
 B2B kód sám osebe nevytvorí nové SKU. Odlišné varianty a rozpory ostanú na kontrolu.
 
 ## PDF faktúry bez feedu
