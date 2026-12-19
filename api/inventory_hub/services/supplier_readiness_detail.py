@@ -20,6 +20,23 @@ class Breakdown:
         self.gaps = defaultdict(list)
         self.documents = defaultdict(set)
         self.availability = set()
+        self.unassigned = {}
+
+    def unassigned_brands(self):
+        """Group the exact unassigned leaves by shop manufacturer, without guessing from a card."""
+        names = {name for counts in self.unassigned.values() for name, _ in counts}
+
+        def coverage(shop, name):
+            counts = self.unassigned.get(shop)
+            if counts is None:
+                return None
+            linked = counts[name, True]
+            return dict(total=linked + counts[name, False], linked=linked)
+
+        rows = [dict(name=name, xtrek=coverage("xtrek", name), biketrek=coverage("biketrek", name))
+                for name in names]
+        return sorted(rows, key=lambda row: (
+            -sum(row[shop]["total"] for shop in ("xtrek", "biketrek") if row[shop]), row["name"].casefold()))
 
     async def register(self, db, codes, connections=()):
         names = defaultdict(set)

@@ -158,7 +158,8 @@ async def report(db, configs, year, *, detail=None, archive=None):
             "coverage": coverage, "brands": brands,
             "availability": _availability(code, connection, availability.get(code), detail),
         })
-    return {"year": year, "items": items, "unassigned": unassigned}
+    return {"year": year, "items": items, "unassigned": unassigned,
+            "unassigned_brands": detail.unassigned_brands()}
 
 
 class Reports:

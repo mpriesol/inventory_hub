@@ -231,16 +231,18 @@ async def _supplier_barcodes(db, snapshots):
 
 def _counts(leaves, index, sources, detail, barcodes, codes, shop):
     total, matched = Counter(), Counter()
-    unknown = 0
+    unknown = Counter()
     for identity, brand, labels, conflict, name in leaves:
         resolved = index.resolve(identity)
         card = index.products.get(resolved.product_id)
         if card and card.item_type != "stock":
             continue
         card_brand = detail.brand(card.brand) if card else ""
-        label = detail.brand(brand) or card_brand
+        shop_brand = detail.brand(brand)
+        label = shop_brand or card_brand
         if label and card_brand and label != card_brand:
             conflict = True
+        linked = bool(card and not conflict)
         suppliers = sources.get(resolved.product_id)
         if not suppliers:
             candidates = {detail.shop_supplier(key, label) for key in labels}
@@ -254,21 +256,20 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop):
             offers = {offer for key in barcode_keys(identity.barcodes) for offer in barcodes.get(key, ())}
             candidates.update(code for code, _ in offers)
             if len(candidates) != 1 or None in candidates:
-                unknown += 1
+                unknown[shop_brand, linked] += 1
                 continue
             brands = {detail.brand(value) for _, value in offers} - {""}
             if not independent and brands and (len(brands) > 1 or (label and label not in brands)):
-                unknown += 1
+                unknown[shop_brand, linked] += 1
                 continue
             if not label and len(brands) == 1 and not conflict:
                 label = next(iter(brands))
             suppliers = candidates
         suppliers = suppliers & codes
         if not suppliers:
-            unknown += 1
+            unknown[shop_brand, linked] += 1
             continue
         total.update(suppliers)
-        linked = bool(card and not conflict)
         if linked:
             matched.update(suppliers)
         issue = "conflict" if conflict or resolved.status == "conflict" else "unresolved"
@@ -347,7 +348,8 @@ async def shop_coverage(db, supplier_codes: set[str], *, detail=None, archive=No
             totals, matched, unknown = await asyncio.to_thread(
                 _counts, leaves, index, sources, detail, barcodes, supplier_codes, shop)
             del index
-            unattributed[shop] = unknown
+            detail.unassigned[shop] = unknown
+            unattributed[shop] = unknown.total()
             for code in supplier_codes:
                 total = totals[code] if totals[code] or (not unknown and source != "atomer_buyers") else None
                 missing = total - matched[code] if total is not None else None

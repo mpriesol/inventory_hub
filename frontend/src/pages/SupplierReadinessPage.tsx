@@ -11,6 +11,7 @@ import { HelpHint } from '../components/ui/HelpHint';
 import { Modal } from '../components/ui/Modal';
 import { Button } from '../components/ui/Button.new';
 import { formatNumber, todayDate } from '../utils/format';
+import { downloadCategoryCsv, spreadsheetCsv } from '../utils/categoryMappingCsv';
 import { InventoryMatching } from './InventoryMatching';
 import './supplierReadiness.css';
 
@@ -314,9 +315,64 @@ function ReadinessTable({ rows, year, snapshot }: { rows: SupplierReadiness[]; y
   </>;
 }
 
+function UnassignedBrands({ report }: { report: SupplierReadinessReport }) {
+  const { t, i18n } = useTranslation();
+  const [search, setSearch] = useState('');
+  const rows = report.unassigned_brands;
+  if (!rows || (report.unassigned.xtrek == null && report.unassigned.biketrek == null)) {
+    return <p>{t('readiness.unknown')}</p>;
+  }
+  const number = (value: number | null) => formatNumber(value, i18n.language);
+  const headers = [t('readiness.brand'), 'xTrek', 'BIKETREK', t('readiness.shopTotal'), t('readiness.ofLinked')];
+  const query = search.trim().toLowerCase();
+  const listing = rows.map(({ name, xtrek, biketrek }) => ({
+    name, label: name || t('readiness.noBrand'),
+    values: [xtrek?.total ?? null, biketrek?.total ?? null,
+      (xtrek?.total ?? 0) + (biketrek?.total ?? 0), (xtrek?.linked ?? 0) + (biketrek?.linked ?? 0)],
+    linked: [xtrek?.linked, biketrek?.linked],
+  }));
+  const visible = listing.filter(row => row.label.toLowerCase().includes(query));
+  function download() {
+    const linked = t('readiness.linked');
+    downloadCategoryCsv('znacky-bez-dodavatela.csv', spreadsheetCsv([
+      [...headers, 'xTrek · ' + linked, 'BIKETREK · ' + linked, t('invoiceProgress.supplier')],
+      ...listing.map(row => [row.name, ...row.values, ...row.linked, '']),
+    ]));
+  }
+  return <>
+    <div className="sr-controls">
+      <input type="search" aria-label={t('readiness.searchBrand')} placeholder={t('readiness.searchBrand')}
+        value={search} onChange={event => setSearch(event.target.value)} />
+      <Button type="button" disabled={!listing.length} variant="secondary" onClick={download}>
+        {t('readiness.downloadBrands')}
+      </Button>
+    </div>
+    <div className="sr-summary">
+      <span>{t('readiness.namedBrands')} <strong>{rows.filter(row => row.name).length}</strong></span>
+      <span>xTrek <strong>{number(report.unassigned.xtrek)}</strong></span>
+      <span>BIKETREK <strong>{number(report.unassigned.biketrek)}</strong></span>
+      <span>{t('readiness.ofLinked')} <strong>{number(listing.reduce((n, row) => n + row.values[3], 0))}</strong></span>
+    </div>
+    <p className="sr-muted">{t('readiness.unassignedHelp')}</p>
+    <div className="sr-scroll sr-unassigned">
+      <table aria-label={t('readiness.unassignedBrands')}>
+        <thead><tr>{headers.map(header => <th key={header} scope="col">{header}</th>)}</tr></thead>
+        <tbody>{visible.map(row => <tr key={row.name} className="sr-row sr-brand">
+          <th scope="row">{row.label}</th>
+          {row.values.map((value, i) => <td key={headers[i + 1]} data-label={headers[i + 1]}>
+            {i === 2 ? <strong>{number(value)}</strong> : number(value)}
+          </td>)}
+        </tr>)}</tbody>
+      </table>
+      {!visible.length && <p className="p-4">{t('readiness.noBrandRows')}</p>}
+    </div>
+  </>;
+}
+
 export function SupplierReadinessPage() {
   const { t, i18n } = useTranslation();
   const [params, setParams] = useSearchParams();
+  const unassigned = params.get('view') === 'unassigned';
   const current = Number(todayDate().slice(0, 4));
   const requested = Number(params.get('year'));
   const year = Number.isInteger(requested) && requested >= 2000 && requested <= current ? requested : current;
@@ -354,9 +410,10 @@ export function SupplierReadinessPage() {
   const asOf = report?.as_of && new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'medium',
     timeZone: 'Europe/Bratislava' }).format(new Date(report.as_of));
   return <section className="supplier-readiness">
-    <Link to="/suppliers">{t('nav.suppliers')}</Link>
+    {unassigned ? <Link to={'?year=' + year}>← {t('readiness.title')}</Link> :
+      <Link to="/suppliers">{t('nav.suppliers')}</Link>}
     <header>
-      <h1>{t('readiness.title')}</h1>
+      <h1>{t(unassigned ? 'readiness.unassignedBrands' : 'readiness.title')}</h1>
       <div className="sr-updating" role="status">
         {asOf && <time dateTime={report.as_of}>{t('readiness.asOf', { date: asOf })}</time>}
         {loading && <><RefreshCw size={14} className="sr-spin"/>{t('readiness.refreshing')}</>}
@@ -365,7 +422,7 @@ export function SupplierReadinessPage() {
         {t('common.refresh')}
       </Button>
     </header>
-    <div className="sr-controls">
+    {!unassigned && <div className="sr-controls">
       <input type="search" aria-label={t('invoiceProgress.search')} placeholder={t('invoiceProgress.search')}
         value={search} onChange={event => setSearch(event.target.value)} />
       <select aria-label={t('common.filter')} value={filter} onChange={event => setFilter(event.target.value)}>
@@ -376,9 +433,10 @@ export function SupplierReadinessPage() {
         {Array.from({length: current - 1999}, (_, i) => <option key={i}>{current - i}</option>)}
       </select></label>
       {(!hubUser() || hubUser()?.role === 'admin') && <InventoryMatching key={access}/>}
-    </div>
+      <Link to={'?view=unassigned&year=' + year}>{t('readiness.unassignedBrands')}</Link>
+    </div>}
     {failed && <p role="alert">{t('invoiceProgress.failed')}</p>}
-    {report?.year === year && <>
+    {report?.year === year && (unassigned ? <UnassignedBrands key={access} report={report}/> : <>
       <div className="sr-summary">
         <span>{t('nav.suppliers')} <strong>{visible.length} / {rows.length}</strong></span>
         <span>{t('readiness.feed')} <strong>{visible.filter(x => x.feed_configured).length}</strong></span>
@@ -392,6 +450,6 @@ export function SupplierReadinessPage() {
       <p className="sr-muted">{t('readiness.attribution', {
         xtrek: formatNumber(report.unassigned.xtrek, i18n.language),
         biketrek: formatNumber(report.unassigned.biketrek, i18n.language) })}</p>
-    </>}
+    </>)}
   </section>;
 }

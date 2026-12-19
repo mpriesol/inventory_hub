@@ -82,6 +82,11 @@ global.fetch = async (path, init = {}) => {
         feed_configured: null, b2b_configured: null, formats: null, invoices: null, coverage: null },
     ] };
     data.items[0].brands = [{name: 'North Peak', invoices: 1, coverage: data.items[0].coverage}];
+    data.unassigned_brands = [
+      {name: 'Brand; One', xtrek: null, biketrek: {total: 3, linked: 2}},
+      {name: '=Example', xtrek: null, biketrek: {total: 1, linked: 0}},
+      {name: '', xtrek: null, biketrek: {total: 1, linked: 1}},
+    ];
     if (year === 2023) data.items[0].code='vertone';
     if (year === 2022) {
       data.items[0].code = 'tilak';
@@ -411,6 +416,25 @@ async function input(element, value) {
   assert(document.querySelector('.sr-spin'), 'Cached result renders before refresh finishes');
   await act(async () => { finishReadiness(); await tick(); });
   assert.equal(document.querySelector('.sr-spin'), null);
+  const csv = require('../src/utils/categoryMappingCsv.ts');
+  const originalDownload = csv.downloadCategoryCsv;
+  let download;
+  csv.downloadCategoryCsv = (name, body) => { download = {name, body}; };
+  await click(document.querySelector('a[href*="view=unassigned"]'));
+  const brandRows = () => [...document.querySelectorAll('.sr-unassigned tbody tr')];
+  assert.equal(brandRows().length, 3);
+  assert.deepEqual([...brandRows()[0].cells].map(c => c.textContent), ['Brand; One', '—', '3', '3', '2']);
+  assert(brandRows()[2].textContent.includes('Bez značky'));
+  await input(document.querySelector('input[type=search]'), ' ONE ');
+  assert.equal(brandRows().length, 1);
+  await click(button('Stiahnuť celý rozpis (CSV)'));
+  csv.downloadCategoryCsv = originalDownload;
+  assert.equal(download.name, 'znacky-bez-dodavatela.csv');
+  assert.deepEqual(download.body.split('\r\n').slice(1), [
+    '"Brand; One";;3;3;2;;2;', "'=Example;;1;1;0;;0;", ';;1;1;1;;1;', '',
+  ], 'Export includes all brands, an empty supplier column and safe spreadsheet cells');
+  await click(document.querySelector('.supplier-readiness a[href$="?year=2024"]'));
+  assert.equal(supplierRows().length, 2);
   await click(button('Párovanie kariet'));
   assert.equal(matchingCommands.length, 0);
   await click(button('Skontrolovať bez zápisu'));
