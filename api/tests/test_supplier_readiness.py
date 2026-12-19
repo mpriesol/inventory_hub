@@ -533,7 +533,8 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         bottle = dict(code='PR-FI', product_id=200, manufacturer='Primus', variants=[child], metas=supplier_meta,
                       descriptions=[dict(language='sk', title='Primus Classic – termoska')])
         stove = dict(code='PR-P100006', product_id=201, manufacturer='Primus', metas=supplier_meta, ean='4000000000051')
-        def read(shop_id, strict=False):
+        def read(shop_id, strict=False, reviewed_variants=frozenset()):
+            self.assertFalse(reviewed_variants)
             return shops._bike_leaves(shop_id, [family, bottle, stove], now, strict=strict)
         self.enterContext(patch.object(shops, '_biketrek', side_effect=read))
         route = '/suppliers/readiness/cards/'
@@ -685,8 +686,10 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             for i, code in enumerate(('T-Test-111-S', 'TI-TEST-BLACK-M'),11)]
         parent = dict(code='FAMILY', product_id=7, manufacturer='Tilak', variants=variants,
                       descriptions=[dict(language='sk', title='Tilak Test – bunda')])
-        def read(shop_id, strict=False):
-            return shops._bike_leaves(shop_id, [parent], now, strict=strict)
+        extra = []
+        def read(shop_id, strict=False, reviewed_variants=frozenset()):
+            return shops._bike_leaves(shop_id, [parent, *extra], now, strict=strict,
+                                      reviewed_variants=reviewed_variants)
         self.enterContext(patch.object(shops, '_biketrek', side_effect=read))
         route = '/suppliers/readiness/cards/'
         for source, code, ident, size in [('xtrek','431','431','S'),('biketrek','TI-TEST-BLACK-M','12','M')]:
@@ -695,6 +698,9 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             if source == 'biketrek':
                 self.assertEqual((await self.client.post(route+'preview', json=scope)).status_code, 409)
             scope['variant_evidence'] = f'{code}\t{ident}\tTest\tBlack\t{size}'
+            if source == 'biketrek':
+                variants.append(dict(code='LEGACY',variant_id=13,product_id=7,product_code='FAMILY',ean='4000000000006'))
+                extra.append(dict(code='OTHER',product_id=91,ean='4000000000006'))
             original = variants[0 if source == 'xtrek' else 1].pop('parameters')
             self.assertFalse((await self.client.post(route+'preview', json=scope)).json()['items'])
             remote = 'T-Test-111-S' if source == 'xtrek' else code
@@ -711,6 +717,21 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
                 self.assertFalse((await self.client.post(route+'preview', json=dict(scope, variant_evidence=bad))).json()['items'])
             empty_view = (await self.client.post(route+'preview', json=extended)).json()
             self.assertEqual([i['code'] for i in empty_view['items']], [code])
+            if source == 'biketrek':
+                normal = read(1, strict=True)
+                self.assertTrue(all(r[3] for r in normal[2]))
+                inspected = read(1, strict=True, reviewed_variants={('FAMILY',code,native)})
+                self.assertEqual([r[0].code for r in inspected[2] if not r[3]], [code])
+                for field, value in [('ean','4000000000006'), ('ean','invalid'), ('product_code','OTHER')]:
+                    variants[1][field] = value
+                    self.assertFalse((await self.client.post(route+'preview', json=extended)).json()['items'])
+                    variants[1].pop(field)
+                variants[1]['product_code'] = 'FAMILY'
+                parent['set_yn'] = True
+                self.assertFalse((await self.client.post(route+'preview', json=extended)).json()['items'])
+                del parent['set_yn']
+                extra.clear()
+                variants.pop()
             variants[0 if source == 'xtrek' else 1]['parameters'] = original
             wrong = dict(scope, variant_evidence=scope['variant_evidence'].replace('Black','Blue'))
             self.assertFalse((await self.client.post(route+'preview', json=wrong)).json()['items'])
