@@ -11,6 +11,7 @@ from inventory_hub.services.sku_policy import brand_key, list_brands
 class Breakdown:
     def __init__(self):
         self.names = {}
+        self.shop_labels = {}
         self.brands = {}
         self.owners = {}
         self.labels = defaultdict(set)
@@ -31,6 +32,10 @@ class Breakdown:
                 names[brand_key(connection.name)].add(connection.code)
                 names[brand_key(connection.code)].add(connection.code)
         self.names = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1}
+        self.shop_labels = dict(self.names)
+        legacy = brand_key("Vavrys (Primus nové)")
+        if legacy not in names and self.names.get("vavrys") == "vavrys":
+            self.shop_labels[legacy] = "vavrys"
         for item in (await list_brands(db))["brands"]:
             if item["kind"] != "brand":
                 continue
@@ -47,6 +52,10 @@ class Breakdown:
     def brand(self, name):
         name = " ".join((name or "").split())
         return self.brands.setdefault(brand_key(name), name)
+
+    def shop_supplier(self, name, brand):
+        key = brand_key(name)
+        return (self.shop_labels if brand == "Primus" else self.names).get(key)
 
     def card(self, code, name, card_id, linked):
         label = self.brand(name)

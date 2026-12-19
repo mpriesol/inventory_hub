@@ -500,6 +500,8 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
                "MODEL;;1;1;Model;Tilak;\n"
                "TI-ALFA-BLACK-L;MODEL;2;1;Tilak | Alfa L Black;Tilak;\n").encode()
         fresh = [
+            dict(code='P100005', parent='FI', name='Primus | Classic Bottle Black', brand='Primus', ean='4000000000044'),
+            dict(code='P100006', name='Primus | Stove II', brand='Primus', ean='4000000000051'),
             dict(code='P100001', parent='P100001', name='Primus | Stove', brand='Primus', ean='4000000000006'),
             dict(code='P100002', name='Primus | Bottle', brand='Primus', ean='4000000000014'),
             dict(code='P100003', name='Primus | Flask', brand='Primus', ean='4000000000020'),
@@ -525,12 +527,18 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         variants[-1]['ean'] = '4000000000037'
         family = dict(code='TI-ALFA',product_id=7,manufacturer='Tilak',variants=variants,
                       descriptions=[dict(language='sk', title='Tilak | Alfa – pánske nohavice')])
+        supplier_meta = [dict(key='supplier_name', value='Vavrys (Primus nové)')]
+        child = dict(code='PR-P100005', variant_id=832, product_code='PR-FI', product_id=200,
+                     parameters=[dict(name='Farba', value='Black')], ean='4000000000044')
+        bottle = dict(code='PR-FI', product_id=200, manufacturer='Primus', variants=[child], metas=supplier_meta,
+                      descriptions=[dict(language='sk', title='Primus Classic – termoska')])
+        stove = dict(code='PR-P100006', product_id=201, manufacturer='Primus', metas=supplier_meta, ean='4000000000051')
         def read(shop_id, strict=False):
-            return shops._bike_leaves(shop_id, [family], now, strict=strict)
+            return shops._bike_leaves(shop_id, [family, bottle, stove], now, strict=strict)
         self.enterContext(patch.object(shops, '_biketrek', side_effect=read))
         route = '/suppliers/readiness/cards/'
         for supplier, brand, expected in (('tilak','Tilak',['TI-ALFA-BLACK-L','TI-ALFA-BLACK-M']),
-                                          ('vavrys','Primus',['P100001'])):
+                                          ('vavrys','Primus',['P100001','P100005','P100006'])):
             report = (await self.client.get('/suppliers/readiness?year=2026')).json()
             scope = dict(snapshot=report['snapshot'], supplier=supplier, brand=brand, source='xtrek')
             preview = await self.client.post(route+'preview', json=scope)
@@ -545,6 +553,16 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             blocked = dict(scope, codes=[next(iter(excluded))], confirmed=True, preview_hash=preview.json()['preview_hash'])
             self.assertEqual((await self.client.post(route+'apply', json=blocked)).status_code, 409)
             data = dict(scope, codes=expected, confirmed=True, preview_hash=preview.json()['preview_hash'])
+            if supplier == 'vavrys':
+                self.assertEqual({i.get('bike_code') for i in preview.json()['items']}, {None,'PR-P100005','PR-P100006'})
+                for attr, value in [('code','WRONG'), ('ean','4000000000075'), ('product_code','PR-OTHER'),
+                                    ('parameters',[dict(name='Farba',value='Red')])]:
+                    orig, child[attr] = child[attr], value
+                    self.assertEqual((await self.client.post(route+'apply', json=data)).status_code, 409)
+                    child[attr] = orig
+                supplier_meta[0]['value'] = 'Other supplier'
+                self.assertEqual((await self.client.post(route+'apply', json=data)).status_code, 409)
+                supplier_meta[0]['value'] = 'Vavrys (Primus nové)'
             if supplier == 'tilak':
                 ref = 'TI-ALFA-BLACK-XS\t300\tAlfa\tBlack\tXS'
                 for bad in (ref+'\n'+ref, ref+'\n'+ref.replace('XS','XXL'), ref.replace('\t300', '\t-1')):
@@ -567,8 +585,10 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             for replay in (False, True):
                 result = await self.client.post(route+'apply', json=data)
                 self.assertEqual(result.json(), {'saved':len(expected), 'skipped':0, 'replayed':replay})
-        self.assertEqual(await self.scalar("SELECT count(*) FROM products WHERE brand IN ('Tilak','Primus')"), 4)
-        self.assertEqual(await self.scalar("SELECT count(*) FROM product_identifiers WHERE identifier_type='ean'"), 1)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM products WHERE brand IN ('Tilak','Primus')"), 6)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM product_identifiers WHERE identifier_type='ean'"), 3)
+        self.assertEqual(await self.scalar("""SELECT count(*) FROM product_identifiers i JOIN products p ON p.id=i.product_id
+            WHERE i.identifier_type='internal_sku' AND i.value='PR-' || p.sku AND p.brand='Primus'"""), 2)
         self.assertEqual(await self.scalar("SELECT count(*) FROM shop_products"), 0)
         self.assertEqual(await self.scalar("SELECT count(*) FROM product_supply_sources"), 0)
         await self.assert_no_inventory_effects()
@@ -593,3 +613,92 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             if include:
                 self.assertEqual(raw['5']['descriptions'], [{'language':'sk','title':'Fenix Test'}])
                 self.assertEqual(raw['5']['variants'][0]['descriptions'], [{'language':'sk','title':'Test Blue'}])
+
+    async def test_shop_titles_with_subtitle_and_different_sku_block_new_tilak_cards(self):
+        from datetime import datetime, timezone
+        from inventory_hub.services import readiness_store_cards as review, supplier_shop_coverage as shops
+        from inventory_hub.services.supplier_readiness_detail import Breakdown
+
+        now = datetime.now(timezone.utc)
+        codes = ('TI-TEST-21-VALIANT-RED-BLUE-S', 'TI-TEST-21-VALIANT-RED-BLUE-M')
+        rows = [dict(code=code, name=f'Tilak | Test 21 {size} Vailant Red / Blue',
+                     parent='FAMILY', brand='Tilak') for code, size in zip(codes, ('S', 'M'))]
+        trek = shops._atomer('atomer_buyers', now, rows)
+        bike = shops._bike_leaves(7, [dict(product_id=21, code='FAMILY', manufacturer='Tilak',
+            descriptions=[dict(language='sk', title='Tilak Test 21 – bunda')],
+            variants=[dict(code='T-Test-111-S', variant_id=71, parameters=[
+                dict(name='Farba', value='Valiant red / Blue'), dict(name='Veľkosť', value='S')])])],
+            now, strict=True)
+        content = ('Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n'
+                   'SAMPLE;;1;1;Sample;Other;\n').encode()
+        excluded = {}
+        page = [(r['code'], r['name'], '', 'unresolved') for r in rows]
+        review._verified(content, page, 'tilak', Breakdown(), trek, bike, set(), set(), {}, excluded)
+        self.assertEqual(excluded, {codes[0]:'shopTitle', codes[1]:'tilak'})
+        regular = [(code, name.replace('Vailant', 'Valiant'), ean, status) for code, name, ean, status in page]
+        trek = shops._atomer('atomer_buyers', now, [dict(r, name=entry[1]) for r, entry in zip(rows, regular)])
+        proof = {code: (str(40+i), 'Test 21', 'Valiant Red / Blue', size)
+                 for i, (code, size) in enumerate(zip(codes, ('S', 'M')))}
+        excluded = {}
+        selected = review._verified(content, regular, 'tilak', Breakdown(), trek, bike, set(), set(), proof, excluded)
+        self.assertEqual(excluded, {})
+        self.assertEqual([(i['code'], i.get('hub_sku')) for i in selected],
+                         [(codes[0], 'T-Test-111-S'), (codes[1], None)])
+
+    async def test_tilak_existing_variant_alias_and_bike_only_review(self):
+        import hashlib
+        from datetime import datetime, timezone
+        from inventory_hub.services import supplier_shop_coverage as shops
+
+        self.config('tilak', dict(name='Tilak', is_active=True))
+        csv = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n"
+               "DEMO;;1;1;Demo;Tilak;\n").encode()
+        fresh = [dict(code='431', name='Tilak | Test S Black', parent='FAMILY', brand='Tilak')]
+        async with self.sessions.begin() as db:
+            await db.execute(text("""INSERT INTO sku_brands(code, name, kind, suppliers, source_ref, created_by)
+                VALUES ('TI','Tilak','brand','[{"name":"Tilak"}]','test','test')"""))
+            await db.execute(text("""INSERT INTO atomer_availability_admin_sources
+                (id,complete,source_sha256,imported_at,content) VALUES (1,true,:sha,now()-interval '2 days',:csv)"""),
+                dict(sha=hashlib.sha256(csv).hexdigest(), csv=csv))
+            await db.execute(text("""INSERT INTO atomer_progress_sources(imported_at,identities,sha256,source_rows)
+                VALUES (now(), CAST(:items AS jsonb), repeat('b',64), 1)"""), dict(items=json.dumps(fresh)))
+            pid = await db.scalar(text("""INSERT INTO products(sku,name,brand)
+                VALUES ('T-Test-111-S','Tilak Test – T-Test-111-S','Tilak') RETURNING id"""))
+            await db.execute(text("""INSERT INTO shop_products(shop_id, product_id, external_code, is_variant,
+                parent_code,external_product_id,external_variant_id)
+                SELECT id,:id,'T-Test-111-S',true,'FAMILY','7','11' FROM shops WHERE code='biketrek'"""), {'id':pid})
+        now = datetime.now(timezone.utc)
+        variants = [dict(code=code, variant_id=i, product_id=7, product_code='FAMILY', parameters=[
+            dict(name='Farba', value='Black'), dict(name='Veľkosť', value=code[-1])])
+            for i, code in enumerate(('T-Test-111-S', 'TI-TEST-BLACK-M'),11)]
+        parent = dict(code='FAMILY', product_id=7, manufacturer='Tilak', variants=variants,
+                      descriptions=[dict(language='sk', title='Tilak Test – bunda')])
+        def read(shop_id, strict=False):
+            return shops._bike_leaves(shop_id, [parent], now, strict=strict)
+        self.enterContext(patch.object(shops, '_biketrek', side_effect=read))
+        route = '/suppliers/readiness/cards/'
+        for source, code, ident, size in [('xtrek','431','431','S'),('biketrek','TI-TEST-BLACK-M','12','M')]:
+            report = (await self.client.get('/suppliers/readiness?year=2026')).json()
+            scope = dict(snapshot=report['snapshot'], supplier='tilak', brand='Tilak', source=source)
+            if source == 'biketrek':
+                self.assertEqual((await self.client.post(route+'preview', json=scope)).status_code, 409)
+            scope['variant_evidence'] = f'{code}\t{ident}\tTest\tBlack\t{size}'
+            wrong = dict(scope, variant_evidence=scope['variant_evidence'].replace('Black','Blue'))
+            self.assertFalse((await self.client.post(route+'preview', json=wrong)).json()['items'])
+            preview = await self.client.post(route+'preview', json=scope)
+            self.assertEqual(preview.status_code, 200, preview.text)
+            self.assertEqual(len(preview.json()['items']), 1, preview.text)
+            item = preview.json()['items'][0]
+            self.assertEqual(item.get('hub_sku'), 'T-Test-111-S' if source == 'xtrek' else None)
+            data = dict(scope, codes=[code], confirmed=True, preview_hash=preview.json()['preview_hash'])
+            variants[0 if source == 'xtrek' else 1]['parameters'][0]['value'] = 'Red'
+            self.assertEqual((await self.client.post(route+'apply', json=data)).status_code, 409)
+            variants[0 if source == 'xtrek' else 1]['parameters'][0]['value'] = 'Black'
+            for replay in (False, True):
+                result = await self.client.post(route+'apply', json=data)
+                self.assertEqual(result.json(), dict(saved=1, skipped=0, replayed=replay))
+        self.assertEqual(await self.scalar("SELECT count(*) FROM products WHERE brand='Tilak'"), 2)
+        self.assertEqual(await self.scalar("SELECT product_id FROM product_identifiers WHERE identifier_type='internal_sku' AND value='431'"),pid)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM shop_products"), 1)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM product_supply_sources"), 0)
+        await self.assert_no_inventory_effects()
