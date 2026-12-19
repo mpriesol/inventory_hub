@@ -287,6 +287,11 @@ export interface SupplierReadinessReport {
   year: number;
   items: SupplierReadiness[];
   unassigned: Record<'biketrek' | 'xtrek', number | null>;
+  unassigned_brands?: Array<{
+    name: string;
+    xtrek: { total: number; linked: number } | null;
+    biketrek: { total: number; linked: number } | null;
+  }>;
 }
 
 export function supplierReadiness(year: number, signal: AbortSignal) {

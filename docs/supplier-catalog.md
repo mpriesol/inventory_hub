@@ -48,6 +48,10 @@ Rozbalený riadok pripravenosti uvádza aj predbežné zhody nepripojených pon�
 
 ## Pripravenosť dodávateľov
 
+**Položky bez dodávateľa podľa značiek** (`/suppliers/readiness?view=unassigned`) zobrazia z toho istého prehľadu samostatné produkty a varianty, ktorým Hub nevie jednoznačne určiť dodávateľa. Každý výskyt v e-shope sa počíta raz. Rovnaký variant v oboch obchodoch sa započíta dvakrát. Skupiny vychádzajú zo značky v e-shope vrátane nadradeného produktu a evidovaných aliasov. Chýbajúca značka ostane v riadku **Bez značky** aj pri zhode s kartou. Zhodu s kartou a určenie dodávateľa vyhodnocujeme osobitne.
+
+V odpovedi `GET /api/suppliers/readiness` sú pôvodné počty `unassigned` súčtom položiek v `unassigned_brands` pre príslušný obchod. Každý riadok obsahuje názov a pre každý obchod počet výskytov a z nich počet s kartou. Chýbajúci podklad má hodnotu `null`. CSV obsahuje všetky skupiny aj pri vyhľadávaní, prázdnu značku pri neznámom výrobcovi a voľný stĺpec na doplnenie dodávateľa. Zobrazenie ani export nezapisujú priradenia.
+
 V časti **Dodávatelia → Pripravenosť** (`/suppliers/readiness`) je jeden riadok na dodávateľa tovaru zo [spoločného zoznamu](invoice-archive.md#annual-supplier-check). Hľadanie zahŕňa značky a aliasy. Rozbalením zobrazíte zdroje, dátumy a riadky značiek vrátane tých, ktoré ešte nemajú karty. Nápoveda pri stĺpcoch vysvetľuje počítanie. Zvýraznený počet otvorí položky na kontrolu po 50.
 
 - **Produktový feed a B2B** rozlišujú nastavenie prístupu od načítaného katalógu. Prístup sa pri otvorení netestuje. **Dostupnosť** označuje samostatný feed, B2B alebo údaje z produktového feedu. Zdroj vychádza z nastavení a spracovaných údajov o dostupnosti vrátane nulového množstva. V detaile je aj posledná úspešná aktualizácia dostupností, ak je známa.

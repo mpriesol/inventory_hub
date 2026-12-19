@@ -71,9 +71,43 @@ class SupplierShopCoverageTests(unittest.IsolatedAsyncioTestCase):
             await db.flush()
             data, unknown = await shop_coverage(db, {"receipt-test"}, detail=detail)
             self.assertEqual(unknown["xtrek"], 2)
+            self.assertEqual(detail.unassigned_brands(), [
+                dict(name=name, xtrek=dict(total=1, linked=0), biketrek=None) for name in ("", "Other")])
             self.assertEqual(data["receipt-test"]["xtrek"]["total"], 2)
             group = detail.gaps["receipt-test", "Peak Sports", "xtrek"]
             self.assertCountEqual([item[0] for item in group], ["NO-BRAND", "ALIAS"])
+            self.assertEqual(len((await db.scalars(select(ProductSupplySource))).all()), 2)
+
+    async def test_unassigned_counts_each_shop_leaf_once_even_when_a_card_exists(self):
+        upgates_sync._cache_save("biketrek", [
+            {"code": "FAMILY", "product_id": 41, "manufacturer": "Peak", "variants": [
+                {"code": "LEAF", "variant_id": 42}, {"code": "LEAF2", "variant_id": 43}]},
+            {"code": "BIKE-OTHER", "product_id": 44, "manufacturer": "Beta",
+             "metas": [{"key": "supplier_name", "value": "Unknown label"}]},
+        ])
+        raw = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n"
+               "FAMILY;;1;1;Parent;Peak Sports;\n"
+               "LEAF;1;2;0;Hidden;;\n"
+               "ORPHAN;;3;1;No manufacturer;;\n"
+               "RECEIPT-A;;4;1;Assigned;Registered;\n").encode()
+        async with self.sessions.begin() as db:
+            db.add(AtomerAvailabilityAdminSource(id=1, complete=True, content=raw, source_sha256="b" * 64))
+            db.add(Product(sku="LEAF", name="Test leaf", brand="Peak Sports"))
+            db.add(Product(sku="ORPHAN", name="Unbranded in shop", brand="Card only"))
+            await db.flush()
+            detail = Breakdown()
+            detail.brands["peak"] = "Peak Sports"
+            data, unknown = await shop_coverage(db, {"receipt-test"}, detail=detail)
+            self.assertEqual(unknown, {"biketrek": 3, "xtrek": 2})
+            self.assertEqual(data["receipt-test"]["xtrek"]["total"], 1)
+            rows = detail.unassigned_brands()
+            self.assertEqual(rows, [
+                dict(name="Peak Sports", xtrek=dict(total=1, linked=1), biketrek=dict(total=2, linked=1)),
+                dict(name="", xtrek=dict(total=1, linked=1), biketrek=dict(total=0, linked=0)),
+                dict(name="Beta", xtrek=dict(total=0, linked=0), biketrek=dict(total=1, linked=0)),
+            ])
+            for shop in unknown:
+                self.assertEqual(sum(r[shop]["total"] for r in rows), unknown[shop])
             self.assertEqual(len((await db.scalars(select(ProductSupplySource))).all()), 2)
 
     async def test_partial_bike_snapshot_and_hidden_atomer_variant_with_inactive_card(self):

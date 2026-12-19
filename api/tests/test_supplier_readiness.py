@@ -299,6 +299,8 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         self.assertEqual((shop["total"], shop["linked"], shop["missing"]), (3, 1, 2))
         self.assertEqual(shop["source"], "atomer_combined")
         self.assertEqual(result["unassigned"]["xtrek"], 1)
+        self.assertEqual(result["unassigned_brands"], [
+            dict(name="Shared", xtrek=dict(total=1, linked=0), biketrek=None)])
         self.assertEqual((await self.client.get(url + "&cached=true")).json(), result)
         self.assertIsNone((await self.client.get("/suppliers/readiness?year=2024&cached=true")).json())
         path = "/suppliers/readiness/gaps"

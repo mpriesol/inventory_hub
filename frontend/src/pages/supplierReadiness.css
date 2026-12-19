@@ -101,6 +101,9 @@
 .sr-configured { color: var(--color-text-secondary); }
 .sr-brand, .sr-brand:hover { cursor: auto; background-color: var(--color-bg-tertiary); font-size: 13px; }
 .sr-brand th { color: var(--color-text-secondary); }
+.sr-scroll.sr-unassigned .sr-row th { white-space: normal; overflow-wrap: anywhere; max-width: 24rem; }
+.sr-scroll.sr-unassigned .sr-row:nth-child(even) { background: var(--color-bg-secondary); }
+.sr-scroll.sr-unassigned .sr-row:hover { background: var(--color-bg-hover); }
 .sr-brand + .sr-row:not(.sr-brand) > * { border-top: 2px solid var(--color-border-strong); }
 @media (min-width: 801px) {
   .sr-mobile-help { display: none; }
