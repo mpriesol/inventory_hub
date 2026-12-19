@@ -139,9 +139,18 @@ def product_evidence(doc, url):
         if leaf != match[1]:
             forms = nodes(detail, "product-detail-buy-form")
             thumbs = nodes(detail, "js-product-variant-thumb")
-            if (len(forms) != 1 or forms[0].tag != "form" or len(thumbs) != 1 or
-                    any(node.get("data-product-variant-id") != leaf for node in (*forms, *thumbs))):
+            if (len(forms) != 1 or len(thumbs) != 1
+                    or thumbs[0].get("data-product-variant-id") != leaf):
                 raise ValueError("Ambiguous ARIGA sellable variant")
+            form = forms[0]
+            if form.tag != "form" or form.get("data-product-variant-id") != leaf:
+                # Unavailable single colours have an empty placeholder instead
+                # of a buy form. Price and thumbnail still identify the leaf.
+                status = nodes(prices[0], "product-detail-availability")
+                if (form.tag != "div" or len(form) or text(form) or "data-product-variant-id" in form.attrib
+                        or "is-active" not in form.get("class", "").split()
+                        or detail.xpath(".//form") or len(status) != 1 or text(status[0]) != "Nedostupné"):
+                    raise ValueError("Ambiguous ARIGA sellable variant")
         codes = {leaf: fields.get("Kód zboží", "")}
         axis = None
     if len(prices) != len(codes) or {p.get("data-product-variant-id") for p in prices} != set(codes):

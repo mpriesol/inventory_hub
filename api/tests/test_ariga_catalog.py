@@ -139,6 +139,23 @@ class ArigaParserTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.parse(html=changed)
 
+    def test_unavailable_leaf_requires_two_identical_ids_and_an_empty_placeholder(self):
+        source = page(stock="Nedostupné").replace('data-product-variant-id="100"', 'data-product-variant-id="104"')
+        placeholder = '<div class="product-detail-buy-form is-active"></div>'
+        source = source.replace('<form name="addtobasket"><input name="quan" value="999"></form>', placeholder)
+        p, raw = self.parse(html=source)[0]
+        self.assertIn('page_id="100" variant_id="104"', raw["xml"])
+        self.assertEqual(p.code, 'SUP-A')
+        self.assertIsNone(p.supplier_available)
+        self.assertIsNone(p.supplier_stock)
+        for bad in (source.replace('Nedostupné','Skladem'), source.replace('Nedostupné','Na dotaz'),
+                    source.replace('id="104"','id="101"',1), source.replace(placeholder,''),
+                    source.replace(placeholder, placeholder + '<form></form>'),
+                    source.replace(placeholder, placeholder.replace('></div>', '><input></div>')),
+                    source.replace(placeholder, placeholder.replace('is-active"', 'is-active" data-product-variant-id="101"'))):
+            with self.assertRaises(ValueError):
+                self.parse(html=bad)
+
     def test_shop_price_payload_respects_both_vat_modes(self):
         from inventory_hub.catalog_types import ShopImportOptions
         from inventory_hub.services.catalog_import import _prices
