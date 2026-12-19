@@ -235,7 +235,7 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop):
             conflict = True
         suppliers = sources.get(resolved.product_id)
         if not suppliers:
-            candidates = {detail.names.get(brand_key(key)) for key in labels}
+            candidates = {detail.shop_supplier(key, label) for key in labels}
             if label in detail.owners:
                 candidates.add(detail.owners[label])
             if card_brand in detail.owners:

@@ -120,6 +120,8 @@ function CardReview({query, references}: {query: GapQuery; references?: string})
   const source = { snapshot: query.snapshot, supplier: query.supplier, source: query.source, brand: query.brand,
     variant_evidence: references || undefined };
   const existing = query.source === 'feed';
+  const bike = query.source === 'biketrek';
+  const hasAliases = !existing && review?.items.some(row => !!row.hub_sku);
   async function preview(next: number) {
     setBusy(true); setError(false);
     try {
@@ -135,7 +137,7 @@ function CardReview({query, references}: {query: GapQuery; references?: string})
   }
   useEffect(() => { void preview(0); }, []);
   return <>
-    <p>{t(existing ? 'readiness.verifyLink' : query.supplier === 'vertone' ? 'readiness.verifyOffer'
+    <p>{t(bike ? 'readiness.verifyBike' : existing ? 'readiness.verifyLink' : query.supplier === 'vertone' ? 'readiness.verifyOffer'
       : query.supplier === 'tilak' ? 'readiness.verifyTilak' : query.supplier === 'vavrys' ? 'readiness.verifyPrimus' : 'readiness.verifyNew')}</p>
     {busy && <p role="status">{t('common.loading')}</p>}
     {error && <p role="alert">{t(review ? 'readiness.checkResult' : 'readiness.expired')}</p>}
@@ -146,6 +148,7 @@ function CardReview({query, references}: {query: GapQuery; references?: string})
         <button type="button" disabled={busy || offset + review.checked >= review.total} onClick={() => preview(offset + 50)}>→</button>
         <span>{t('readiness.eligible', {count:review.items.length})}</span>
       </div>
+      {hasAliases && <p>{t('readiness.aliasHelp')}</p>}
       {!!review.excluded?.length && <details key={offset} open={!review.items.length}>
         <summary>{t('readiness.excludedCount', { count: review.excluded.length })}</summary>
         <div className="sr-gap-list">{review.excluded.map((row, index) =>
@@ -161,12 +164,12 @@ function CardReview({query, references}: {query: GapQuery; references?: string})
             <input type="checkbox" aria-label={row.code} disabled={busy || error} checked={selected.includes(row.code)}
               onChange={event => setSelected(event.target.checked ? [...selected,row.code] : selected.filter(c => c !== row.code))}/>
             <div><strong>{row.code}</strong> {row.name}<small>{row.brand} · EAN {row.ean || '—'}
-              {references && row.native_id && <> · xTrek ID {row.native_id}</>}</small></div>
-            <span>{existing ? <><b>{row.hub_sku}</b><small>{row.hub_name}</small></> :
-              <>{row.bike_parent ? <>BIKETREK · {row.bike_parent}</> : row.parent}<small>{row.offer_name}</small></>}</span>
+              {references && row.native_id && <> · {bike ? 'BIKETREK' : 'xTrek'} ID {row.native_id}</>}</small></div>
+            <span>{row.hub_sku ? <><b>{existing ? '' : '→ '}{row.hub_sku}</b><small>{row.hub_name || row.offer_name}</small></> :
+              <>{row.bike_code || row.bike_parent ? <>BIKETREK · {row.bike_code || row.bike_parent}</> : row.parent}<small>{row.offer_name}</small></>}</span>
           </div>)}</div>
         <Button type="button" disabled={busy || error || !selected.length} onClick={confirm}>
-          {t(existing ? 'readiness.saveLinks' : 'readiness.saveCards')} ({selected.length})
+          {t(existing ? 'readiness.saveLinks' : hasAliases ? 'readiness.saveSelection' : 'readiness.saveCards')} ({selected.length})
         </Button>
       </>}
     </>}
@@ -177,6 +180,7 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   const { t } = useTranslation();
   const [offset, setOffset] = useState(0);
   const [reviewing, setReviewing] = useState(false);
+  const bike = query.source === 'biketrek';
   const [references, setReferences] = useState('');
   const [reading, setReading] = useState(false);
   const [badFile, setBadFile] = useState(false);
@@ -187,7 +191,7 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
     try {
       if (!file.size || file.size > 96000) throw Error();
       const value = (await file.text()).trimEnd();
-      if (!value || value.split(/\r?\n/).some(line => !/^TI-[A-Z0-9-]+\t[1-9]\d*\t[^\t]+\t[^\t]+\t[^\t]+$/.test(line))) throw Error();
+      if (!value || value.split(/\r?\n/).some(line => !/^(?:TI-[A-Z0-9-]+|[1-9]\d*)\t[1-9]\d*\t[^\t]+\t[^\t]+\t[^\t]+$/.test(line))) throw Error();
       setReferences(value);
     } catch { setBadFile(true); } finally { setReading(false); }
   }
@@ -196,6 +200,7 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   const canReview = (!hubUser() || hubUser()?.role === 'admin') && (
     ((['total-outdoor','vertone'].includes(query.supplier) || (query.supplier === 'vavrys' && query.brand === 'Primus')
       || (query.supplier === 'tilak' && query.brand === 'Tilak')) && query.source === 'xtrek' && !!query.brand && page?.items.some(item => item.reason === 'unresolved')) ||
+    (bike && query.supplier === 'tilak' && query.brand === 'Tilak' && page?.items.some(i => i.reason === 'unresolved')) ||
     (query.supplier === 'vertone' && query.source === 'feed' && !query.brand && !!query.preview?.candidate));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -211,13 +216,13 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
       {reviewing ? <CardReview query={query} references={references}/> : failed ? <p role="alert">{t('readiness.expired')}</p> : !page ? <p>{t('common.loading')}</p> : <>
         <Preview data={query.preview}/>
         {canReview && query.supplier === 'tilak' && <div>
-          <label>{t('readiness.variantFile')} <input type="file" accept=".tsv,.txt" disabled={reading}
+          <label>{t(bike ? 'readiness.bikeFile' : 'readiness.variantFile')} <input type="file" accept=".tsv,.txt" disabled={reading}
             onChange={event => void loadReferences(event.currentTarget.files?.[0])}/></label>
           {badFile && <p role="alert">{t('readiness.invalidFile')}</p>}
           {references && <p role="status">{t('readiness.variantRows', { count: references.split('\n').length })}</p>}
         </div>}
-        {canReview && <Button type="button" disabled={reading || badFile} variant="secondary" onClick={() => setReviewing(true)}>
-          {t(query.source === 'feed' ? 'readiness.previewLinks' : 'readiness.previewCards')}
+        {canReview && <Button type="button" disabled={reading || badFile || (bike && !references)} variant="secondary" onClick={() => setReviewing(true)}>
+          {t(bike ? 'readiness.previewBike' : query.source === 'feed' ? 'readiness.previewLinks' : 'readiness.previewCards')}
         </Button>}
         <p>{t(query.preview ? 'readiness.proposalHelp' : 'readiness.gapHelp')}</p>
         <div className="sr-gap-list">{page.items.map((item, index) =>

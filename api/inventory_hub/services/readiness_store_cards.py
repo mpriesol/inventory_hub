@@ -3,10 +3,12 @@ import asyncio
 from collections import Counter, defaultdict
 import re
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 
 from inventory_hub.db_models import Product, Shop
-from inventory_hub.services import supplier_shop_coverage as shops
+from inventory_hub.db_models_ext import ShopProduct
+from inventory_hub.services import product_links, supplier_shop_coverage as shops
+from inventory_hub.services.canonical_products import aliases_for
 from inventory_hub.services.atomer_card_evidence import Evidence
 from inventory_hub.services.atomer_source_state import _admin_refs
 from inventory_hub.services.identifiers import ProductIdentifierService as Identifiers
@@ -24,7 +26,7 @@ def _references(data):
     result, native = {}, set()
     for line in data.splitlines():
         sku, ident, model, colour, size = line.split('\t')
-        if (not TILAK_SKU.fullmatch(sku) or not re.fullmatch(r'[1-9][0-9]{0,17}', ident)
+        if (not (TILAK_SKU.fullmatch(sku) or sku == ident) or not re.fullmatch(r'[1-9][0-9]{0,17}', ident)
                 or sku in result or ident in native or not all(0 < len(v) <= 100 and v.strip() == v
                     and v.isprintable() for v in (model, colour, size))):
             raise ValueError('Invalid variant reference')
@@ -41,7 +43,20 @@ def _words(title, brand):
         value = re.sub(r'\b3xl\b', 'xxxl', value)
         value = re.sub(r'\bsvalbard windstopper\b', 'svalbard ws', value)
         value = re.sub(r'\bt shirt\b', 'tshirt', value)
+        value = re.sub(r'\bodin (xs|s|m|l|xl|xxl|xxxl) natur$', r'odin \1 nature', value)
     return tuple(sorted(value.split()))
+
+
+def _variant_title(title):
+    """The Upgates subtitle is marketing copy. Only use this key to block a possible duplicate."""
+    model, sep, axes = title.partition(' · ')
+    model = re.split(r' [–—] ', model, maxsplit=1)[0]
+    return (model + ' ' + axes).strip() if sep else title
+
+
+def _variant_key(title):
+    # A spelling difference on the source cannot by itself authorize a new identity.
+    return _words(re.sub(r'\bvailant\b', 'valiant', _variant_title(title), flags=re.I), 'Tilak')
 
 
 def _tilak(sku, name, bike, reference):
@@ -53,7 +68,7 @@ def _tilak(sku, name, bike, reference):
         _, model, colour, size = reference
         suffix = normalized(size, '').upper().replace('3XL', 'XXXL').replace(' ', '-')
         if (not SIZE.fullmatch(suffix) or not sku.endswith('-' + suffix)
-                or _words(name, 'Tilak') != _words(f'{model} {colour} {size}', 'Tilak')):
+                or _words(name, 'Tilak') != _words(f'{model} {size} {colour}', 'Tilak')):
             return False
     elif not bike or not SIZE.fullmatch(sku.split('-')[-1]):
         return False
@@ -71,11 +86,73 @@ def _tilak(sku, name, bike, reference):
             and (not axes or set(_words(axes, 'Tilak')) <= local))
 
 
+def _tilak_remote(row, ref):
+    """Match the actual family model and both variant axes. Keep colour order and length."""
+    item, _, _, conflict, title = row
+    if (conflict or not ref or not item.is_variant or not item.parent_code or not item.external_id
+            or not item.external_product_id or any(item.barcodes)):
+        return False
+    _, model, colour, size = ref
+    name, sep, axes = title.partition(' · ')
+    label = re.split(r' [–—] ', name, maxsplit=1)[0]
+    return (bool(sep) and normalized(label, 'Tilak') == normalized(model, '')
+            and normalized(axes, '') in (normalized(colour + ' ' + size, ''), normalized(size + ' ' + colour, ''))
+            and SIZE.fullmatch(normalized(size, '').upper().replace('3XL', 'XXXL').replace(' ', '-')) is not None)
+
+
+def _other_code(sku, name, shop, ref, choices, bt, xt, blocked, parents, quarantine):
+    if (not ref or bt[sku.casefold()] or any(shop.barcodes) or len(choices) != 1
+            or not name.startswith('Tilak | ')):
+        return None
+    other = next(iter(choices))
+    if other in blocked or other in parents or other in quarantine or xt[other] or len(bt[other]) != 1:
+        return None
+    remote = bt[other][0]
+    target = remote[0]
+    native, model, colour, size = ref
+    # A numerical xTrek SKU alone can never create a new Tilak card.
+    if (not _tilak_remote(remote, ref) or shop.parent_code != target.parent_code
+            or not re.fullmatch(r'T-[A-Za-z0-9]+-[0-9]+-[A-Za-z0-9-]+', target.code)
+            or not target.code.casefold().endswith('-' + normalized(size, '').replace(' ', '-'))
+            or _variant_key(name) != _variant_key(f'{model} {colour} {size}')
+            or _variant_key(name) != _variant_key(remote[4])
+            or not (sku == native and sku.isdigit() or TILAK_SKU.fullmatch(sku)
+                    and _variant_key(name) == _words(sku[3:], ''))):
+        return None
+    return dict(hub_sku=target.code, bike_parent=target.parent_code, bike_product_id=target.external_product_id,
+                bike_variant_id=target.external_id, offer_name=remote[4], colour=colour, size=size)
+
+
+def _primus_pair(sku, name, ean, parent, bt, xt, blocked, parents, quarantine, proof, claimed):
+    """One exact EAN per shop, plus an observed PR- code and the same family. No generated SKU."""
+    key = ('PR-' + sku).casefold()
+    if (key in parents or key in blocked or key in quarantine or proof.codes[key]
+            or xt[key] or len(bt[key]) != 1):
+        return None
+    remote, _, _, conflict, title = bt[key][0]
+    if (conflict or remote.code != 'PR-' + sku or tuple(filter(None, remote.barcodes)) != (ean,)
+            or not remote.external_id or not remote.external_product_id
+            or (remote.is_variant, remote.external_id) in claimed
+            or bool(parent) != remote.is_variant or parent and remote.parent_code != 'PR-' + parent
+            or (remote.parent_code or '').casefold() in quarantine):
+        return None
+    model, _, axes = title.partition(' · ')
+    model = re.split(r' [–—] ', model, maxsplit=1)[0]
+    local = normalized(name, 'Primus')
+    if (model and not local.startswith(normalized(model, 'Primus') + ' ')
+            and local != normalized(model, 'Primus') or axes and not local.endswith(normalized(axes, ''))):
+        return None
+    return dict(bike_code=remote.code, bike_parent=remote.parent_code, bike_product_id=remote.external_product_id,
+                bike_variant_id=remote.external_id if remote.is_variant else None, offer_name=title)
+
+
 def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed, references, excluded):
     proof = Evidence(content)
     refs = _admin_refs(proof.admin)
     brand = BRANDS[supplier]
     codes = {sku.casefold() for sku, *_ in page}
+    if supplier == 'vavrys':
+        codes.update({'pr-' + key for key in codes})
     parents, blocked, owners = set(proof.parents), set(), Counter()
     xt, bt = defaultdict(list), defaultdict(list)
     names = defaultdict(set)
@@ -88,10 +165,12 @@ def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed,
                 parents.add(item.parent_code.casefold())
             if title and detail.brand(maker) == brand:
                 names[_words(title, brand)].add(key)
-            if key in codes:
+                if supplier == 'tilak':
+                    names[_variant_key(title)].add(key)
+            if key in codes or supplier == 'tilak' and (item.code.startswith('T-') or detail.brand(maker) == brand):
                 index[key].append(row)
                 if (conflict or detail.brand(maker) != brand
-                        or any(detail.names.get(brand_key(s)) != supplier for s in labels)):
+                        or any(detail.shop_supplier(s, brand) != supplier for s in labels)):
                     blocked.add(key)
     quarantine = {v.casefold() for v in proof.admin.quarantined_identifiers | proof.admin.quarantined_parents}
     result = []
@@ -109,10 +188,18 @@ def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed,
         if _words(name, brand) in taken_names:
             excluded[sku] = 'hubTitle'
             continue
-        if names[_words(name, brand)] != {key}:
-            excluded[sku] = 'shopTitle'
-            continue
         shop, _, _, _, title = xt[key][0]
+        other_code = None
+        same_title = names[_words(name, brand)] - {key}
+        if supplier == 'vavrys' and bt['pr-' + key]:
+            same_title.discard('pr-' + key)
+        if same_title or supplier == 'tilak' and names[_variant_key(name)] != {key}:
+            if supplier == 'tilak':
+                other_code = _other_code(sku, name, shop, references.get(sku), names[_variant_key(name)] - {key},
+                                         bt, xt, blocked, parents, quarantine)
+            if not other_code:
+                excluded[sku] = 'shopTitle'
+                continue
         if (shop.code != sku or title != name or tuple(filter(None, shop.barcodes)) != ((ean,) if ean else ())
                 or (shop.parent_code or '').casefold() in quarantine):
             excluded[sku] = 'changed'
@@ -146,29 +233,35 @@ def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed,
             if bt[key]:
                 excluded[sku] = 'bikeCode'
                 continue
-            if owners[gtin] != 1:
-                excluded[sku] = 'shopEan'
-                continue
+            if owners[gtin] != 1 or bt['pr-' + key]:
+                pair = _primus_pair(sku, name, ean, parent, bt, xt, blocked, parents, quarantine, proof, claimed)
+                if owners[gtin] != 2 or not pair:
+                    excluded[sku] = 'shopEan'
+                    continue
+                item.update(pair)
             if proof.owners[gtin] != int(bool(old)):
                 excluded[sku] = 'adminEan'
                 continue
         else:
             ref = references.get(sku)
-            if (ean or not _tilak(sku, name, bt[key], ref) or references and not ref):
+            if (ean or not other_code and not _tilak(sku, name, bt[key], ref) or references and not ref):
                 excluded[sku] = 'tilak' if TILAK_SKU.fullmatch(sku) else 'tilakCode'
                 continue
             if ref:
                 native = ref[0]
                 if (old and old['internal_id'] != native or proof.ids[native] != int(bool(old))
-                        or native in proof.admin.quarantined or native in quarantine or proof.codes[native]):
+                        or native in proof.admin.quarantined or native in quarantine
+                        or proof.codes[native] and not (other_code and sku == native and old)):
                     excluded[sku] = 'native'
                     continue
                 item['native_id'] = native
+            if other_code:
+                item.update(other_code)
             if not bt[key]:
                 result.append(item)
                 continue
             remote = bt[key][0][0]
-            if remote.external_id in claimed:
+            if (True, remote.external_id) in claimed:
                 excluded[sku] = 'bikeId'
                 continue
             item.update(bike_variant_id=remote.external_id, bike_product_id=remote.external_product_id,
@@ -177,7 +270,70 @@ def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed,
     return result
 
 
-async def store_cards(db, source, page, supplier, detail, evidence):
+async def _owner(db, item, shop_id):
+    """Only add a previously unused code to an existing, exactly mapped BIKE variant."""
+    cards = (await db.execute(select(Product, ShopProduct).join(ShopProduct, ShopProduct.product_id == Product.id)
+        .where(ShopProduct.shop_id == shop_id, ShopProduct.external_variant_id == item['bike_variant_id'],
+               ShopProduct.retired_at.is_(None)))).all()
+    if len(cards) != 1:
+        return None
+    card, remote = cards[0]
+    if (not card.is_active or card.item_type != 'stock' or card.stock_unit != 'pcs' or card.brand != 'Tilak'
+            or card.sku != item['hub_sku'] or remote.external_code != card.sku or remote.shared_stock
+            or remote.parent_code != item['bike_parent'] or remote.external_product_id != item['bike_product_id']
+            or not remote.is_variant or remote.push_pending or remote.sale_to_stock_factor != 1
+            or await aliases_for(db, [card.id])):
+        return None
+    facts = (await product_links._facts(db, [card.id]))[card.id]
+    if facts['eans'] or facts['manual_eans']:
+        return None
+    expected = product_links.axes([dict(name='Veľkosť', value=item['size']), dict(name='Farba', value=item['colour'])])
+    try:
+        actual = product_links.axes(facts['attributes'])
+    except product_links.LinkError:
+        return None
+    if any(normalized(expected.get(k, ''), '') != normalized(v, '') for k, v in actual.items()):
+        return None
+    return card.id
+
+
+def _bike_only(content, page, detail, trek, bike, taken_names, claimed, references, excluded):
+    """Review a BIKETREK-only variant against a dated, independently checked variant export."""
+    admin = Evidence(content)
+    taken = admin.parents | {s.casefold() for s in admin.admin.quarantined_identifiers}
+    titles, codes = defaultdict(set), defaultdict(list)
+    for data in (trek, bike):
+        for row in data[2]:
+            record, brand, _, _, label = row
+            codes[record.code.casefold()].append(row)
+            if record.parent_code and record.parent_code != record.code:
+                taken.add(record.parent_code.casefold())
+            if label and detail.brand(brand) == 'Tilak':
+                titles[_variant_key(label)].add(record.code.casefold())
+    items = []
+    for sku, title, ean, _ in page:
+        key, ref = sku.casefold(), references.get(sku)
+        if not ref or ean or not TILAK_SKU.fullmatch(sku) or key in taken or admin.codes[key] or len(codes[key]) != 1:
+            excluded[sku] = 'bikeProof'
+            continue
+        row = codes[key][0]
+        record, maker, labels, _, name = row
+        ident, model, colour, size = ref
+        display = f'Tilak | {model} {size} {colour}'
+        if (detail.brand(maker) != 'Tilak' or any(detail.names.get(brand_key(s)) != 'tilak' for s in labels)
+                or record.code != sku or not _tilak_remote(row, ref) or record.external_id != ident
+                or name.partition(' · ')[0] != title or not goods(display) or (True, record.external_id) in claimed
+                or _words(display, 'Tilak') != _words(sku[3:], '') or not sku.endswith('-' + size.upper())
+                or _words(display, 'Tilak') in taken_names or titles[_variant_key(display)] != {key}):
+            excluded[sku] = 'bikeProof'
+            continue
+        items.append(dict(code=sku, name=display, ean='', brand='Tilak', native_id=ident, offer_name=name,
+                          bike_parent=record.parent_code, bike_product_id=record.external_product_id,
+                          bike_variant_id=ident))
+    return items
+
+
+async def store_cards(db, source, page, supplier, detail, evidence, *, bike_only=False):
     references = _references(evidence)
     shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'biketrek', Shop.is_active))
     if not shop_id:
@@ -186,13 +342,26 @@ async def store_cards(db, source, page, supplier, detail, evidence):
     trek = await shops._xtrek(db)
     if not bike or not trek or trek[0] not in ('atomer_admin', 'atomer_combined'):
         raise ValueError('Incomplete shop evidence')
-    claimed = {str(v) for v in await db.scalars(text("""
-        SELECT external_variant_id FROM shop_products WHERE shop_id=:sid AND external_variant_id IS NOT NULL
-    """), {'sid': shop_id})}
+    claimed = {(variant, str(ident)) for variant, ident in await db.execute(
+        select(ShopProduct.is_variant, ShopProduct.native_id).where(
+            ShopProduct.shop_id == shop_id, ShopProduct.native_id.is_not(None)))}
     brand = BRANDS[supplier]
     existing = await db.execute(select(Product.brand, Product.name))
     names = {_words(title, brand) for maker, title in existing if not maker or detail.brand(maker) == brand}
     excluded = {}
-    items = await asyncio.to_thread(_verified, source.content, page, supplier, detail, trek, bike, names, claimed,
-                                    references, excluded)
-    return items, dict(admin=source.source_sha256, xtrek=trek[:2], biketrek=bike[:2]), excluded
+    if bike_only:
+        items = await asyncio.to_thread(_bike_only, source.content, page, detail, trek, bike, names, claimed,
+                                        references, excluded)
+    else:
+        items = await asyncio.to_thread(_verified, source.content, page, supplier, detail, trek, bike, names, claimed,
+                                        references, excluded)
+    available = []
+    for item in items:
+        if 'hub_sku' in item:
+            owner = await _owner(db, item, shop_id)
+            if not owner:
+                excluded[item['code']] = 'bikeOwner'
+                continue
+            item['product_id'] = owner
+        available.append(item)
+    return available, dict(admin=source.source_sha256, xtrek=trek[:2], biketrek=bike[:2]), excluded

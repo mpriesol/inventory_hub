@@ -8,12 +8,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 
-from inventory_hub.db_models import Supplier, SupplierProduct
+from inventory_hub.db_models import IdentifierType, Product, Supplier, SupplierProduct
 from inventory_hub.db_models_ext import SyncLog
 from inventory_hub.services import catalog, catalog_hub_identity, supplier_links
 from inventory_hub.services.atomer_card_evidence import Evidence, complete_export, unclaimed
 from inventory_hub.services.atomer_source_cards import insert_source_card
-from inventory_hub.services.new_card_tracking import new_card_zero_configured
+from inventory_hub.services.identifiers import ProductIdentifierService
+from inventory_hub.services.new_card_tracking import add_new_cards, new_card_zero_configured
 from inventory_hub.services.readiness_store_cards import BRANDS, store_cards
 from inventory_hub.services.product_candidates import _load_cards
 from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, barcode_keys
@@ -27,7 +28,7 @@ class Review(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     snapshot: str = Field(pattern=r'^[a-f0-9]{32}$')
     supplier: Literal['vertone', 'total-outdoor', 'vavrys', 'tilak']
-    source: Literal['xtrek', 'feed']
+    source: Literal['xtrek', 'biketrek', 'feed']
     brand: str | None = Field(default=None, min_length=1, max_length=255)
     offset: int = Field(default=0, ge=0, multiple_of=50)
     variant_evidence: str = Field(default='', max_length=96000)
@@ -116,7 +117,7 @@ async def prepare(db, entry, payload, list_codes, actor):
     supplier = payload.supplier
     scope = payload.model_dump(exclude={'preview_hash', 'confirmed', 'codes', 'variant_evidence'})
     if payload.variant_evidence:
-        require(supplier == 'tilak' and payload.source == 'xtrek' and payload.brand == 'Tilak')
+        require(supplier == 'tilak' and payload.source in ('xtrek', 'biketrek') and payload.brand == 'Tilak')
         scope['references'] = hashlib.sha256(payload.variant_evidence.encode()).hexdigest()
     if payload.confirmed:
         await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': IDENTITY_WRITE_LOCK})
@@ -126,12 +127,14 @@ async def prepare(db, entry, payload, list_codes, actor):
             require(previous.metadata_['scope'] == scope and previous.metadata_['codes'] == payload.codes)
             return dict(saved=previous.items_success, skipped=previous.items_skipped, replayed=True)
     require(entry is not None)
-    xtrek = payload.source == 'xtrek'
-    require((xtrek and payload.brand) or (not xtrek and supplier == 'vertone' and not payload.brand))
+    bike_only = payload.source == 'biketrek'
+    shop = payload.source in ('xtrek', 'biketrek')
+    require(not bike_only or payload.variant_evidence)
+    require((shop and payload.brand) or (not shop and supplier == 'vertone' and not payload.brand))
     rows = [item for (code, brand, source), items in entry[1].items()
             if code == supplier and (not payload.brand or payload.brand == brand)
             and source == payload.source for item in items
-            if isinstance(item, tuple) and item[3] == ('unresolved' if xtrek else 'candidate')]
+            if isinstance(item, tuple) and item[3] == ('unresolved' if shop else 'candidate')]
     page = rows[payload.offset:payload.offset + 50]
     require(page)
     configs = await asyncio.to_thread(lambda: connections(list_codes()))
@@ -141,7 +144,7 @@ async def prepare(db, entry, payload, list_codes, actor):
     await detail.register(db, set(configs), configs.values())
     origin = None
     excluded = {}
-    if xtrek:
+    if shop:
         if supplier == 'total-outdoor' or supplier in BRANDS:
             require(detail.owners.get(payload.brand) == supplier)
         else:
@@ -150,17 +153,21 @@ async def prepare(db, entry, payload, list_codes, actor):
         require(source)
         if supplier in BRANDS:
             require(payload.brand == BRANDS[supplier] and not new_card_zero_configured())
-            items, origin, excluded = await store_cards(db, source, page, supplier, detail, payload.variant_evidence)
+            items, origin, excluded = await store_cards(
+                db, source, page, supplier, detail, payload.variant_evidence, bike_only=bike_only)
         else:
             origin = source.source_sha256
             items = await asyncio.to_thread(_variants, source.content, page, payload.brand, detail)
         if supplier == 'vertone':
             items = await _verified_leaves(db, items, detail)
-        if items and not await unclaimed(db, [(item['code'], item['ean']) for item in items]):
+        def keys(row):
+            return [(row[key], row['ean']) for key in ('code', 'bike_code') if row.get(key)]
+
+        if items and not await unclaimed(db, [key for item in items for key in keys(item)]):
             require(supplier in BRANDS)
             available = []
             for item in items:
-                if await unclaimed(db, [(item['code'], item['ean'])]):
+                if await unclaimed(db, keys(item)):
                     available.append(item)
                 else:
                     excluded[item['code']] = 'occupied'
@@ -175,15 +182,28 @@ async def prepare(db, entry, payload, list_codes, actor):
         return result
     chosen = [item for item in items if item['code'] in payload.codes]
     require(payload.preview_hash == digest and len(chosen) == len(set(payload.codes)) == len(payload.codes) > 0)
-    if xtrek:
+    if shop:
         results = []
         for item in chosen:
-            card = await insert_source_card(db, item['code'], item['name'], item['brand'], item['ean'])
+            if supplier == 'tilak' and 'hub_sku' in item:
+                await ProductIdentifierService(db).add_identifier(
+                    item['product_id'], item['code'], IdentifierType.internal_sku, notes='xTrek · Tilak')
+                results.append({k: item[k] for k in ('product_id', 'native_id', 'code', 'hub_sku',
+                                                       'bike_product_id', 'bike_variant_id', 'bike_parent')})
+                continue
+            if bike_only:
+                card = Product(sku=item['code'], name=item['name'], brand=item['brand'], created_from_source='upgates')
+                await add_new_cards(db, [card])
+            else:
+                card = await insert_source_card(db, item['code'], item['name'], item['brand'], item['ean'])
+            if supplier == 'vavrys' and item.get('bike_code'):
+                await ProductIdentifierService(db).add_identifier(
+                    card.id, item['bike_code'], IdentifierType.internal_sku, notes='BIKETREK · Primus')
             if supplier == 'vertone':
                 await supplier_links.bind_explicit_supplier_source(db, card.id, item['supplier_id'], item['code'],
                     barcodes=(item['ean'],), brand=item['brand'], actor=actor)
             results.append(dict(product_id=card.id, native_id=item['native_id'], sku=item['code'],
-                                **{k: item[k] for k in ('bike_product_id', 'bike_variant_id', 'bike_parent') if k in item}))
+                                **{k: item[k] for k in ('bike_code', 'bike_product_id', 'bike_variant_id', 'bike_parent') if k in item}))
     else:
         data = VerifiedSupplierLinksInput(confirmed=True, items=[
             dict(product_id=i['product_id'], supplier_sku=i['code'], hub_sku=i['hub_sku'], ean=i['ean']) for i in chosen])

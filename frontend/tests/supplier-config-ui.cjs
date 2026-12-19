@@ -87,6 +87,7 @@ global.fetch = async (path, init = {}) => {
       data.items[0].code = 'tilak';
       data.items[0].brands[0].name = 'Tilak';
       data.items[0].coverage.xtrek = {...unknown, total:1, missing:1, source:'atomer_combined'};
+      data.items[0].coverage.biketrek = {...unknown, total:9, missing:1, source:'upgates_cache'};
     }
   } else if (url.pathname.startsWith('/api/suppliers/readiness/cards/')) {
     const b = JSON.parse(init.body);
@@ -97,9 +98,10 @@ global.fetch = async (path, init = {}) => {
       data={items:[{code:'00052',name:'A',hub_sku:'B',hub_name:'Item',brand:'Acme',ean:'4000000000006'}],preview_hash:'abc',total:1,checked:1};
       if (b.supplier === 'tilak') {
         assert.equal(b.brand,'Tilak');
-        data.total = data.checked = 2;
+        data.total = data.checked = 3;
         data.excluded = [{code:'123456',reason:'tilakCode'}];
-        data.items = [{code:'TI-TEST-BLACK-L',name:'Tilak | Test L Black',brand:'Tilak',ean:'',bike_parent:'TI-TEST'}];
+        data.items = [{code:'TI-TEST-BLACK-L',name:'Tilak | Test L Black',brand:'Tilak',ean:'',bike_parent:'TI-TEST'},
+          {code:'123',name:'Tilak | Test S Black',brand:'Tilak',ean:'',hub_sku:'T-Test-111-S'}];
       }
     } else {
       assert.deepEqual(b.codes,['00052']); assert.equal(b.preview_hash,'abc'); assert(b.confirmed);
@@ -108,7 +110,7 @@ global.fetch = async (path, init = {}) => {
   } else if (url.pathname === '/api/suppliers/readiness/gaps') {
     const tilak = url.searchParams.get('supplier') === 'tilak';
     if (url.searchParams.get('supplier') !== 'vertone') assert.equal(url.searchParams.get('brand'), tilak ? 'Tilak' : 'North Peak');
-    assert.equal(url.searchParams.get('source'), tilak ? 'xtrek' : 'feed');
+    assert((tilak ? ['xtrek','biketrek'] : ['feed']).includes(url.searchParams.get('source')));
     if (tilak) {
       data = { total:1, items:[{code:'TI-TEST-BLACK-L', name:'Tilak | Test L Black', ean:'', reason:'unresolved'}] };
     } else if (url.searchParams.get('offset') === '50') {
@@ -473,9 +475,15 @@ async function input(element, value) {
   assert(document.querySelector('.sr-gaps').textContent.includes('EAN —'));
   assert(document.querySelector('.sr-gaps details').textContent.includes('123456 · Chýba opisné SKU'));
   assert(!document.querySelector('.sr-gaps details input'));
-  assert(action('Založiť vybrané').disabled);
+  assert(document.querySelector('.sr-gaps').textContent.includes('→ T-Test-111-S'));
+  assert(action('Uložiť vybrané karty a kódy').disabled);
   await click(document.querySelector('.sr-gaps input[aria-label="TI-TEST-BLACK-L"]'));
-  assert(!action('Založiť vybrané').disabled);
+  assert(action('Uložiť vybrané karty a kódy (1)'));
+  await click(document.querySelector('.sr-gaps input[aria-label="123"]'));
+  assert(action('Uložiť vybrané karty a kódy (2)'));
+  await click(document.querySelector('[aria-label="Close modal"]'));
+  await click(document.querySelector('.sr-brand').querySelectorAll('.sr-gap-button')[2]);
+  assert(action('Skontrolovať karty podľa BIKETREKu').disabled);
   await act(async () => root.unmount());
   console.log('Supplier configuration UI checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
