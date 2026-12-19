@@ -206,7 +206,7 @@ def _listing(doc, url):
     return links, total, next_page
 
 
-def collect(session, home):
+def collect(session, home, *, first_index=False):
     categories = []
     for nav in nodes(home, "navigation-categories"):
         for a in nav.xpath("./li/div/a[@href] | ./li/a[@href]"):
@@ -247,28 +247,41 @@ def collect(session, home):
     if not products:
         raise _error()
     root = etree.Element("ariga_catalog", version="1", currency="EUR", complete="true")
-    seen = set()
-    for url in products.values():
+    seen, review = set(), []
+    for page_id, url in products.items():
         try:
             doc, final_url = session.read(url, "product")
+            if not authenticated(doc):
+                raise _error("ariga_auth_failed")
             records = product_evidence(doc, final_url)
         except CatalogError as exc:
             if exc.code != "ariga_b2b_invalid_response":
                 raise
             raise _error("ariga_b2b_product") from None
-        except (ValueError, etree.LxmlError):
-            raise _error("ariga_b2b_product") from None
+        except (ValueError, etree.LxmlError) as error:
+            # Only the very first native catalogue can expose isolated bad pages
+            # for review. Never replace a complete snapshot or feed availability
+            # from an incomplete crawl. Global schema and currency errors fail.
+            if (not first_index or len(review) >= min(8, len(products) // 50)
+                    or "EUR" in str(error) or not nodes(doc, "product-detail")
+                    or not re.fullmatch(r"[1-9][0-9]{0,15}", page_id)):
+                raise _error("ariga_b2b_product") from None
+            review.append(page_id)
+            continue
         for record in records:
             code = record.findtext("code")
             if code in seen:
                 raise _error("ariga_b2b_duplicate")
             seen.add(code)
             root.append(record)
+    if review:
+        root.set("complete", "false")
+        root.set("review_pages", " ".join(review))
     root.set("items", str(len(root)))
     return etree.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def download(source, destination, *, max_elapsed_seconds=None, max_size_bytes=100 * 1024 * 1024):
+def download(source, destination, *, first_index=False, max_elapsed_seconds=None, max_size_bytes=100 * 1024 * 1024):
     if not configured(source):
         raise _error("ariga_credentials_missing")
     temporary = destination.with_suffix(".part")
@@ -283,7 +296,7 @@ def download(source, destination, *, max_elapsed_seconds=None, max_size_bytes=10
             try:
                 home = login(session, auth)
                 stage = "ariga_b2b_listing"
-                snapshot = collect(session, home)
+                snapshot = collect(session, home, first_index=first_index)
             except CatalogError as exc:
                 if exc.code != "ariga_b2b_invalid_response":
                     raise

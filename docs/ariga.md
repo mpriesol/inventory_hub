@@ -47,6 +47,18 @@ explicitných variantov. Neobmedzuje značky iba na Fenix/Ruike. Uchová názov,
 technické parametre, zdrojový český popis, kategóriu a oficiálne obrázky;
 predajný obsah sa pripravuje po slovensky existujúcim postupom.
 
+Pri jednej zostávajúcej farbe môže stránka zachovať ID rodiny. Ak má jediná
+cena iné ID variantu, musí ho potvrdiť aj jediná miniatúra a jediný predajný
+formulár v detaile. Formuláre sa iba čítajú. Do XML sa uložia obidve ID.
+
+Pri úplne prvom načítaní do prázdneho katalógu sa po kontrole všetkých strán
+môžu oddeliť jednotlivé chybné detaily (najviac 2 % strán a najviac 8).
+Prvé načítanie sa vtedy označí ako čiastočné, ID stránok zobrazí katalóg,
+XML má `complete="false"` a chyby sú v evidencii behu. Vynechané stránky
+sa nepárujú. Chýbajúca kategória, zlyhanie spojenia, meny, prihlásenia
+alebo duplicitný dodávateľský kód zastavia celý beh. Dostupnosti a každé
+ďalšie načítanie prijmú iba úplný súbor.
+
 Identitu určuje dodávateľský kód konkrétneho variantu. EAN ani výrobné číslo
 neodvodzuje z názvu či kódu; chýbajúce údaje ostanú prázdne. Existujúce SKU a
 pravidlá priraďovania identity sa nemenia. Cenový kontrakt:

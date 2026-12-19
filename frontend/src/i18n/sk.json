@@ -2255,6 +2255,7 @@
     "source": "Zalistovací feed",
     "lastDownload": "Stiahnuté {{date}}",
     "notDownloaded": "Feed zatiaľ nie je načítaný",
+    "arigaReview": "Prvé načítanie Arigy je čiastočné. Tieto ID produktových stránok vyžadujú kontrolu a neboli zaradené do katalógu ani párovania ({{pages}}).",
     "lastRefreshFailed": "Posledná obnova zlyhala; zobrazuje sa posledný úspešný feed.",
     "downloadFeed": "Stiahnuť feed",
     "downloadSource": "Získať pôvodný feed",

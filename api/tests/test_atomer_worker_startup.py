@@ -21,6 +21,7 @@ WORKERS = {
     "stock_publication_worker": "stock-publication",
     "supplier_availability_worker": "supplier-availability",
     "supplier_catalog_worker": "supplier-catalog",
+    "inventory_matching.job": "inventory-matching",
     "stock_sync_worker": "stock-sync",
     "fifo_cost_worker": "fifo-cost-sync",
     "invoice_archive_worker": "invoice-archive",

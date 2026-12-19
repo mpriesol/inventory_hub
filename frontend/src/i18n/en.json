@@ -2255,6 +2255,7 @@
     "source": "Listing feed",
     "lastDownload": "Downloaded {{date}}",
     "notDownloaded": "Feed not indexed yet",
+    "arigaReview": "The first ARIGA import is partial. These product page IDs need review and were excluded from the catalogue and matching ({{pages}}).",
     "lastRefreshFailed": "Last refresh failed; showing the last successful feed.",
     "downloadFeed": "Download feed",
     "downloadSource": "Fetch original feed",

@@ -96,7 +96,8 @@ def _source_configured(source: dict) -> bool:
 
 
 def _download(supplier: str, source: dict, feed_key: str, *, max_elapsed_seconds: float | None = None,
-              max_size_bytes: int = 100 * 1024 * 1024, directory: Path | None = None) -> Path:
+              max_size_bytes: int = 100 * 1024 * 1024, directory: Path | None = None,
+              first_index: bool = False) -> Path:
     directory = directory if directory is not None else config_io.supplier_path(supplier).parent / "feeds" / "xml"
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / f"catalog_{feed_key}_{datetime.now(timezone.utc):%Y%m%dT%H%M%S}_{uuid4().hex[:8]}.xml"
@@ -109,7 +110,8 @@ def _download(supplier: str, source: dict, feed_key: str, *, max_elapsed_seconds
             if supplier != "ariga":
                 raise CatalogError("feed_mode_invalid", "ARIGA B2B is available only for ARIGA", 422)
             from inventory_hub.services.ariga_b2b import download
-            return download(source, destination, max_elapsed_seconds=max_elapsed_seconds, max_size_bytes=limit)
+            return download(source, destination, max_elapsed_seconds=max_elapsed_seconds, max_size_bytes=limit,
+                            first_index=first_index)
         if source.get("mode", "remote") != "local" and "urls" in (source.get("remote") or {}):
             if (source.get("catalog_parser") or supplier) != "sloger":
                 raise CatalogError("feed_urls_unsupported", "Multiple listing URLs are supported only by the Sloger parser")
@@ -345,13 +347,19 @@ async def refresh_catalog(db: AsyncSession, supplier: str, feed_key: str = "prod
         run = SupplierFeedRun(feed_id=feed.id, run_number=run_number, started_at=started, status=FeedRunStatus.running)
         db.add(run)
         await db.flush()
+        first_index = {}
+        if (parser_name == "ariga" and source.get("mode") == "ariga-b2b"
+                and not (source_path or mapping or feed.last_run_id or feed.last_run_at)
+                and not await db.scalar(select(SupplierProduct.id).where(
+                    SupplierProduct.source_feed_id == feed.id).limit(1))):
+            first_index["first_index"] = True
         path = source_path or await asyncio.to_thread(
-            _download, supplier, source, feed_key, max_elapsed_seconds=max_download_seconds)
+            _download, supplier, source, feed_key, max_elapsed_seconds=max_download_seconds, **first_index)
         if mapping:
             records = await asyncio.to_thread(feed_mapping.parse_mapped, path, supplier, cfg, feed_key,
                 MappingDefinition.model_validate(mapping.definition), mapping.revision, PARSERS.get(parser_name))
         else:
-            kwargs = {}
+            kwargs = dict(first_index)
             if parser_name == "zookee":
                 stock_source = (cfg.get("feeds", {}).get("sources") or {}).get("stock")
                 if stock_source and _source_configured(stock_source):
@@ -371,12 +379,18 @@ async def refresh_catalog(db: AsyncSession, supplier: str, feed_key: str = "prod
         if parser_name in ("activent-365", "vertone") and getattr(records, "excluded", None):
             run.items_error = sum(records.excluded.values())
             run.error_details = {"excluded_rows": dict(records.excluded)}
+        if parser_name == "ariga" and getattr(records, "review_pages", ()):
+            run.items_error = len(records.review_pages)
+            run.error_details = {"ariga_review_pages": list(records.review_pages)}
         run.source_size_bytes = path.stat().st_size
         feed.last_run_id, feed.last_run_at = run.id, now
         feed.last_run_status, feed.last_run_items_count = FeedRunStatus.completed, len(records)
         feed.mapping_config = {**(feed.mapping_config or {}), "catalog_parser": parser_name,
                                "last_successful_run_id": run.id,
                                "xml_path": path.relative_to(config_io.DATA_ROOT).as_posix()}
+        if parser_name == "ariga":
+            feed.mapping_config = {**feed.mapping_config,
+                                   "ariga_review_pages": list(getattr(records, "review_pages", ()))}
         if source_path is not None:
             feed.mapping_config = {**feed.mapping_config, "mapping_source_path": path.relative_to(config_io.DATA_ROOT).as_posix()}
         elif mapping:
@@ -690,6 +704,8 @@ async def catalog_status(db: AsyncSession, supplier: str, feed_key: str = "produ
             "feed_key": feed_key, "run_id": feed.last_run_id if feed else None,
             "last_successful_at": feed.last_run_at if feed else None,
             "status": feed.last_run_status.value if feed and feed.last_run_status else "not_downloaded",
+            **({"ariga_review_pages": (feed.mapping_config or {}).get("ariga_review_pages", [])}
+               if supplier == "ariga" and feed else {}),
             "items": feed.last_run_items_count if feed else 0, "shops": shops,
             "defaults": {"category_code": adapter.get("default_category", "K00090"),
                          "currency": (adapter.get("catalog") or {}).get("currency", "EUR"),

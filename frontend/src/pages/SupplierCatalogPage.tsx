@@ -216,6 +216,9 @@ export function SupplierCatalogPage() {
       <Button variant="secondary" icon={<Download size={16} />} loading={downloading} disabled={!source?.configured || refreshing || preparing} onClick={downloadSource}>{t('catalog.downloadSource')}</Button>
       <Button variant="secondary" icon={<RefreshCw size={16} />} loading={refreshing} disabled={!source?.supported || !source?.configured || downloading || preparing} onClick={refresh}>{t('catalog.downloadFeed')}</Button></div>
     {downloaded && <div role="status" className="catalog-notice">{t('catalog.sourceDownloaded', { date: new Date(downloaded.downloaded_at).toLocaleString(), size: (downloaded.size_bytes / 1024 / 1024).toFixed(2) })} · <a href={`/api/files/download?${new URLSearchParams({ relpath: downloaded.relpath })}`}>{t('catalog.saveSource')}</a></div>}
+    {!!status?.ariga_review_pages?.length && <div role="alert" className="catalog-error catalog-panel">
+      {t('catalog.arigaReview', { pages: status.ariga_review_pages.join(', ') })}
+    </div>}
     {error && <div role="alert" className="catalog-error catalog-panel">{message(error)}</div>}
     {notice && <div role="status" className="catalog-notice">{message(notice)}</div>}
     {status && !source?.supported && <div className="catalog-empty"><Package size={36} /><h2>{t('catalog.parserPending')}</h2><p>{t('catalog.parserPendingHelp')}</p></div>}
