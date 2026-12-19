@@ -34,6 +34,13 @@ neprihlási server. B2B URL sa nevkladá do poľa XML/CSV feedu. Základ konfigu
 ```
 
 V **Produktoch dodávateľa** sa katalóg obnoví existujúcim načítaním zdroja.
+Hub uloží XML vytvorené z B2B a zaindexuje ho v katalógu. Pri už zobrazenom
+EUR sa mena znova neprepína. Pri stránkovaní sa kontroluje priebežný počet
+„Zobrazeno 12 produktů z 30“ aj konečný „Zobrazeno všech 30 produktů“.
+Počet jedinečných odkazov musí sedieť aj pri kategórii s jedinou stranou.
+Chyba rozlišuje prihlásenie a menu, kategóriu, detail, duplicitný kód a limit
+objemu dát bez vypísania privátnych údajov.
+
 Scraper po prihlásení potvrdí EUR, prejde hlavné kategórie a všetky strany,
 odstráni opakované odkazy a prečíta jednotlivé produkty vrátane všetkých
 explicitných variantov. Neobmedzuje značky iba na Fenix/Ruike. Uchová názov,

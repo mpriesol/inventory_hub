@@ -187,7 +187,7 @@ class ArigaCrawlerTests(unittest.TestCase):
         return {'mode': 'ariga-b2b', 'remote': {'auth': {'username': 'fixture@example.test', 'password': 'synthetic-password'}}}
 
     def test_login_currency_full_catalogue_and_product_only_snapshot(self):
-        client = Client([Response(LOGIN), Response(HOME), Response(HOME), Response(HOME), Response(listing()), Response(page())])
+        client = Client([Response(LOGIN), Response(HOME), Response(HOME.replace("Měna: €", "Měna: Kč")), Response(HOME), Response(listing()), Response(page())])
         with tempfile.TemporaryDirectory() as tmp, patch.object(ariga_b2b.requests, 'Session', return_value=client), patch.object(ariga_b2b.time, 'sleep'):
             path = Path(tmp) / 'catalog.xml'
             ariga_b2b.download(self.source(), path)
@@ -198,9 +198,23 @@ class ArigaCrawlerTests(unittest.TestCase):
         self.assertEqual(posts, [('POST', ariga_b2b.LOGIN_URL)])
         self.assertTrue(all(call[2]['allow_redirects'] is False for call in client.calls))
 
+    def test_single_page_counter_and_already_selected_euro(self):
+        full = listing().replace("Zobrazeno 1 produktů z 1", "Zobrazeno všech <b>10</b> produktů")
+        doc = adapter.document(full.encode())
+        self.assertEqual(ariga_b2b._listing(doc, URL)[1], 10)
+        with self.assertRaises(catalog.CatalogError):
+            ariga_b2b._listing(adapter.document((full + " Zobrazeno 1 produktů z 11").encode()), URL)
+        client = Client([Response(LOGIN), Response(HOME), Response(HOME), Response(full)])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ariga_b2b.requests, "Session", return_value=client), patch.object(ariga_b2b.time, "sleep"):
+            with self.assertRaises(catalog.CatalogError) as error:
+                ariga_b2b.download(self.source(), Path(tmp) / "catalog.xml")
+        self.assertEqual(error.exception.code, "ariga_b2b_listing")
+        self.assertEqual(len(client.calls), 4)  # Only one link out of ten, no product fetch.
+
     def test_pagination_reads_all_pages_and_deduplicates_repeated_category_links(self):
         second_product = page().replace('SUP-A', 'SUP-B').replace('"100"', '"200"')
-        client = Client([Response(listing(total=2, next_page=2)), Response(listing('200', total=2)), Response(page()), Response(second_product)])
+        client = Client([Response(listing(total=2, next_page=2)), Response(listing('200', total=2).replace(
+                'Zobrazeno 1 produktů z 2', 'Zobrazeno všech 2 produkty')), Response(page()), Response(second_product)])
         session = ariga_b2b.Session(client, ariga_b2b.time.monotonic() + 60, 100000)
         with patch.object(ariga_b2b.time, 'sleep'):
             raw = ariga_b2b.collect(session, adapter.document(HOME))
