@@ -48,8 +48,11 @@ technické parametre, zdrojový český popis, kategóriu a oficiálne obrázky;
 predajný obsah sa pripravuje po slovensky existujúcim postupom.
 
 Pri jednej zostávajúcej farbe môže stránka zachovať ID rodiny. Ak má jediná
-cena iné ID variantu, musí ho potvrdiť aj jediná miniatúra a jediný predajný
-formulár v detaile. Formuláre sa iba čítajú. Do XML sa uložia obidve ID.
+cena iné ID variantu, musí ho potvrdiť aj jediná miniatúra a pri objednateľnom
+tovare aj jediný predajný formulár. Pri presnom stave `Nedostupné` sa namiesto
+formulára akceptuje jediný prázdny aktívny blok bez ID, ak detail neobsahuje
+žiaden formulár. Identita sa uloží, dostupnosť zostane neoverená. Formuláre sa
+iba čítajú. Do XML sa uložia obidve ID.
 
 Pri úplne prvom načítaní do prázdneho katalógu sa po kontrole všetkých strán
 môžu oddeliť jednotlivé chybné detaily (najviac 2 % strán a najviac 8).
