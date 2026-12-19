@@ -690,6 +690,10 @@ global.fetch = async (path, init = {}) => {
     receiving_session_id: null, receiving_invoice_number: null, lines: [] }));
   await render('/invoices/96');
   assert(required('invoice-reparse-pdf'));
+  invoices.set(95, makeInvoice(95, { supplier_code: 'vertone', file_type: 'pdf', is_parsed: true, receiving_session_id: null,
+    receiving_invoice_number: null, lines: [{ id: 1, line_number: 1, product_name: 'Test' }] }));
+  await render('/invoices/95');
+  assert(required('invoice-reparse-pdf'));
   invoices.set(97, makeInvoice(97, { supplier_code: 'vertone', source_kind: 'upload', is_parsed: false, receiving_status: 'not_started',
     receiving_session_id: null, receiving_invoice_number: null, lines: [] }));
   await render('/invoices/97');

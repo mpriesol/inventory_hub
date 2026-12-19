@@ -224,7 +224,8 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         issues.append(metadata['parse_error'])
     elif not lines:
         issues.append('invoice_parser_unavailable')
-    elif not alternate and code != 'vertone' and metadata.get('document_type') != 'credit_note':
+    elif (not alternate and metadata.get('document_type') != 'credit_note'
+          and (code != 'vertone' or any(line.ean for line in lines))):
         try:
             await lock_supplier(db, supplier_id)
             state = (await db.execute(text('SELECT archived_at,processing_status FROM uploaded_invoices WHERE id=:id'),

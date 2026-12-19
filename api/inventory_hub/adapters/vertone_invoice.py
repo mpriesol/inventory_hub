@@ -1,9 +1,16 @@
-"""Vertone EUR originals contain descriptions, never infer a SKU from a name."""
+"""Vertone EUR invoices. Verify the embedded ISDOC against the printed original."""
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
-from .purchase_pdf import PurchaseLine, amount, one, read_pdf, validated
+from io import BytesIO
+
+from pypdf import PdfReader
+
+from inventory_hub.services.product_identity import barcode_keys
+
+from .invoice_isdoc import field, fields, read_invoice
+from .purchase_pdf import PurchaseInvoice, PurchaseLine, amount, one, read_pdf, validated
 from .sk_profi_bike_invoice import InvoiceParseError
 
 ERROR = 'Unsupported or inconsistent Vertone invoice'
@@ -63,5 +70,66 @@ def parse_pages(pages):
     return validated(number, first, amount(recap[2]), rows)
 
 
+@dataclass(frozen=True)
+class VerifiedInvoice(PurchaseInvoice):
+    source_facts: dict
+
+
+def _require(ok):
+    if not ok:
+        raise InvoiceParseError(ERROR)
+
+
+def with_isdoc(pdf, content):
+    root = read_invoice(content)
+    for path, expected in {
+        'DocumentType': '1', 'AccountingSupplierParty/Party/PartyIdentification/ID': '09568719',
+        'ID': pdf.number, 'IssueDate': pdf.issue_date.isoformat(), 'ForeignCurrencyCode': 'EUR',
+        'PaymentMeans/Payment/Details/PaymentDueDate': pdf.due_date.isoformat(),
+        'PaymentMeans/Payment/Details/VariableSymbol': pdf.number,
+    }.items():
+        _require(field(root, path) == expected)
+    for name in ('TaxExclusiveAmountCurr', 'TaxInclusiveAmountCurr', 'PayableAmountCurr'):
+        _require(Decimal(field(root, 'LegalMonetaryTotal/' + name)) == pdf.net)
+    for name in ('PaidDepositsAmountCurr', 'PayableRoundingAmountCurr'):
+        _require(Decimal(field(root, 'LegalMonetaryTotal/' + name)) == 0)
+    # UnitPrice is denominated in CZK. Use only the EUR totals (Curr) and
+    # the independently checked EUR price from the printed PDF.
+    rows, extras = [], []
+    for line in fields(root, 'InvoiceLines/InvoiceLine'):
+        qty = Decimal(field(line, 'InvoicedQuantity'))
+        net = Decimal(field(line, 'LineExtensionAmountCurr'))
+        _require(qty > 0 and qty.is_finite() and net.is_finite()
+                 and Decimal(field(line, 'LineExtensionAmountTaxInclusiveCurr')) == net
+                 and Decimal(field(line, 'LineExtensionTaxAmount')) == 0)
+        title = ' '.join(field(line, 'Item/Description').split())
+        code = field(line, 'Item/SellersItemIdentification/ID', optional=True, allow_empty=True)
+        gtin = field(line, 'Item/CatalogueItemIdentification/ID', optional=True, allow_empty=True)
+        if (net == 0 and title.casefold().startswith('samolepka ') and not gtin
+                and (len(rows) >= len(pdf.lines) or pdf.lines[len(rows)].title != title)):
+            extras.append(dict(description=title, quantity=str(qty), code=code))
+            continue
+        _require(len(rows) < len(pdf.lines))
+        row = pdf.lines[len(rows)]
+        _require((title, qty, net) == (row.title, row.qty, row.net))
+        if row.line_type == 'goods':
+            _require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._/-]{0,99}', code)
+                     and re.fullmatch(r'[0-9]{8}|[0-9]{12,14}', gtin) and barcode_keys([gtin]))
+            row = replace(row, sku=code, ean=gtin)
+        rows.append(row)
+    _require(len(rows) == len(pdf.lines))
+    return VerifiedInvoice(pdf.number, pdf.issue_date, pdf.due_date, pdf.net, pdf.vat, pdf.gross, tuple(rows),
+                           {'vertone_isdoc': True, 'unprinted_free_items': extras})
+
+
 def parse_invoice_pdf(content):
-    return read_pdf(content, parse_pages, ERROR)
+    invoice = read_pdf(content, parse_pages, ERROR)
+    try:
+        attachments = PdfReader(BytesIO(content)).attachments
+        docs = [data for name, values in attachments.items() if name.lower().endswith('.isdoc') for data in values]
+        if not docs:
+            return invoice
+        _require(len(docs) == 1)
+        return with_isdoc(invoice, docs[0])
+    except Exception as exc:
+        raise InvoiceParseError(ERROR) from exc

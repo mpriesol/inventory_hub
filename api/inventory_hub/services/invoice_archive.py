@@ -215,6 +215,52 @@ async def source_is_archived(db, supplier_id, source_key):
     return action == 'archive'
 
 
+async def _vertone_identifiers(db, row, header, lines, stored, fingerprint, actor):
+    """Enrich only the exact old, no-identifiers projection of the same PDF."""
+    from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK
+    legacy = [line.model_copy(update={'supplier_sku': None, 'ean': None}) for line in lines]
+    if (row['document_facts'] or row['file_type'] != 'pdf' or row['archived_at']
+            or row['direction'] != 'purchase' or row['document_type'] != 'invoice'
+            or row['processing_status'] != 'unprocessed' or row['receiving_session_id'] is not None
+            or row['source_hash'] != source_hash(header.model_copy(update={'document_facts': {}}), legacy)
+            or any(row[k] != getattr(header, k) for k in ('invoice_number', 'invoice_date', 'due_date',
+                   'currency', 'total_without_vat', 'total_with_vat', 'vat_amount'))
+            or len(stored) != 1 or stored[0]['role'] != 'original' or stored[0]['file_type'] != 'pdf'
+            or hashlib.sha256(_bytes(stored_document_path(settings.INVENTORY_DATA_ROOT, row['file_path']))).hexdigest()
+                != stored[0]['sha256']):
+        raise InvoiceArchiveError('invoice_reparse_conflict')
+    params = dict(id=row['id'], supplier=row['supplier_id'], number=header.invoice_number, sha=stored[0]['sha256'])
+    conflict = await db.scalar(text("""
+        SELECT EXISTS(SELECT 1 FROM receiving_sessions WHERE supplier_id=:supplier AND invoice_number=:number)
+            OR NOT EXISTS(SELECT 1 FROM invoice_files WHERE invoice_id=:id AND role='original' AND sha256=:sha)
+            OR EXISTS(SELECT 1 FROM uploaded_invoices WHERE supplier_id=:supplier AND direction='purchase'
+                      AND id<>:id AND invoice_number=:number)
+    """), params)
+    records = (await db.execute(text("""
+        SELECT * FROM uploaded_invoice_lines WHERE invoice_id=:id ORDER BY line_number FOR UPDATE
+    """), params)).mappings().all()
+    if conflict or len(records) != len(lines):
+        raise InvoiceArchiveError('invoice_reparse_conflict')
+    await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': IDENTITY_WRITE_LOCK})
+    resolved = await _resolved_lines(db, lines, row['supplier_id'])
+    for old, new in zip(records, resolved, strict=True):
+        if (old['ean'] or old['supplier_sku'] or old['barcode_values'] or old['matched_product_id']
+                or old['matched_supplier_product_id'] or any(old[k] != new[k] for k in
+                ('line_number', 'product_name', 'unit', 'quantity', 'unit_price', 'total_price', 'total_price_with_vat'))):
+            raise InvoiceArchiveError('invoice_reparse_conflict')
+        if new['ean']:
+            await db.execute(text("""
+                UPDATE uploaded_invoice_lines SET ean=:ean, supplier_sku=:supplier_sku,
+                    barcode_values=CAST(:barcode_values AS text[]), matched_product_id=:matched_product_id,
+                    raw_data=raw_data || CAST(:extra AS jsonb) WHERE id=:line
+            """), {**new, 'line': old['id'], 'extra': _json({k: new[k] for k in ('ean', 'supplier_sku')})})
+    audit = {'isdoc_verification': {'actor': actor, 'previous_hash': row['source_hash'], 'original': params['sha']}}
+    await db.execute(text("""
+        UPDATE uploaded_invoices SET document_facts=CAST(:details AS jsonb),source_hash=:hash,
+            source_data=source_data || CAST(:audit AS jsonb),updated_at=NOW() WHERE id=:id
+    """), {'details': _json(header.document_facts), 'hash': fingerprint, 'id': row['id'], 'audit': _json(audit)})
+
+
 async def _enrich_parsed_pdf(db, row, header, lines, stored, fingerprint):
     # Before the parser retained source details its PDF-to-archive projection
     # had no printed unit, price before discount, or line/document details.
@@ -374,7 +420,11 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
     enriched = False
     if identity and identity['source_hash'] != fingerprint and not completing:
         if identity['is_parsed'] and verified_facts:
-            await _enrich_parsed_pdf(db, identity, header, parsed, stored, fingerprint)
+            if owner_code == 'vertone' and header.document_facts.get('vertone_isdoc'):
+                await _vertone_identifiers(db, identity, header, parsed, stored, fingerprint, actor)
+                preserve_source = True
+            else:
+                await _enrich_parsed_pdf(db, identity, header, parsed, stored, fingerprint)
             enriched = True
         elif existing or preserve_source and verified_facts:
             raise InvoiceArchiveError('invoice_source_changed')
@@ -439,7 +489,7 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
                  'due_date': adopted['due_date'] if selections else header.due_date,
                  'parsed': bool(parsed), 'count': len(parsed)})
     # Refresh observations independently of document facts and the manual ledger.
-    if not preserve_source and not completing:
+    if not preserve_source and not completing and not (expected_id is not None and owner_code == 'vertone'):
         paid_observation = header.source_paid_amount
         status_observation = header.source_payment_status
         evidence = (identity['source_data'] or {}).get('register_evidence') if identity else None
