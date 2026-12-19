@@ -56,6 +56,12 @@ def parse_pages(pages):
                     raise InvoiceParseError(ERROR)
                 continue
             no, ean, tariff, ref, name, qty, price, discount, net = match.groups()
+            # In layout extraction the wrapped GLS zone can collide with
+            # the next line's model reference. Keep the two facts separate.
+            if (ean and re.fullmatch(r'[0-9]{4}Z[0-9]+', ref) and len(rows) > previous
+                    and rows[-1].line_type == 'freight' and rows[-1].source_facts == {'reference': 'GLS'}):
+                rows[-1] = replace(rows[-1], source_facts={'reference': 'GLS ' + ref[4:]})
+                ref = ref[:4]
             title = ' '.join(name.split())
             freight = title.startswith('DOPRAVA - ') and ref == 'GLS'
             if (freight and ean) or (not freight and (not ean or not barcode_keys([ean]))):
@@ -69,7 +75,15 @@ def parse_pages(pages):
                                      line_type='freight' if freight else 'goods',
                                      unit_price_before_discount=price, discount_percent=discount,
                                      source_facts={'reference': ref, **({'tariff': tariff} if tariff else {})}))
-    return validated(number, first, total, rows)
+    printed = sum(row.net for row in rows)
+    # Some documents round once on the invoice instead of summing the
+    # individually rounded positions. Reproduce both calculations exactly.
+    if total != printed:
+        exact = sum(r.qty * r.unit_price_before_discount * (1 - r.discount_percent / 100) for r in rows)
+        if (total <= 0 or abs(total - printed) != Decimal('.01')
+                or exact.quantize(Decimal('.01'), rounding=ROUND_HALF_UP) != total):
+            raise InvoiceParseError(ERROR)
+    return replace(validated(number, first, printed, rows), net=total, gross=total)
 
 
 def parse_invoice_pdf(content):
