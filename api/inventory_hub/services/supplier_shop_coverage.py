@@ -21,7 +21,7 @@ from inventory_hub.services.supplier_readiness_detail import Breakdown
 from inventory_hub.services.supplier_catalog_coverage import active_offers
 
 
-def _biketrek(shop_id):
+def _biketrek(shop_id, *, strict=False):
     # The checkpoint reader accepts only complete local observations. Import
     # previews also save a full listing for BIKETREK. Neither path pulls a shop.
     from inventory_hub.routers import upgates_sync as pull
@@ -36,7 +36,7 @@ def _biketrek(shop_id):
     # Avoid keeping two full catalogues in memory. An import cache older
     # than the certified checkpoint cannot improve its observation date.
     path = pull._cache_path("biketrek")
-    old = _bike_leaves(shop_id, list(archived.values()), observed)
+    old = _bike_leaves(shop_id, list(archived.values()), observed, strict=strict)
     del archived
     if old and (not path.exists() or path.stat().st_mtime <= observed.timestamp()):
         return old
@@ -47,13 +47,13 @@ def _biketrek(shop_id):
             if pulled.tzinfo is None:
                 pulled = pulled.replace(tzinfo=timezone.utc)
             if not old or observed < pulled:
-                return _bike_leaves(shop_id, cache["products"], pulled) or old
+                return _bike_leaves(shop_id, cache["products"], pulled, strict=strict) or old
         except (KeyError, ValueError, TypeError):
             pass
     return old
 
 
-def _bike_leaves(shop_id, products, observed):
+def _bike_leaves(shop_id, products, observed, *, strict=False):
     from inventory_hub.routers import upgates_sync as pull
 
     if not observed or observed > datetime.now(timezone.utc) or not products or not isinstance(products, list):
@@ -72,7 +72,12 @@ def _bike_leaves(shop_id, products, observed):
                 brand = ""
             title = next((d.get("name") for d in (child.get("descriptions") or parent.get("descriptions") or [])
                           if isinstance(d, dict) and d.get("language") == "sk"), None)
-            leaves.append((identity, brand, names, "remote_code_duplicate" in family["reasons"], title or ""))
+            conflict = "remote_code_duplicate" in family["reasons"]
+            if strict:
+                conflict = (conflict or bool(family["reasons"]) or not identity.external_id
+                            or not identity.external_product_id or parent.get("set_yn", False) is not False
+                            or parent.get("variants_exists_yn", bool(parent.get("variants"))) is not bool(parent.get("variants")))
+            leaves.append((identity, brand, names, conflict, title or ""))
     return "upgates_cache", observed.isoformat(), leaves
 
 

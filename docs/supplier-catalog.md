@@ -68,6 +68,23 @@ Po otvorení chýbajúcich väzieb má správca dve samostatné možnosti. V obo
 
 Chránené operácie `POST /api/suppliers/readiness/cards/preview` a `/apply` používajú uložený prehľad, najviac 50 kandidátov a odtlačok náhľadu. Výber je spočiatku prázdny. Pri zápise služba pod zámkom overí aktuálne identity, výsledok s pôvodom a autorom uloží do `sync_log` a opakovanú požiadavku rozpozná podľa odtlačku a výberu. Neodosiela nič do e-shopov a nevykonáva príjem. Pri nejasnom výsledku najskôr obnovte stav.
 
+### Spoločné párovanie kariet
+
+V **Dodávatelia → Pripravenosť → Párovanie kariet** správca najprv zvolí **Skontrolovať bez zápisu**. Náhľad zahŕňa všetkých aktívnych dodávateľov bez ohľadu na filter tabuľky či rok dokladov. Uloží sa iba stav kontroly. Správca môže zvoliť jednorazové spracovanie alebo zapnúť pravidelné kontroly. Po nasadení je služba vypnutá, pokiaľ správca automatiku nezapol už skôr.
+
+1. Skontroluje sa posledný dokončený produktový katalóg každého aktívneho dodávateľa a jeho súborové nastavenia. Najskôr sa doplnia priame väzby na jednoznačné existujúce karty. Samotný podobný názov nestačí. Musí súhlasiť značka, identita konkrétneho variantu, použiteľné GTIN a názov alebo presný kód s modelom. Konflikt variantov, druhý vlastník, zrušená väzba alebo existujúci samostatný dodávateľský identifikátor ostávajú na kontrolu.
+2. Prednosť pri zakladaní má overená samostatná položka či variant xTreku alebo BIKETREK a ponuka s dokladom. Hub zachová pôvodné SKU a v zázname dávky uloží pôvod a natívne ID. Pre xTrek sa vyžaduje úplný administrátorský export. Priradenie e-shopu v tomto prehľade sa vyhodnocuje z identity. Postup neprepisuje predajné mapovania ani záznamy dokladov. Faktúra dokladá nákup, jej kód sám osebe neurčuje výrobné SKU.
+3. Na ďalšie nové karty z katalógu treba jedinečný platný GTIN, známu značku s prefixom a dôkaz výrobného kódu predajnej jednotky podľa [pravidiel SKU](sku-policy.md). Pri viacerých navrhnutých vlastníkoch toho istého nového SKU alebo GTIN sa nezaloží žiadny. [Ariga](ariga.md) bez EAN vyžaduje nezávislý dôkaz z e-shopu.
+
+Predvolene sa každých 5 minút kontroluje zmena uloženého katalógu, faktúr, e-shopových podkladov, nastavení alebo kariet. Po zmene nasleduje nový prepočet. Úplná kontrola sa vykoná aj bez zmeny po 24 hodinách. Oba intervaly sú nastaviteľné. Automatika nesťahuje externé dáta. Počas spracovania možno zvoliť **Zastaviť**, dokončené dávky sa zachovajú. Po načítaní nových údajov obnovte prehľad dodávateľov.
+
+Správcovský `GET/POST /api/suppliers/readiness/matching` používa identifikátor posledného stavu a pri prvom spustení odtlačok náhľadu. Služba `services/inventory_matching` kontroluje zmeny podkladov a v zdieľanom zámku identít znovu overuje každú dávku do 25 položiek. Po zmene pôvodného náhľadu sa vyžaduje nový výber. Automatika pri súbežnej zmene podkladov zahodí neaktuálny plán a pri ďalšom intervale prepočíta zvyšok. Po chybe alebo nečakanom prerušení zápisu treba skontrolovať stav. `sync_log` uchováva stav, počty aj záznamy dávok vrátane preskočených položiek. Čísla nových väzieb a nových kariet sa môžu prekrývať. Súčet od prvého spustenia počíta skutočné zápisy tejto služby. Nevytvára sa vlastný sklad, potvrdená nula, cena, príjem ani zápis do e-shopu. Ak je nakonfigurované povinné sledovanie od nuly, služba nové karty preskočí.
+
+### Ďalšie úpravy pripravenosti
+
+- Pri ručnej kontrole ukázať vedľa seba podklady variantov a dôvody odmietnutia jednotlivých zhôd. Podľa overených vzoriek dopĺňať dôkazy výrobných polí pre ďalšie feedy.
+- V prehľade ponechať jeden posúvaný zoznam a odsadené značky bezprostredne pod riadkom dodávateľa. Presunúť dlhý detail tak, aby značky neodsúval mimo viditeľnej plochy.
+
 ## API
 
 Shop settings use a per-shop, connection-scoped filesystem cache for up to 15 minutes. `GET /api/shops/{shop}/import/options?refresh=true` bypasses it; responses include `cache.checked_at`, `expires_at`, `from_cache` and `max_age_seconds`. The catalog shows these times and provides a refresh action. Execution always revalidates settings directly before writes, including VAT mode and the validation field.

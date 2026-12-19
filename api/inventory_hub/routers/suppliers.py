@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
 from inventory_hub.services import readiness_cards
+from inventory_hub.services.inventory_matching import job as matching
 from inventory_hub.settings import settings
 from inventory_hub.config_normalize import (
     SupplierPriceCoefficientError,
@@ -384,6 +385,19 @@ async def supplier_readiness_gaps(request: Request, snapshot: str = Query(patter
     if entry is None:
         raise HTTPException(409, detail={"code": "readiness_snapshot_expired"})
     return await gap_page(db, entry[1], supplier, source, brand, offset)
+
+
+@router.get("/suppliers/readiness/matching", dependencies=[Depends(admin_access)])
+async def inventory_matching_status(db: AsyncSession = Depends(get_session)):
+    return matching.public(await matching.current(db))
+
+
+@router.post("/suppliers/readiness/matching", dependencies=[Depends(admin_access)])
+async def inventory_matching_command(request: Request, payload: matching.Command,
+                                     db: AsyncSession = Depends(get_session)):
+    user = getattr(request.state, 'hub_user', None)
+    actor = f"user:{user['id']}" if user and user.get('id') is not None else 'operator-token'
+    return await matching.command(db, payload, actor)
 
 
 @router.post("/suppliers/readiness/cards/{mode}", dependencies=[Depends(admin_access)])

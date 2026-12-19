@@ -11,6 +11,7 @@ import { HelpHint } from '../components/ui/HelpHint';
 import { Modal } from '../components/ui/Modal';
 import { Button } from '../components/ui/Button.new';
 import { formatNumber, todayDate } from '../utils/format';
+import { InventoryMatching } from './InventoryMatching';
 import './supplierReadiness.css';
 
 const sources: CoverageSource[] = ['feed', 'b2b', 'xtrek', 'biketrek'];
@@ -338,6 +339,7 @@ export function SupplierReadinessPage() {
         onChange={event => setParams({year: event.target.value})}>
         {Array.from({length: current - 1999}, (_, i) => <option key={i}>{current - i}</option>)}
       </select></label>
+      {(!hubUser() || hubUser()?.role === 'admin') && <InventoryMatching key={access}/>}
     </div>
     {failed && <p role="alert">{t('invoiceProgress.failed')}</p>}
     {report?.year === year && <>

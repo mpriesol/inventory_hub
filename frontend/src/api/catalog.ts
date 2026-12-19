@@ -30,7 +30,7 @@ export interface CatalogPage {
 }
 export interface CatalogStatus {
   default_shop?: string | null;
-  supplier: string; name: string; feed_key: string; run_id: number | null; last_successful_at: string | null; status: string; items: number;
+  supplier: string; name: string; feed_key: string; run_id: number | null; last_successful_at: string | null; status: string; items: number; ariga_review_pages?: string[];
   sources: { key: string; name: string; supported: boolean; configured: boolean }[];
   shops: { code: string; name: string; ready: boolean }[];
   defaults: { category_code: string; currency: string; vat_percent: string };

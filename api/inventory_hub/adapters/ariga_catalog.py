@@ -104,6 +104,7 @@ def product_evidence(doc, url):
         labels, values = nodes(param, "parameter-label"), nodes(param, "parameter-value")
         if len(labels) == len(values) == 1:
             fields[text(labels[0])] = text(values[0])
+    prices = nodes(detail, "product-detail-prices")
     choices = nodes(detail, "js-prod-detail-variants-choose")
     if len(choices) > 1:
         raise ValueError("Unsupported ARIGA variant axes")
@@ -123,9 +124,19 @@ def product_evidence(doc, url):
     else:
         if codes or fields.get("Počet variant") not in (None, "1"):
             raise ValueError("Missing ARIGA variant selector")
-        codes = {match[1]: fields.get("Kód zboží", "")}
+        # A family with just one remaining colour can keep its parent page ID.
+        # Only the rendered leaf has a price. Never infer it from the gallery.
+        leaf = prices[0].get("data-product-variant-id") if len(prices) == 1 else None
+        if not re.fullmatch(r"[1-9][0-9]*", leaf or ""):
+            raise ValueError("Missing ARIGA sellable variant")
+        if leaf != match[1]:
+            forms = nodes(detail, "product-detail-buy-form")
+            thumbs = nodes(detail, "js-product-variant-thumb")
+            if (len(forms) != 1 or forms[0].tag != "form" or len(thumbs) != 1 or
+                    any(node.get("data-product-variant-id") != leaf for node in (*forms, *thumbs))):
+                raise ValueError("Ambiguous ARIGA sellable variant")
+        codes = {leaf: fields.get("Kód zboží", "")}
         axis = None
-    prices = nodes(detail, "product-detail-prices")
     if len(prices) != len(codes) or {p.get("data-product-variant-id") for p in prices} != set(codes):
         raise ValueError("Incomplete ARIGA variant prices")
     if any(not code or len(code) > 100 or any(ord(c) < 32 for c in code) for code in codes.values()):
@@ -195,11 +206,20 @@ def product_evidence(doc, url):
     return records
 
 
-def parse_catalog(path, supplier, cfg, feed_key="products"):
+class ArigaRecords(list):
+    """IDs of isolated detail errors, never presented as a complete refresh."""
+    review_pages = ()
+
+
+def parse_catalog(path, supplier, cfg, feed_key="products", *, first_index=False):
     tree = etree.parse(str(path), etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
     root = tree.getroot()
+    review = root.get("review_pages", "").split()
+    if review and (not first_index or len(review) > 8 or len(set(review)) != len(review)
+                   or any(not re.fullmatch(r"[1-9][0-9]{0,15}", x) for x in review)):
+        raise ValueError("Incomplete ARIGA catalogue snapshot")
     if (tree.docinfo.doctype or root.tag != "ariga_catalog" or root.get("version") != "1" or
-            root.get("currency") != "EUR" or root.get("complete") != "true" or
+            root.get("currency") != "EUR" or root.get("complete") != ("false" if review else "true") or
             root.get("items") != str(len(root)) or not len(root)):
         raise ValueError("Incomplete ARIGA catalogue snapshot")
     adapter = cfg.get("adapter_settings") or {}
@@ -209,7 +229,8 @@ def parse_catalog(path, supplier, cfg, feed_key="products"):
             raise InvalidOperation
     except (InvalidOperation, ValueError):
         raise ValueError("Invalid ARIGA destination VAT") from None
-    factor, result, seen = 1 + vat / 100, [], set()
+    factor, result, seen = 1 + vat / 100, ArigaRecords(), set()
+    result.review_pages = tuple(review)
     for item in root:
         value = lambda name: item.findtext(name, "")
         code = value("code")

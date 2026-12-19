@@ -131,3 +131,9 @@
   .sr-scroll .sr-brand th { white-space: normal; overflow-wrap: anywhere; }
 }
 .sr-gap-list > div > span { max-width: 42%; text-align: right; overflow-wrap: anywhere; }
+.sr-match { max-height: calc(100dvh - 110px); overflow: auto; display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0,1fr); font-size: 13px; }
+.sr-match .sr-scroll { max-height: none; overflow: visible; }
+.sr-match .sr-row { cursor: auto; }
+.sr-match .sr-controls input { width: 78px; }
+.sr-match .sr-row th { text-align: left; }
+.sr-match .sr-row td { padding: 6px 9px; }

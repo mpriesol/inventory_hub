@@ -87,6 +87,7 @@ async def lifespan(app: FastAPI):
     processing_worker = None
     publication_worker = None
     supplier_availability_worker = None
+    matching_worker = None
     supplier_catalog_worker = None
     stock_sync_worker = None
     fifo_cost_worker = None
@@ -113,6 +114,8 @@ async def lifespan(app: FastAPI):
         publication_worker = asyncio.create_task(publish_stock(), name="stock-publication")
         from inventory_hub.services.supplier_availability_worker import run as refresh_supplier_availability
         supplier_availability_worker = asyncio.create_task(refresh_supplier_availability(), name="supplier-availability")
+        from inventory_hub.services.inventory_matching.job import run as match_inventory
+        matching_worker = asyncio.create_task(match_inventory(), name="inventory-matching")
         from inventory_hub.services.supplier_catalog_worker import run as refresh_supplier_catalog
         supplier_catalog_worker = asyncio.create_task(refresh_supplier_catalog(), name="supplier-catalog")
         from inventory_hub.services.stock_sync_worker import run as sync_stock
@@ -146,7 +149,7 @@ async def lifespan(app: FastAPI):
         publication_worker.cancel()
         with suppress(asyncio.CancelledError):
             await publication_worker
-    for background_worker in (catalog_worker, source_card_worker, supplier_availability_worker, supplier_catalog_worker,
+    for background_worker in (catalog_worker, source_card_worker, matching_worker, supplier_availability_worker, supplier_catalog_worker,
                               stock_sync_worker, fifo_cost_worker, invoice_archive_worker, webhook_worker, atomer_availability_worker,
                               atomer_order_export_worker, atomer_warehouse_worker, xtrek_delivery_worker):
         if background_worker:

@@ -81,6 +81,17 @@ class ArigaParserTests(unittest.TestCase):
         self.assertEqual([p.variant_attributes[0].value for p, _ in records], ['černá', 'zlatá'])
         self.assertTrue(records[1][0].images[0].endswith('/102.jpg'))
 
+    def test_only_sellable_colour_can_have_an_independent_page_id(self):
+        leaf = page().replace('data-product-variant-id="100"', 'data-product-variant-id="2918"')
+        single = leaf.replace('<form name="addtobasket">', '<form class="product-detail-buy-form is-active" data-product-variant-id="2918">')
+        item, raw = self.parse(html=single)[0]
+        self.assertIn('page_id="100" variant_id="2918"', raw['xml'])
+        self.assertEqual((item.code, item.group_code, item.prices.purchase_net), ('SUP-A',None,Decimal('92.50')))
+        for changed in (leaf, single.replace('id="2918"', 'id="2919"',1),
+                        single.replace('is-active" data-product-variant-id="2918"', 'is-active" data-product-variant-id="3003"')):
+            with self.assertRaises(ValueError):
+                self.parse(html=changed)
+
     def test_shop_price_payload_respects_both_vat_modes(self):
         from inventory_hub.catalog_types import ShopImportOptions
         from inventory_hub.services.catalog_import import _prices
@@ -221,6 +232,31 @@ class ArigaCrawlerTests(unittest.TestCase):
         self.assertEqual(len(etree.fromstring(raw)), 2)
         self.assertEqual(client.calls[1][0], 'POST')
         self.assertEqual(client.calls[1][2]['data']['page'], '2')
+
+    def test_only_initial_index_can_isolate_a_malformed_detail_after_complete_pagination(self):
+        links = ''.join(f'<a class="product-name" href="/fixture/prod_{num}.html">Fixture</a>'
+                        for num in range(100,150))
+        def read(first, bad, extra=False):
+            pages = [Response(AUTH+'<p>Zobrazeno všech 50 produktů</p>'+links), Response(bad)]
+            for num in range(101,150):
+                source = page().replace('SUP-A', f'FIX-{num}').replace('"100"', f'"{num}"')
+                pages.append(Response(bad if extra and num == 123 else source))
+            client = Client(pages)
+            session = ariga_b2b.Session(client, ariga_b2b.time.monotonic() + 60, 1000000)
+            with patch.object(ariga_b2b.time, 'sleep'):
+                return ariga_b2b.collect(session, adapter.document(HOME), first_index=first)
+        malformed = page().replace('SUP-A','')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'fixture.xml'
+            path.write_bytes(read(True, malformed))
+            with self.assertRaises(ValueError):
+                adapter.parse_catalog(path,'ariga',CFG)
+            records = adapter.parse_catalog(path,'ariga',CFG,first_index=True)
+            self.assertEqual((len(records),records.review_pages),(49,('100',)))
+        for first, bad, extra in ((False,malformed,False),(True,malformed,True),
+                                  (True,page(currency='Kč'),False),(True,page().replace(AUTH,''),False)):
+            with self.assertRaises(catalog.CatalogError):
+                read(first,bad,extra)
 
     def test_incomplete_repeated_or_changed_listing_stops_before_indexing(self):
         for second in (listing(total=2), listing('200', total=3)):
