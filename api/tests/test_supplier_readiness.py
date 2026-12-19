@@ -140,6 +140,23 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         self.assertCountEqual(rows["lasting"]["formats"], ["PDF", "ISDOC"])
         self.assertCountEqual(rows["northfinder"]["formats"], ["PDF", "XLS", "XLSX"])
 
+    async def test_registered_brand_before_first_invoice_without_creating_offers(self):
+        self.config("total-outdoor", {"name": "Total Outdoor", "is_active": True})
+        async with self.sessions.begin() as db:
+            await db.execute(text("""
+                INSERT INTO sku_brands(code, name, kind, suppliers, source_ref, created_by)
+                VALUES ('QA','Trail Lab','brand','[{"name":"Total Outdoor"}]','test','test')
+            """))
+            await db.execute(text("UPDATE products SET brand='Trail Lab' WHERE id=:id"), {"id": self.product_id})
+        row = (await self.rows_for(2026))["total-outdoor"]
+        self.assertEqual([x["name"] for x in row["brands"]], ["Trail Lab"])
+        self.assertEqual((row["coverage"]["cards"], row["coverage"]["linked_cards"]), (1, 0))
+        async with self.sessions() as db:
+            self.assertFalse(await db.scalar(text("SELECT count(*) FROM suppliers WHERE code='total-outdoor'")))
+        self.config("another", {"name": "Total Outdoor", "is_active": True})
+        row = (await self.rows_for(2026))["total-outdoor"]
+        self.assertFalse(row["brands"])
+
     async def test_complete_csv_keeps_hidden_child_with_newer_buyers_source_and_scoped_gaps(self):
         csv = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n"
                "MODEL;;1;1;Model;Snow lab;\n"

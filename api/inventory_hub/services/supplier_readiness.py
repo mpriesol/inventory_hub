@@ -131,15 +131,16 @@ async def report(db, configs, year, *, detail=None, archive=None):
     """)))
     invoices = await _invoices(db, year)
     detail = detail or Breakdown()
-    await detail.register(db, codes)
+    await detail.register(db, codes, configs.values())
     await detail.invoices(db, year)
     availability = {r.code: r for r in await db.execute(text("""
         SELECT s.code, a.feed_key, a.last_success_at, a.last_error
         FROM supplier_availability_settings a JOIN suppliers s ON s.id=a.supplier_id
     """))}
     catalogs = await catalog_coverage(db, codes, detail=detail)
-    if "activent-365" in catalogs:
-        await detail.preview_feed(db, "activent-365", catalogs["activent-365"])
+    for code in ("activent-365", "vertone"):
+        if code in catalogs:
+            await detail.preview_feed(db, code, catalogs[code])
     shops, unassigned = await shop_coverage(db, codes, detail=detail, archive=archive)
     items = []
     for subject, owner in goods.items():

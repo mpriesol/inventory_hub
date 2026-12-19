@@ -102,6 +102,13 @@ def _context(policy, cfg, fingerprint, supplier):
         'missing_visibility': SupplierAvailabilitySettings.missing_visibility,
         'missing_availability': SupplierAvailabilitySettings.missing_availability,
         'alternative_available': _available_alternative()})), else_=_json_object({}))
+    if supplier == 'vertone':
+        fact = SupplierAvailabilityObservation
+        # A change from one to two units changes the label even if both are available.
+        verified = values['available'].is_(True) & (fact.quantity_kind == 'exact') & (fact.quantity >= 2)
+        extra = case((values['available'].is_(None) | verified, _json_object({})),
+                     else_=_json_object({'stock_rule': 'verify'}))
+        missing = missing.op('||')(extra)
     if supplier == 'northfinder':
         fact = SupplierAvailabilityObservation
         effective = values['available']

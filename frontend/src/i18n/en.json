@@ -332,7 +332,7 @@
     "proposals": "Read-only preview",
     "previewCounts": "Possible matches {{matches}} · Review {{conflicts}} · No match {{unmatched}}",
     "proposalHelp": "A suggestion shows the existing card SKU. Check the brand and exact variant before linking.",
-    "exclusions": "The feed has {{accepted}} unambiguous items. Counts exclude rows with missing GTIN ({{missing}}), invalid GTIN ({{invalid}}), duplicate GTIN ({{duplicate}}) or missing name or brand ({{incomplete}}).",
+    "exclusions": "The feed has {{accepted}} unambiguous items. Counts exclude rows with missing code or GTIN ({{missing}}), invalid code or GTIN ({{invalid}}), duplicate code or GTIN ({{duplicate}}) or missing name or brand ({{incomplete}}).",
     "gapHelp": "Items without an unambiguous active card match. Check identifiers before creating a card.",
     "helpTitle": "Column guide",
     "expired": "Unable to load the list. Refresh the report and try again.",

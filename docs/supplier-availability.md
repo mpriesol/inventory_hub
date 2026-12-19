@@ -5,6 +5,10 @@
 V **Nastavenia → Dostupnosť → Northfinder** zvoľte **Skontrolovať rozsah synchronizácie**. Náhľad ukazuje stav profilu BIKETREK/NORTHFINDER, počet miestnych kariet, samostatných produktov a variantov aj prípadné prekážky. Operátor ho môže načítať. Administrátor môže potvrdiť zapnutie alebo vypnutie. Pri stratenej odpovedi obnovte náhľad a skontrolujte uložený stav. [Otvoriť nastavenie](https://hub.biketrek.sk/settings/availability?supplier=northfinder)
 
 
+### Vertone
+
+Najprv načítajte [produkty](supplier-catalog.md#vertone), potom zvoľte samostatný zdroj skladu. Na overenie dostupnosti musí sedieť presný objednávací kód aj platný GTIN s aktívnou katalógovou položkou. Pre dodanie **do 5 dní** sú potrebné aspoň dva kusy v poli onStock. Jeden kus, nula alebo neznámy počet znamenajú **overíme**. Vzdialená zásoba onStockSuppliers sa nepripočíta. Riadok s neplatným množstvom alebo rozdielnou identitou neobnoví staršie pozorovanie. Načítanie nezapína publikovanie a neovplyvní vlastnú zásobu.
+
 ### Activent 365
 
 [Spoločný zdroj produktov](supplier-catalog.md#activent-365) používa pre aktuálny počet u dodávateľa iba celé nezáporné `availability`. Nula znamená nulový počet u dodávateľa. Prázdna alebo chybná hodnota nezakladá nulu. `availability7d` sa k tomuto stavu nepripočítava. Odmietnuté a chýbajúce identifikátory ostávajú v diagnostike. Indexovanie katalógu nezapína pravidelné sťahovanie dostupností ani publikovanie na e-shop.

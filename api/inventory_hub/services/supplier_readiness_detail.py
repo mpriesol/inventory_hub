@@ -20,11 +20,16 @@ class Breakdown:
         self.documents = defaultdict(set)
         self.availability = set()
 
-    async def register(self, db, codes):
+    async def register(self, db, codes, connections=()):
         names = defaultdict(set)
         for code, name in await db.execute(select(Supplier.code, Supplier.name).where(Supplier.is_active)):
             names[brand_key(name)].add(code)
             names[brand_key(code)].add(code)
+        # Registered brands exist before a first invoice or feed creates the DB owner.
+        for connection in connections:
+            if connection.code in codes and connection.is_active and not connection.config_error:
+                names[brand_key(connection.name)].add(connection.code)
+                names[brand_key(connection.code)].add(connection.code)
         self.names = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1}
         for item in (await list_brands(db))["brands"]:
             if item["kind"] != "brand":
