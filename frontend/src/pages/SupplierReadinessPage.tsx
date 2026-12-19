@@ -191,7 +191,7 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
     try {
       if (!file.size || file.size > 96000) throw Error();
       const value = (await file.text()).trimEnd();
-      if (!value || value.split(/\r?\n/).some(line => !/^(?:TI-[A-Z0-9-]+|[1-9]\d*)\t[1-9]\d*\t[^\t]+\t[^\t]+\t[^\t]+$/.test(line))) throw Error();
+      if (!value || value.split(/\r?\n/).some(line => !/^(?:TI-[A-Z0-9-]+|[1-9]\d*)\t[1-9]\d*\t[^\t]+\t[^\t]+\t[^\t]+(?:\t[A-Za-z0-9_.-]+\t[A-Za-z0-9_.-]+\t[1-9]\d*)?$/.test(line))) throw Error();
       setReferences(value);
     } catch { setBadFile(true); } finally { setReading(false); }
   }
@@ -218,6 +218,7 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
         {canReview && query.supplier === 'tilak' && <div>
           <label>{t(bike ? 'readiness.bikeFile' : 'readiness.variantFile')} <input type="file" accept=".tsv,.txt" disabled={reading}
             onChange={event => void loadReferences(event.currentTarget.files?.[0])}/></label>
+          <p>{t('readiness.bikeEvidence')}</p>
           {badFile && <p role="alert">{t('readiness.invalidFile')}</p>}
           {references && <p role="status">{t('readiness.variantRows', { count: references.split('\n').length })}</p>}
         </div>}

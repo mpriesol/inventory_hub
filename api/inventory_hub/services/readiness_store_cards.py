@@ -21,11 +21,20 @@ SIZE = re.compile(r'(?:XS|S|M|L|XL|XXL|XXXL)(?:-LONG|-SHORT)?|S-M|L-XL')
 TILAK_SKU = re.compile(r'TI-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}')
 
 
-def _references(data):
+def _references(data, targets=None):
     """Supplementary xTrek variant references. Never treated as a full shop export."""
-    result, native = {}, set()
+    result, native, bike_codes, bike_ids = {}, set(), set(), set()
     for line in data.splitlines():
-        sku, ident, model, colour, size = line.split('\t')
+        sku, ident, model, colour, size, *target = line.split('\t')
+        if target:
+            parent, code, variant_id = target
+            if (targets is None or not re.fullmatch(r'[1-9][0-9]{0,17}', variant_id)
+                    or variant_id in bike_ids or code.casefold() in bike_codes
+                    or any(not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', key) for key in (parent, code))):
+                raise ValueError('Invalid BIKETREK reference')
+            bike_codes.add(code.casefold())
+            bike_ids.add(variant_id)
+            targets[sku] = (parent, code, variant_id)
         if (not (TILAK_SKU.fullmatch(sku) or sku == ident) or not re.fullmatch(r'[1-9][0-9]{0,17}', ident)
                 or sku in result or ident in native or not all(0 < len(v) <= 100 and v.strip() == v
                     and v.isprintable() for v in (model, colour, size))):
@@ -86,7 +95,7 @@ def _tilak(sku, name, bike, reference):
             and (not axes or set(_words(axes, 'Tilak')) <= local))
 
 
-def _tilak_remote(row, ref):
+def _tilak_remote(row, ref, target=None):
     """Match the actual family model and both variant axes. Keep colour order and length."""
     item, _, _, conflict, title = row
     if (conflict or not ref or not item.is_variant or not item.parent_code or not item.external_id
@@ -95,12 +104,17 @@ def _tilak_remote(row, ref):
     _, model, colour, size = ref
     name, sep, axes = title.partition(' · ')
     label = re.split(r' [–—] ', name, maxsplit=1)[0]
-    return (bool(sep) and normalized(label, 'Tilak') == normalized(model, '')
-            and normalized(axes, '') in (normalized(colour + ' ' + size, ''), normalized(size + ' ' + colour, ''))
+    if target and target != (item.parent_code, item.code, item.external_id):
+        return False
+    # Short shop listings can omit all parameters. The separate variant export
+    # must identify the exact native leaf. Never replace a contradictory value.
+    axes_ok = (normalized(axes, '') in (normalized(colour + ' ' + size, ''), normalized(size + ' ' + colour, ''))
+               if sep else bool(target))
+    return (axes_ok and normalized(label, 'Tilak') == normalized(model, '')
             and SIZE.fullmatch(normalized(size, '').upper().replace('3XL', 'XXXL').replace(' ', '-')) is not None)
 
 
-def _other_code(sku, name, shop, ref, choices, bt, xt, blocked, parents, quarantine):
+def _other_code(sku, name, shop, ref, choices, bt, xt, blocked, parents, quarantine, evidence=None):
     if (not ref or bt[sku.casefold()] or any(shop.barcodes) or len(choices) != 1
             or not name.startswith('Tilak | ')):
         return None
@@ -111,16 +125,17 @@ def _other_code(sku, name, shop, ref, choices, bt, xt, blocked, parents, quarant
     target = remote[0]
     native, model, colour, size = ref
     # A numerical xTrek SKU alone can never create a new Tilak card.
-    if (not _tilak_remote(remote, ref) or shop.parent_code != target.parent_code
+    if (not _tilak_remote(remote, ref, evidence) or shop.parent_code != target.parent_code
             or not re.fullmatch(r'T-[A-Za-z0-9]+-[0-9]+-[A-Za-z0-9-]+', target.code)
             or not target.code.casefold().endswith('-' + normalized(size, '').replace(' ', '-'))
             or _variant_key(name) != _variant_key(f'{model} {colour} {size}')
-            or _variant_key(name) != _variant_key(remote[4])
+            or ' · ' in remote[4] and _variant_key(name) != _variant_key(remote[4])
             or not (sku == native and sku.isdigit() or TILAK_SKU.fullmatch(sku)
                     and _variant_key(name) == _words(sku[3:], ''))):
         return None
     return dict(hub_sku=target.code, bike_parent=target.parent_code, bike_product_id=target.external_product_id,
-                bike_variant_id=target.external_id, offer_name=remote[4], colour=colour, size=size)
+                bike_variant_id=target.external_id, offer_name=remote[4], colour=colour, size=size,
+                require_hub_axes=' · ' not in remote[4])
 
 
 def _primus_pair(sku, name, ean, parent, bt, xt, blocked, parents, quarantine, proof, claimed):
@@ -146,7 +161,7 @@ def _primus_pair(sku, name, ean, parent, bt, xt, blocked, parents, quarantine, p
                 bike_variant_id=remote.external_id if remote.is_variant else None, offer_name=title)
 
 
-def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed, references, excluded):
+def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed, references, excluded, targets=None):
     proof = Evidence(content)
     refs = _admin_refs(proof.admin)
     brand = BRANDS[supplier]
@@ -156,6 +171,7 @@ def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed,
     parents, blocked, owners = set(proof.parents), set(), Counter()
     xt, bt = defaultdict(list), defaultdict(list)
     names = defaultdict(set)
+    incomplete = defaultdict(set)
     for data, index in ((trek, xt), (bike, bt)):
         for row in data[2]:
             item, maker, labels, conflict, title = row
@@ -167,6 +183,9 @@ def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed,
                 names[_words(title, brand)].add(key)
                 if supplier == 'tilak':
                     names[_variant_key(title)].add(key)
+            if (supplier == 'tilak' and index is bt and item.code.startswith('T-')
+                    and item.parent_code and ' · ' not in title):
+                incomplete[item.parent_code.casefold()].add(key)
             if key in codes or supplier == 'tilak' and (item.code.startswith('T-') or detail.brand(maker) == brand):
                 index[key].append(row)
                 if (conflict or detail.brand(maker) != brand
@@ -193,12 +212,16 @@ def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed,
         same_title = names[_words(name, brand)] - {key}
         if supplier == 'vavrys' and bt['pr-' + key]:
             same_title.discard('pr-' + key)
-        if same_title or supplier == 'tilak' and names[_variant_key(name)] != {key}:
+        target = (targets or {}).get(sku)
+        choices = names[_variant_key(name)] - {key} if supplier == 'tilak' else set()
+        if target:
+            choices.add(target[1].casefold())
+        if same_title or choices:
             if supplier == 'tilak':
-                other_code = _other_code(sku, name, shop, references.get(sku), names[_variant_key(name)] - {key},
-                                         bt, xt, blocked, parents, quarantine)
+                other_code = _other_code(sku, name, shop, references.get(sku), choices | same_title,
+                                         bt, xt, blocked, parents, quarantine, target)
             if not other_code:
-                excluded[sku] = 'shopTitle'
+                excluded[sku] = 'bikeProof' if target else 'shopTitle'
                 continue
         if (shop.code != sku or title != name or tuple(filter(None, shop.barcodes)) != ((ean,) if ean else ())
                 or (shop.parent_code or '').casefold() in quarantine):
@@ -244,6 +267,9 @@ def _verified(content, page, supplier, detail, trek, bike, taken_names, claimed,
                 continue
         else:
             ref = references.get(sku)
+            if not other_code and not bt[key] and incomplete.get((parent or '').casefold()):
+                excluded[sku] = 'bikeIncomplete'
+                continue
             if (ean or not other_code and not _tilak(sku, name, bt[key], ref) or references and not ref):
                 excluded[sku] = 'tilak' if TILAK_SKU.fullmatch(sku) else 'tilakCode'
                 continue
@@ -292,12 +318,14 @@ async def _owner(db, item, shop_id):
         actual = product_links.axes(facts['attributes'])
     except product_links.LinkError:
         return None
+    if item.get('require_hub_axes') and actual.keys() != expected.keys():
+        return None
     if any(normalized(expected.get(k, ''), '') != normalized(v, '') for k, v in actual.items()):
         return None
     return card.id
 
 
-def _bike_only(content, page, detail, trek, bike, taken_names, claimed, references, excluded):
+def _bike_only(content, page, detail, trek, bike, taken_names, claimed, references, excluded, targets=None):
     """Review a BIKETREK-only variant against a dated, independently checked variant export."""
     admin = Evidence(content)
     taken = admin.parents | {s.casefold() for s in admin.admin.quarantined_identifiers}
@@ -321,10 +349,12 @@ def _bike_only(content, page, detail, trek, bike, taken_names, claimed, referenc
         ident, model, colour, size = ref
         display = f'Tilak | {model} {size} {colour}'
         if (detail.brand(maker) != 'Tilak' or any(detail.names.get(brand_key(s)) != 'tilak' for s in labels)
-                or record.code != sku or not _tilak_remote(row, ref) or record.external_id != ident
+                or record.code != sku or not _tilak_remote(row, ref, (targets or {}).get(sku))
+                or record.external_id != ident
+                or ' · ' not in name and normalized(sku[3:], '') != normalized(f'{model} {colour} {size}', '')
                 or name.partition(' · ')[0] != title or not goods(display) or (True, record.external_id) in claimed
                 or _words(display, 'Tilak') != _words(sku[3:], '') or not sku.endswith('-' + size.upper())
-                or _words(display, 'Tilak') in taken_names or titles[_variant_key(display)] != {key}):
+                or _words(display, 'Tilak') in taken_names or titles[_variant_key(display)] - {key}):
             excluded[sku] = 'bikeProof'
             continue
         items.append(dict(code=sku, name=display, ean='', brand='Tilak', native_id=ident, offer_name=name,
@@ -334,7 +364,8 @@ def _bike_only(content, page, detail, trek, bike, taken_names, claimed, referenc
 
 
 async def store_cards(db, source, page, supplier, detail, evidence, *, bike_only=False):
-    references = _references(evidence)
+    targets = {}
+    references = _references(evidence, targets)
     shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'biketrek', Shop.is_active))
     if not shop_id:
         raise ValueError('Missing BIKETREK')
@@ -351,10 +382,10 @@ async def store_cards(db, source, page, supplier, detail, evidence, *, bike_only
     excluded = {}
     if bike_only:
         items = await asyncio.to_thread(_bike_only, source.content, page, detail, trek, bike, names, claimed,
-                                        references, excluded)
+                                        references, excluded, targets)
     else:
         items = await asyncio.to_thread(_verified, source.content, page, supplier, detail, trek, bike, names, claimed,
-                                        references, excluded)
+                                        references, excluded, targets)
     available = []
     for item in items:
         if 'hub_sku' in item:

@@ -484,6 +484,17 @@ async function input(element, value) {
   await click(document.querySelector('[aria-label="Close modal"]'));
   await click(document.querySelector('.sr-brand').querySelectorAll('.sr-gap-button')[2]);
   assert(action('Skontrolovať karty podľa BIKETREKu').disabled);
+  const proofInput = document.querySelector('.sr-gaps input[type=file]');
+  assert(document.querySelector('.sr-gaps').textContent.includes('kód rodiča, SKU variantu a ID variantu'));
+  async function evidence(value) {
+    Object.defineProperty(proofInput, 'files', {configurable:true, value:[{size:value.length,text:async()=>value}]});
+    await act(async () => { proofInput.dispatchEvent(new window.Event('change',{bubbles:true})); await tick(); });
+  }
+  const proof = 'TI-TEST-BLACK-L\t12\tTest\tBlack\tL\tFAMILY\tTI-TEST-BLACK-L';
+  await evidence(proof);
+  assert(action('Skontrolovať karty podľa BIKETREKu').disabled);
+  await evidence(proof+'\t12');
+  assert(!action('Skontrolovať karty podľa BIKETREKu').disabled);
   await act(async () => root.unmount());
   console.log('Supplier configuration UI checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

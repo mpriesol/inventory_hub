@@ -644,6 +644,18 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         self.assertEqual(excluded, {})
         self.assertEqual([(i['code'], i.get('hub_sku')) for i in selected],
                          [(codes[0], 'T-Test-111-S'), (codes[1], None)])
+        # A compact catalogue without axes must still prevent a second card.
+        old = bike[2][0]
+        bike[2][0] = (*old[:4], old[4].partition(' · ')[0])
+        excluded = {}
+        self.assertEqual(review._verified(content, regular, 'tilak', Breakdown(), trek, bike,
+                                           set(), set(), proof, excluded), [])
+        self.assertEqual(excluded, {c:'bikeIncomplete' for c in codes})
+        targets = {codes[0]: ('FAMILY', 'T-Test-111-S', '71')}
+        candidates = review._verified(content, regular, 'tilak', Breakdown(), trek, bike,
+                                       set(), set(), proof, excluded, targets)
+        self.assertEqual([(i['code'], i.get('hub_sku'), i['require_hub_axes']) for i in candidates],
+                         [(codes[0], 'T-Test-111-S', True)])
 
     async def test_tilak_existing_variant_alias_and_bike_only_review(self):
         import hashlib
@@ -683,6 +695,23 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             if source == 'biketrek':
                 self.assertEqual((await self.client.post(route+'preview', json=scope)).status_code, 409)
             scope['variant_evidence'] = f'{code}\t{ident}\tTest\tBlack\t{size}'
+            original = variants[0 if source == 'xtrek' else 1].pop('parameters')
+            self.assertFalse((await self.client.post(route+'preview', json=scope)).json()['items'])
+            remote = 'T-Test-111-S' if source == 'xtrek' else code
+            native = '11' if source == 'xtrek' else '12'
+            full = scope['variant_evidence'] + f'\tFAMILY\t{remote}\t{native}'
+            extended = dict(scope, variant_evidence=full)
+            if source == 'xtrek':
+                self.assertFalse((await self.client.post(route+'preview', json=extended)).json()['items'])
+                async with self.sessions.begin() as db:
+                    await db.execute(text("""INSERT INTO product_variant_attributes
+                        (product_id, attribute_name, attribute_value, display_order)
+                        VALUES (:id,'Farba','Black',0), (:id,'Veľkosť','S',1)"""), {'id':pid})
+            for bad in (full.replace('FAMILY','WRONG'), full+'0', full.replace(remote,remote+'-B')):
+                self.assertFalse((await self.client.post(route+'preview', json=dict(scope, variant_evidence=bad))).json()['items'])
+            empty_view = (await self.client.post(route+'preview', json=extended)).json()
+            self.assertEqual([i['code'] for i in empty_view['items']], [code])
+            variants[0 if source == 'xtrek' else 1]['parameters'] = original
             wrong = dict(scope, variant_evidence=scope['variant_evidence'].replace('Black','Blue'))
             self.assertFalse((await self.client.post(route+'preview', json=wrong)).json()['items'])
             preview = await self.client.post(route+'preview', json=scope)
@@ -692,6 +721,7 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             self.assertEqual(item.get('hub_sku'), 'T-Test-111-S' if source == 'xtrek' else None)
             data = dict(scope, codes=[code], confirmed=True, preview_hash=preview.json()['preview_hash'])
             variants[0 if source == 'xtrek' else 1]['parameters'][0]['value'] = 'Red'
+            self.assertFalse((await self.client.post(route+'preview', json=extended)).json()['items'])
             self.assertEqual((await self.client.post(route+'apply', json=data)).status_code, 409)
             variants[0 if source == 'xtrek' else 1]['parameters'][0]['value'] = 'Black'
             for replay in (False, True):
