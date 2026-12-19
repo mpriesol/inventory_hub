@@ -146,6 +146,11 @@ function CardReview({query, references}: {query: GapQuery; references?: string})
         <button type="button" disabled={busy || offset + review.checked >= review.total} onClick={() => preview(offset + 50)}>→</button>
         <span>{t('readiness.eligible', {count:review.items.length})}</span>
       </div>
+      {!!review.excluded?.length && <details key={offset} open={!review.items.length}>
+        <summary>{t('readiness.excludedCount', { count: review.excluded.length })}</summary>
+        <div className="sr-gap-list">{review.excluded.map((row, index) =>
+          <div key={index}><div><strong>{row.code}</strong> · {t('readiness.excludedReason.' + row.reason)}</div></div>)}</div>
+      </details>}
       {receipt ? <p role="status">{t('readiness.receipt', receipt)}</p> : <>
         <label><input type="checkbox" disabled={busy || error || !review.items.length}
           checked={!!review.items.length && selected.length === review.items.length}
