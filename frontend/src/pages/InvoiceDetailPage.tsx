@@ -6,7 +6,7 @@ import { accessRevision, hubUser, subscribeAccess } from '../api/access';
 import {
   ArchivedInvoiceDetail, InvoiceOriginalFile, InvoiceMetadataChange, InvoicePaymentMethod, invoicePaymentMethods, InvoicePaymentRequest, InvoicePaymentResult, InvoiceReversalRequest,
   CreditCandidate, getCreditCandidates, addInvoicePayment, downloadInvoiceArchive, downloadInvoiceFile, getArchivedInvoice,
-  getInvoicePaymentOperation, prepareInvoiceProducts, reparseNorthfinderPdf, reverseInvoicePayment, updateArchivedInvoice, useInvoiceFileDueDate,
+  getInvoicePaymentOperation, prepareInvoiceProducts, reparseNorthfinderPdf, reparseSupplierPdf, reverseInvoicePayment, updateArchivedInvoice, useInvoiceFileDueDate,
 } from '../api/invoiceArchive';
 import { invoiceDate, invoiceError, invoiceMoney, InvoicePaymentBadge } from './invoiceArchiveUi';
 import { todayDate } from '../utils/format';
@@ -204,11 +204,12 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
     const startedAccess = accessRevision();
     working.current = true; setBusy(true); setError(''); setMessage('');
     try {
-      const result = await reparseNorthfinderPdf(id);
+      const result = await (invoice?.supplier_code === 'northfinder' ? reparseNorthfinderPdf : reparseSupplierPdf)(id);
       await fresh();
       if (currentId.current !== id || startedAccess !== accessRevision()) return;
       if (result.document_type === 'credit_note' && result.processing?.status === 'complete') setMessage(t('invoiceUpload.creditRecorded'));
       else if (result.processing?.receiving_ready) setMessage(t('invoiceArchive.reparseReady'));
+      else if (result.supplier_code === 'vertone' && result.processing?.status === 'complete') setMessage(t('invoiceArchive.reparseNoCodes'));
       else setError(t('invoiceArchive.reparsePartial'));
     } catch (reason) {
       if (currentId.current !== id || startedAccess !== accessRevision()) return;
@@ -266,7 +267,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
     && (!credit?.opening_required || (signedMoney(creditOpening) && Number(decimalInput(creditOpening)) <= 0));
   const receipts = invoice?.processing?.receipts.filter(receipt => !receipt.archived) ?? [];
   const activeReceipt = receipts.find(receipt => receipt.id === invoice?.receiving_session_id) || receipts[0];
-  const canReparse = invoice?.direction === 'purchase' && invoice.supplier_code === 'northfinder'
+  const canReparse = invoice?.direction === 'purchase' && ['northfinder', 'activent-365', 'vertone', 'warmpeace'].includes(invoice.supplier_code ?? '')
     && invoice.file_type === 'pdf' && !invoice.is_parsed
     && (invoice.source_kind === 'upload' || invoice.source_kind === 'supplier')
     && !invoice.archived_at && invoice.processing_status !== 'processed_without_stock'

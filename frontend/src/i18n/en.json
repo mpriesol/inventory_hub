@@ -6945,6 +6945,7 @@
     "supplierDownloadFailed": "Downloading supplier invoices did not finish successfully.",
     "supplierArchivePending": "Check the processing status in Invoices. Some documents may still need attention.",
     "reparsePdf": "Process saved PDF",
+    "reparseNoCodes": "Lines saved. The Vertone invoice has no item codes or barcodes. Verify the variants before receiving.",
     "reparseReady": "The original document's lines are saved and ready for receiving.",
     "reparsePartial": "The invoice was processed, but receiving preparation did not finish. Check the document and processing status.",
     "reparseFailed": "The saved PDF could not be processed. Refresh the detail to check the invoice status.",

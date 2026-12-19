@@ -6946,6 +6946,7 @@
     "supplierDownloadFailed": "Sťahovanie faktúr od dodávateľa sa nepodarilo dokončiť.",
     "supplierArchivePending": "Skontrolujte stav spracovania vo Faktúrach. Nie všetky doklady musia byť pripravené.",
     "reparsePdf": "Spracovať uložené PDF",
+    "reparseNoCodes": "Položky sú uložené. Doklad Vertone neobsahuje kódy ani EAN. Pred príjmom treba overiť varianty.",
     "reparseReady": "Položky z originálu sú uložené a pripravené na príjem.",
     "reparsePartial": "Faktúra je spracovaná, príprava na príjem sa nedokončila. Overte dokument a stav spracovania.",
     "reparseFailed": "Uložené PDF sa nepodarilo spracovať. Obnovte detail a skontrolujte stav faktúry.",

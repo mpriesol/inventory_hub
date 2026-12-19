@@ -266,10 +266,20 @@ async def register_checklist(payload: invoice_completeness.ChecklistRequest, req
 
 @router.post("/{invoice_id}/reparse-northfinder-pdf")
 async def reparse_northfinder_pdf(invoice_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    return await _reparse_pdf(invoice_id, request, db, northfinder_only=True)
+
+
+@router.post("/{invoice_id}/reparse-supplier-pdf")
+async def reparse_supplier_pdf(invoice_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    return await _reparse_pdf(invoice_id, request, db, northfinder_only=False)
+
+
+async def _reparse_pdf(invoice_id, request, db, *, northfinder_only):
     from inventory_hub.services import invoice_upload
     from inventory_hub.services.invoice_archive import InvoiceArchiveError
     try:
-        return await invoice_upload.reparse_northfinder_pdf(db, invoice_id, actor=_actor(request))
+        return await invoice_upload.reparse_supplier_pdf(db, invoice_id, actor=_actor(request),
+                                                         northfinder_only=northfinder_only)
     except InvoiceArchiveError as error:
         await db.rollback()
         raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None

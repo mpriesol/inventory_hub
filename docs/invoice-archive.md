@@ -53,6 +53,8 @@ The modal accepts several files and submits them in order through the same uploa
 | SK Profi Bike | Validated text PDF via the existing supplier parser. |
 | Zookee | Original PDF with embedded ISDOC; arbitrary scanned/text PDFs are not equivalent. |
 | Lasting | Original ISDOC or PDF with embedded ISDOC. Both formats resolve to the same verified invoice. See [Lasting](lasting.md). |
+| Vertone | Text PDF in EUR with zero VAT and a CZK recap. Freight and used samples are separate. No inferred product identifiers or receiving CSV. |
+| Warmpeace | Pavel Habětín EUR reverse-charge text PDF with variant EANs. Model references and tariff numbers are evidence only. GLS freight stays outside receiving. |
 | Northfinder | Text PDF in the verified Money S5 layouts, including multi-page invoices, or the supported XLS/XLSX export with explicit EUR/net columns. If a spreadsheet omits the invoice number, enter it in the modal. |
 | Paul Lange | Supplier CSV obtained through the existing verified download adapter. Generic manual CSV can be archived but does not manufacture the trusted currency/tax/source contract required for receiving. |
 
@@ -162,6 +164,14 @@ For supplier PDFs and scans, operators may transcribe the printed gross total an
 Select **Faktúra za služby** when uploading in Faktúry to record the issuer as free text without a supplier card. Supply the document number, issue date, due date, currency and gross total. The form may leave explicitly readable PDF fields blank. The archive retains the original and the service document takes part in payments, exports and the calendar. No stock or receiving lines are created.
 
 In **Kontrola úplnosti faktúr**, select an issue-date period and read a CSV, XLSX or text-based PDF checklist. Include Vystaviteľ and Číslo faktúry headers. The preview displays optional issue date, total and currency plus unparseable rows. Comparison uses the issuer and invoice number in the selected period. Findings include links to matched documents and reasons for duplicates, ambiguity or differing facts. Neither endpoint writes invoice data.
+
+## Vertone and Warmpeace originals
+
+**Process saved PDF** in a purchase invoice uses the supplier already attached to the original. The operator endpoint `POST /invoices/{id}/reparse-supplier-pdf` accepts only supported replay adapters (Vertone, Warmpeace, Activent 365 and Northfinder). The previous Northfinder endpoint retains its scope. The original, identity, header, payment history and receiving safeguards also apply to replay via upload. Uploading an old original for the first time requires selecting historical import if its payment state is unknown.
+
+Vertone requires an exact invoice number, matching variable symbol, issuer, dates, zero tax, all row amounts, subtotal and amount due in EUR. A second page can contain the Czech currency recap and footer. Descriptions alone cannot identify variants. Keep all lines for review, including freight and samples, without preparing a receipt.
+
+Warmpeace checks page sequence, the number on every page, unique line numbers, EAN checksums, discounts, rounded line totals and amount due. Advances and unsupported layouts require review. The effective unit cost is the printed discounted line net divided by the invoiced quantity to four decimals. Only goods with verified EANs enter the receiving file. Neither operation changes physical stock.
 
 ## Activent 365 documents
 

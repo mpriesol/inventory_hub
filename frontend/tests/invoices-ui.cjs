@@ -176,6 +176,11 @@ global.fetch = async (path, init = {}) => {
     doc.due_date = doc.original_files[1].comparison.incoming_due_date;
     return reply({ due_date: doc.due_date });
   }
+  if (url.pathname === '/api/invoices/97/reparse-supplier-pdf') {
+    assert.equal(init.method, 'POST');
+    invoices.get(97).is_parsed = true;
+    return reply({ id: 97, supplier_code: 'vertone', processing: { status: 'complete', parsed_lines: 1, stored_lines: 1, receiving_ready: false } });
+  }
   if (url.pathname === '/api/invoices/15/reparse-northfinder-pdf') {
     assert.equal(init.method, 'POST');
     invoices.get(15).is_parsed = true;
@@ -669,6 +674,12 @@ global.fetch = async (path, init = {}) => {
   await render('/invoices/15');
   await click('invoice-reparse-pdf');
   assert(document.body.textContent.includes(i18n.t('invoiceArchive.reparseReady')));
+  assert(!element('invoice-reparse-pdf'));
+  invoices.set(97, makeInvoice(97, { supplier_code: 'vertone', source_kind: 'upload', is_parsed: false, receiving_status: 'not_started',
+    receiving_session_id: null, receiving_invoice_number: null, lines: [] }));
+  await render('/invoices/97');
+  await click('invoice-reparse-pdf');
+  assert(document.body.textContent.includes(i18n.t('invoiceArchive.reparseNoCodes')));
   assert(!element('invoice-reparse-pdf'));
   invoices.set(96, makeInvoice(96, { document_type: 'credit_note', receiving_session_id: null, receiving_invoice_number: null,
     finance: finance({ gross_amount: '-12.00', outstanding_amount: '-12.00' }),

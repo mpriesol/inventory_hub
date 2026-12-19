@@ -336,7 +336,7 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
     if owner is None and not service_invoice:
         raise InvoiceArchiveError('invoice_owner_missing', 404)
     complete_unparsed_pdf = (complete_unparsed_pdf and direction == 'purchase' and source_kind == 'upload'
-                             and owner is not None and owner.code in ('northfinder', 'activent-365'))
+                             and owner is not None and owner.code in invoice_pdf.COMPLETABLE_PDFS)
     fingerprint = source_fingerprint or source_hash(header, parsed)
     if not isinstance(fingerprint, str) or not re.fullmatch(r'[0-9a-f]{64}', fingerprint):
         raise InvoiceArchiveError('invoice_source_invalid', 422)
