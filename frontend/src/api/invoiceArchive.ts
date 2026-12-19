@@ -131,6 +131,16 @@ export const useInvoiceFileDueDate = (id: number, fileId: number, expectedDueDat
 export const reparseNorthfinderPdf = (id: number) => hubRequest<InvoiceUploadResult>(`${base}/${id}/reparse-northfinder-pdf`, { method: 'POST' });
 export const reparseSupplierPdf = (id: number) => hubRequest<InvoiceUploadResult>(`${base}/${id}/reparse-supplier-pdf`, { method: 'POST' });
 
+export interface WarmpeacePreview {
+  preview_hash: string; imported_at: string;
+  items: Array<{ line_id: number; native_id: string; parent: string; name: string; sku: string }>;
+}
+export const previewWarmpeaceCards = (id: number, line_ids: number[]) =>
+  hubRequest<WarmpeacePreview>(base + '/' + id + '/warmpeace-cards/preview', { line_ids });
+export const saveWarmpeaceCards = (id: number, line_ids: number[], preview_hash: string) =>
+  hubRequest<{ created: number; replayed: boolean }>(base + '/' + id + '/warmpeace-cards/apply',
+    { line_ids, preview_hash, confirmed: true });
+
 export type InvoiceSupplierOption = { code: string; name: string; download_strategy?: string; is_active?: boolean };
 export async function getArchiveSuppliers(signal?: AbortSignal): Promise<InvoiceSupplierOption[]> {
   const value = await hubRequest<InvoiceSupplierOption[] | { suppliers?: InvoiceSupplierOption[]; items?: InvoiceSupplierOption[] }>('/api/suppliers', undefined, signal);

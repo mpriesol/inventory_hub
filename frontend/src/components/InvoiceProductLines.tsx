@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import type { ArchivedInvoiceDetail } from '../api/invoiceArchive';
+import { hubUser } from '../api/access';
+import type { ArchivedInvoiceDetail, WarmpeacePreview } from '../api/invoiceArchive';
 import { invoiceMoney } from '../pages/invoiceArchiveUi';
 import { StockCardLink } from './product/StockCardLink';
 
@@ -9,18 +10,28 @@ interface Props {
   invoice: ArchivedInvoiceDetail;
   disabled: boolean;
   onPrepare: (lineIds: number[]) => void;
+  onAtomerCards: (ids: number[], hash?: string) => Promise<WarmpeacePreview | null>;
 }
 
-export function InvoiceProductLines({ invoice, disabled, onPrepare }: Props) {
+export function InvoiceProductLines({ invoice, disabled, onPrepare, onAtomerCards }: Props) {
   const { t, i18n } = useTranslation();
   const [selection, setSelection] = useState<Set<number>>(new Set());
   const eligible = invoice.lines.filter(line => line.can_prepare && !line.draft_id);
   const selected = eligible.filter(line => selection.has(line.id));
+  const [preview, setPreview] = useState<WarmpeacePreview | null>(null);
+  const canCheck = invoice.supplier_code === 'warmpeace' && invoice.is_parsed && !invoice.archived_at
+    && !invoice.receiving_session_id && !invoice.processing?.receipts.length && invoice.processing_status !== 'processed_without_stock'
+    && (!hubUser() || hubUser()?.role === 'admin');
+  const valid = selected.length > 0 && selected.length <= 100 && selected.every(line =>
+    !line.matched_product_id && line.line_type === 'goods' && line.ean && line.card_status !== 'ambiguous');
+  const reviewed = valid && preview && preview.items.length === selected.length
+    && preview.items.every(item => selected.some(line => line.id === item.line_id && line.ean === item.sku)) ? preview : null;
   const allSelected = eligible.length > 0 && selected.length === eligible.length;
   const money = (value: string | number | null) => invoiceMoney(value, invoice.currency, i18n.language);
   const columns = ['line', 'ean', 'code', 'description', 'quantity', 'unitPrice', 'total_amount', 'linkedProduct'];
   const isAmount = (key: string) => ['quantity', 'unitPrice', 'total_amount'].includes(key);
   function toggle(id: number) {
+    setPreview(null);
     setSelection(previous => {
       const next = new Set(previous);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -33,11 +44,23 @@ export function InvoiceProductLines({ invoice, disabled, onPrepare }: Props) {
     {eligible.length > 0 && <div className="actions" style={{ marginBottom: '.7rem' }}>
       <label className="check"><input type="checkbox" checked={allSelected}
         ref={node => { if (node) node.indeterminate = selected.length > 0 && !allSelected; }}
-        disabled={disabled} data-testid="invoice-select-products" onChange={() => setSelection(new Set(allSelected ? [] : eligible.map(line => line.id)))} />
+        disabled={disabled} data-testid="invoice-select-products" onChange={() => { setPreview(null); setSelection(new Set(allSelected ? [] : eligible.map(line => line.id))); }} />
         {t('invoiceArchive.selectProductsForPreparation')}</label>
       <button type="button" className="primary" disabled={disabled || !selected.length} data-testid="invoice-prepare-selected"
         onClick={() => onPrepare(selected.map(line => line.id))}>{t('invoiceArchive.prepareProducts', { count: selected.length })}</button>
+      {canCheck && <button type="button" disabled={disabled || !valid} data-testid="warmpeace-preview"
+        onClick={async () => setPreview(await onAtomerCards(selected.map(line => line.id)))}>
+        {t('invoiceArchive.checkAtomer')}</button>}
     </div>}
+    {reviewed && <section className="notice" data-testid="warmpeace-review">
+      <strong>{t('invoiceArchive.checkAtomerHelp', { date: new Date(reviewed.imported_at).toLocaleDateString(i18n.language) })}</strong>
+      <ul>{reviewed.items.map(item => <li key={item.line_id}>{item.name} · {item.parent} · {item.sku}</li>)}</ul>
+      <button type="button" disabled={disabled} data-testid="warmpeace-save" onClick={async () => {
+        setPreview(null);
+        await onAtomerCards(reviewed.items.map(item => item.line_id), reviewed.preview_hash);
+        setSelection(new Set());
+      }}>{t('invoiceArchive.saveAtomer', { count: reviewed.items.length })}</button>
+    </section>}
     <div className="table-scroll"><table><thead><tr>
       {eligible.length > 0 && <th scope="col">{t('receiving.products.select')}</th>}
       {columns.map(key => <th scope="col" key={key} className={isAmount(key) ? 'amount' : ''}>{t(`invoiceArchive.${key}`)}</th>)}

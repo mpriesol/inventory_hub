@@ -173,6 +173,12 @@ Vertone requires an exact invoice number, matching variable symbol, issuer, date
 
 Warmpeace checks page sequence, the number on every page, unique line numbers, EAN checksums, discounts, rounded line totals and amount due. Advances and unsupported layouts require review. The effective unit cost is the printed discounted line net divided by the invoiced quantity to four decimals. Only goods with verified EANs enter the receiving file. Neither operation changes physical stock.
 
+### Existing Warmpeace variants in xTrek
+
+In a parsed, unprocessed Warmpeace invoice an administrator can select missing goods and choose **Overiť vybrané varianty v xTreku**. The preview uses the complete stored administrative export. Only an explicit Atomer variant code equal to its own unique, verified EAN can be retained as a legacy SKU. The parent must have the W prefix and the exact printed reference. Both records must identify Warmpeace. Check names, colors and sizes before confirming **Vytvoriť karty iba v Hube**.
+
+The application rechecks the export, selected invoice lines, pending drafts and current identity owners under locks. A changed export, ambiguous selection or existing owner blocks the whole selection. The matching line stores the original export fingerprint, native ID, parent, operator and card ID. Retrying the same confirmation returns the recorded outcome. This creates no Upgates mapping, receipt, purchase cost, payment or shop write. Existing new-card tracking policy is unchanged.
+
 ## Activent 365 documents
 
 Activent 365 accepts Czech and English Altus VARIO EUR originals with zero-rated VAT. It validates page numbers, document identity, quantities and printed totals. Freight, payment discounts and turnover credits stay in the archive and are excluded from goods receiving. Uploading the same original can complete an unparsed record while preserving manual payments. Completion requires matching original bytes and compatible stored financial and date fields; a different print remains subject to reconciliation.

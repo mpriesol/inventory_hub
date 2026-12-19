@@ -176,6 +176,17 @@ global.fetch = async (path, init = {}) => {
     doc.due_date = doc.original_files[1].comparison.incoming_due_date;
     return reply({ due_date: doc.due_date });
   }
+  if (url.pathname === '/api/invoices/98/warmpeace-cards/preview') {
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(body, { line_ids: [71] });
+    return reply({ preview_hash: 'b'.repeat(64), imported_at: '2026-10-01T10:00:00Z',
+      items: [{ line_id: 71, sku: '4000000000006', name: 'Test S', parent: 'W0001', native_id: '2' }] });
+  }
+  if (url.pathname === '/api/invoices/98/warmpeace-cards/apply') {
+    assert.deepEqual(body, { line_ids: [71], preview_hash: 'b'.repeat(64), confirmed: true });
+    Object.assign(invoices.get(98).lines[0], { matched_product_id: 18, product_sku: '4000000000006', can_prepare: false });
+    return reply({ created: 1, replayed: false });
+  }
   if (url.pathname === '/api/invoices/97/reparse-supplier-pdf') {
     assert.equal(init.method, 'POST');
     invoices.get(97).is_parsed = true;
@@ -681,6 +692,20 @@ global.fetch = async (path, init = {}) => {
   await click('invoice-reparse-pdf');
   assert(document.body.textContent.includes(i18n.t('invoiceArchive.reparseNoCodes')));
   assert(!element('invoice-reparse-pdf'));
+  invoices.set(98, makeInvoice(98, { supplier_code: 'warmpeace', receiving_session_id: null, receiving_invoice_number: null,
+    lines: [{ id: 71, line_number: 1, product_name: 'Warmpeace fixture', ean: '4000000000006', line_type: 'goods', can_prepare: true }] }));
+  await render('/invoices/98');
+  assert(required('warmpeace-preview').disabled);
+  await click('invoice-select-product-71');
+  await click('warmpeace-preview');
+  assert(required('warmpeace-review').textContent.includes('Test S'));
+  await click('invoice-select-product-71');
+  assert(!element('warmpeace-save'));
+  await click('invoice-select-product-71');
+  await click('warmpeace-preview');
+  await click('warmpeace-save');
+  assert(!element('warmpeace-save') && !element('warmpeace-preview'));
+  assert(document.body.textContent.includes(i18n.t('invoiceArchive.atomerSaved', { count: 1 })));
   invoices.set(96, makeInvoice(96, { document_type: 'credit_note', receiving_session_id: null, receiving_invoice_number: null,
     finance: finance({ gross_amount: '-12.00', outstanding_amount: '-12.00' }),
     original_files: [{ id: 1, filename: 'main.pdf', is_primary: true, file_type: 'pdf' },

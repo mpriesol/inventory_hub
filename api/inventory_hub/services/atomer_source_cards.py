@@ -116,6 +116,15 @@ def cached_target(source,shop_id,nearby,proofs):
     return dict(product_id=pid,variant_id=vid,sku=r.code,gtins=sorted(gtin),source=origin,observed_at=checked)
 
 
+async def insert_source_card(db, code, name, brand, ean, weight=None):
+    """Only for verified existing Atomer leaves under the shared identity lock."""
+    product = Product(sku=code, name=name, brand=brand, weight_g=weight, group_id=None, created_from_source='atomer')
+    await add_new_cards(db, [product])
+    if ean:
+        await ProductIdentifierService(db).add_identifier(product.id, ean, is_primary=True)
+    return product
+
+
 async def source_cards(db,run_id,details_by_code,*,actor,scopes=None,barcode_corrections=None,zero_barcode_sentinels=None):
     """Return card_ready or blocked for each exact subject. The worker saves the receipt; no remote calls."""
     from inventory_hub.services import atomer_card_batch as cards
@@ -275,10 +284,7 @@ async def source_cards(db,run_id,details_by_code,*,actor,scopes=None,barcode_cor
                 weight=a.get('weight_g')
                 cards.require(len(name)<=500 and (not brand or len(brand)<=100) and
                               (weight is None or type(weight) is int and 0<=weight<2**31),'source_card_metadata_invalid')
-                product=Product(sku=code,name=name,brand=brand,weight_g=weight,group_id=None,created_from_source='atomer')
-                await add_new_cards(db, [product])
-                if source.get('ean'):
-                    await ProductIdentifierService(db).add_identifier(product.id,source['ean'],is_primary=True)
+                product = await insert_source_card(db, code, name, brand, source.get('ean'), weight)
             claims[code]=product.id
             created.add(code)
         except (IntegrityError,cards.CardConflict) as err:
