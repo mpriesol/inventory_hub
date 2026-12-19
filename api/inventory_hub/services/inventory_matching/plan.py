@@ -24,6 +24,7 @@ OFFERS = """
  JOIN supplier_feed_runs r ON r.id=f.last_run_id AND r.feed_id=f.id
  WHERE s.is_active AND f.is_active AND f.feed_type='products' AND f.code<>'stock'
    AND r.status='completed' AND f.last_run_at IS NOT NULL AND o.last_seen_run_id=r.id
+   AND (f.last_run_status IS NULL OR f.last_run_status='completed')
    AND o.is_active AND NOT o.is_discontinued
    AND CASE WHEN s.code='zookee' THEN
       NOT coalesce((o.attributes->'catalog'->'warnings') @> '["stock_feed_only"]'::jsonb,false)
@@ -195,7 +196,7 @@ async def build(db):
     for key, row in rows:
         stats = index.stats[row.supplier]
         if (not key or not row.brand or not row.code or not goods(row.name)
-                or not row.code.isprintable() or row.code.strip() != row.code):
+                or len(row.brand)>100 or len(row.code)>100 or not row.code.isprintable() or row.code.strip() != row.code):
             stats['identity'] += 1
         elif counts[row.supplier, key] != 1 or len(brands[key]) != 1:
             stats['conflict'] += 1
@@ -236,6 +237,7 @@ async def build(db):
                 card = cards.get(pid)
                 item, reason = None, 'variant'
                 if (valid_offer(row, offer) and offer.hub_identity_status == 'unassigned'
+                        and row.code != offer.group_code
                         and (key or same_model(leaf, offer))
                         and compatible(leaf.name, leaf.brand, leaf.sku, offer)
                         and _line_ok(index.by_invoice_code.get((row.supplier, row.code), ()), key, pid)):

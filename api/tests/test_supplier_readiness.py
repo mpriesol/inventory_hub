@@ -417,6 +417,9 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         self.assertEqual(await self.scalar("SELECT count(*) FROM products"),1)
         self.assertEqual(await self.scalar("SELECT count(*) FROM product_supply_sources WHERE is_active"),0)
         async with self.sessions.begin() as db:
+            await db.execute(text("UPDATE supplier_feeds SET last_run_status='failed'"))
+            self.assertFalse((await plan.build(db))[0])
+            await db.execute(text("UPDATE supplier_feeds SET last_run_status='completed'"))
             await db.execute(text("UPDATE supplier_products SET ean='4000000000013' WHERE supplier_sku='V-3'"))
             self.assertFalse((await plan.build(db))[0])
         await self.assert_no_inventory_effects()
