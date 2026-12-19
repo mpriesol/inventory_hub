@@ -310,3 +310,178 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         self.assertEqual((await self.client.get(path, params=dict(params, snapshot="0" * 32))).status_code, 409)
         self.assertEqual(await self.scalar("SELECT count(*) FROM product_supply_sources"), 0)
         await self.assert_no_inventory_effects()
+
+    async def inventory_fixture(self):
+        from datetime import datetime, timezone
+        from catalog_fixtures import product
+        from inventory_hub.db_models import SupplierFeed, SupplierFeedRun, FeedRunStatus
+        from inventory_hub.services.catalog import store_catalog_records
+        self.config('archive-fixture', {'name': 'Trail', 'is_active': True})
+        now = datetime.now(timezone.utc)
+        async with self.sessions.begin() as db:
+            brand_id = await db.scalar(text("""
+                INSERT INTO sku_brands(code,name,kind,suppliers,source_ref,created_by)
+                VALUES ('QA','Trail Lab','brand','[{"name":"Trail"}]','test','test') RETURNING id"""))
+            await db.execute(text("""INSERT INTO sku_brand_aliases(alias_key,brand_id,alias,source_ref,created_by)
+                                  VALUES ('trail lab',:id,'Trail Lab','test','test')"""), {'id':brand_id})
+            await db.execute(text("UPDATE products SET brand='Trail Lab',name='Model A1' WHERE id=:pid"), {'pid':self.product_id})
+            await db.execute(text("INSERT INTO product_identifiers(product_id,value,identifier_type) VALUES (:id,'4000000000006','ean')"),
+                             {'id': self.product_id})
+            feed = SupplierFeed(supplier_id=self.supplier_id, code='products', name='Listing', feed_type='products')
+            run = SupplierFeedRun(feed=feed, run_number=1, status=FeedRunStatus.completed, items_fetched=3)
+            db.add(run)
+            await db.flush()
+            feed.last_run_id, feed.last_run_at = run.id, now
+            items = []
+            for n, ean in enumerate(['4000000000006','4000000000013','4000000000020'], 1):
+                obj = product(n)
+                obj.supplier, obj.code, obj.name = 'archive-fixture', f'V-{n}', f'Model A{n}'
+                obj.brand, obj.eans = 'Trail Lab', [ean]
+                if n == 2:
+                    obj.manufacturer_code = '0002'
+                    obj.mapping_provenance = {'fields': {'manufacturer_code': {
+                        'manufacturer_code_confirmed':True,'value':'0002','scope':'feed','source':'mpn','revision':1}}}
+                items.append((obj, {}))
+            await store_catalog_records(db, feed, run, items, now)
+
+    async def test_inventory_matching(self):
+        from inventory_hub.services.inventory_matching import plan, write
+        await self.inventory_fixture()
+        async with self.sessions.begin() as db:
+            items, stats = await plan.build(db)
+            self.assertEqual([(i['source'], i['sku']) for i in items], [('link','ARCHIVE-1'),('catalog','QA-0002')], stats)
+            self.assertEqual(stats['archive-fixture']['proof'], 1)
+            self.assertFalse(await db.scalar(text("SELECT count(*) FROM product_supply_sources")))
+            delta, receipts = await write.page(db, items, 7, 'test')
+            self.assertEqual((delta['created'],delta['linked']), (1,2), receipts)
+        async with self.sessions.begin() as db:
+            self.assertFalse((await plan.build(db))[0])
+            self.assertEqual((await write.page(db, items, 7, 'test'))[0]['skipped'], 2)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM product_sku_identities")), 1)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM product_supply_sources")), 2)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM shop_products")), 0)
+        await self.assert_no_inventory_effects()
+
+    async def test_inventory_worker(self):
+        from inventory_hub.services.inventory_matching import job
+        await self.inventory_fixture()
+        route = '/suppliers/readiness/matching'
+        self.assertEqual((await self.client.post(route, json={'action':'preview','expected':0}, headers={'Authorization':''})).status_code,401)
+        self.assertEqual((await self.client.post(route, json={'action':'preview','expected':0,'minutes':0})).status_code,422)
+        request = (await self.client.post(route, json={'action':'preview','expected':0})).json()
+        self.assertEqual(request['state'],'checking')
+        await job.cycle(self.sessions.begin)
+        pending = (await self.client.get(route)).json()
+        self.assertEqual(pending['state'],'ready',pending)
+        self.assertEqual(pending['total'], 2)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM product_supply_sources"), 0)
+        data = dict(expected=pending['id'],action='enable',preview=pending['preview'])
+        self.assertEqual((await self.client.post(route,json=dict(data,preview='0'*64))).status_code,409)
+        self.assertEqual((await self.client.post(route,json=data)).status_code,200)
+        self.assertEqual((await self.client.post(route,json=data)).status_code,409)
+        await job.cycle(self.sessions.begin)
+        result = (await self.client.get(route)).json()
+        self.assertEqual(result['state'],'watching',result)
+        self.assertEqual((result['created'],result['linked'],result['skipped']), (1,2,0))
+        await job.cycle(self.sessions.begin)
+        self.assertEqual((await self.client.get(route)).json()['id'],result['id'])
+        from datetime import timedelta
+        with patch.object(job,'now',return_value=job.now()+timedelta(minutes=6)):
+            await job.cycle(self.sessions.begin)
+            self.assertEqual((await self.client.get(route)).json()['id'],result['id'])
+        with patch.object(job,'now',return_value=job.now()+timedelta(hours=25)):
+            await job.cycle(self.sessions.begin)
+            await job.cycle(self.sessions.begin)
+        daily = (await self.client.get(route)).json()
+        self.assertEqual((daily['state'], daily['total']),('watching',0),daily)
+        self.assertEqual(daily['cumulative']['archive-fixture'],{'saved_links':2,'saved_cards':1})
+        stopped = (await self.client.post(route,json=dict(expected=daily['id'],action='stop'))).json()
+        self.assertEqual((stopped['state'],stopped['enabled']),('stopped',False))
+        await self.assert_no_inventory_effects()
+
+    async def test_matching_changes_require_a_new_preview_and_disabled_source_stays_disabled(self):
+        from inventory_hub.services.inventory_matching import job, plan
+        await self.inventory_fixture()
+        route = '/suppliers/readiness/matching'
+        await self.client.post(route, json={'action':'preview','expected':0})
+        await job.cycle(self.sessions.begin)
+        pending = (await self.client.get(route)).json()
+        async with self.sessions.begin() as db:
+            await db.execute(text("""INSERT INTO product_supply_sources(product_id,supplier_product_id,is_active)
+                SELECT :id,id,false FROM supplier_products WHERE supplier_sku='V-1'"""), {'id':self.product_id})
+        await self.client.post(route,json=dict(expected=pending['id'],action='enable',preview=pending['preview']))
+        await job.cycle(self.sessions.begin)
+        fresh = (await self.client.get(route)).json()
+        self.assertEqual((fresh['state'],fresh['enabled'],fresh['changed'],fresh['total']),('ready',False,True,1))
+        self.assertEqual(fresh['stats']['archive-fixture']['held'],1)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM products"),1)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM product_supply_sources WHERE is_active"),0)
+        async with self.sessions.begin() as db:
+            await db.execute(text("UPDATE supplier_products SET ean='4000000000013' WHERE supplier_sku='V-3'"))
+            self.assertFalse((await plan.build(db))[0])
+        await self.assert_no_inventory_effects()
+
+    async def test_matching_invoice_and_complete_atomer_leaf_priority(self):
+        import hashlib
+        from inventory_hub.services.inventory_matching import plan, write
+        await self.inventory_fixture()
+        csv = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n"
+               "MODEL;;1;1;Model;Trail Lab;\n"
+               "EX-1;MODEL;2;1;Model A3;Trail Lab;4000000000020\n"
+               "EX-2;;3;1;Test M;Trail Lab;4000000000037\n").encode()
+        async with self.sessions.begin() as db:
+            await db.execute(text("""
+                INSERT INTO atomer_availability_admin_sources(id,complete,source_sha256,imported_at,content)
+                VALUES (1,true,:sha,now(),:csv)
+            """), {'sha': hashlib.sha256(csv).hexdigest(), 'csv': csv})
+            await invoice_archive.ingest_invoice(db, direction='purchase',source_kind='upload',source_key='order',
+                service_invoice=False, supplier_id=self.supplier_id,
+                metadata={'invoice_number':'order','invoice_date':'2026-01-02','document_type':'invoice'},
+                lines=[{'line_number':1,'supplier_sku':'V-2','quantity':'1','product_name':'Model A2',
+                        'ean':'4000000000013'}],files=[])
+            items, stats = await plan.build(db)
+            self.assertEqual([(i['source'],i['sku']) for i in items],
+                             [('link','ARCHIVE-1'),('xtrek','EX-1'),('xtrek','EX-2'),('invoice','QA-0002')],stats)
+            delta, receipts = await write.page(db,items,15,'test')
+            self.assertEqual((delta['created'],delta['linked']), (3,3),receipts)
+            self.assertFalse((await plan.build(db))[0])
+        await self.assert_no_inventory_effects()
+
+    async def test_ariga_native_sku_and_model_without_inventing_a_barcode(self):
+        from datetime import datetime, timezone
+        from catalog_fixtures import product
+        from inventory_hub.db_models import SupplierFeed, SupplierFeedRun, FeedRunStatus
+        from inventory_hub.services import catalog, supplier_shop_coverage as shops
+        from inventory_hub.services.inventory_matching import plan, write
+        self.config('ariga', {'name': 'Ariga', 'is_active': True})
+        now = datetime.now(timezone.utc)
+        async with self.sessions.begin() as db:
+            await db.execute(text("UPDATE suppliers SET code='ariga', name='Ariga' WHERE id=:sid"),{'sid':self.supplier_id})
+            bike_id = await db.scalar(text("SELECT id FROM shops WHERE code='biketrek'"))
+            await db.execute(text("""INSERT INTO sku_brands(code,name,kind,suppliers,source_ref,created_by)
+                VALUES ('FX','Fenix','brand','[{"name":"Ariga"}]','test','test')"""))
+            feed = SupplierFeed(supplier_id=self.supplier_id,code='products',name='Listing',feed_type='products')
+            run = SupplierFeedRun(feed=feed,run_number=1,status=FeedRunStatus.completed,items_fetched=4)
+            db.add(run)
+            await db.flush()
+            feed.last_run_id, feed.last_run_at = run.id, now
+            store, records = [], []
+            for n, (code, local, barcode) in enumerate([('LR60R','LR60R',''),('HM70R','HM70R','4000000000037'),
+                    ('LR50R','LR50',''),('LR40R','LR40R','invalid')],1):
+                obj = product(n)
+                obj.supplier,obj.code,obj.name = 'ariga',code,'Svítilna Fenix '+code
+                obj.brand,obj.eans = 'Fenix',[]
+                records.append((obj,{}))
+                store.append(dict(product_id=n, code='FX-'+code, manufacturer='Fenix',ean=barcode,
+                                  descriptions=[{'language':'sk','name':'Fenix | '+local}]))
+            await catalog.store_catalog_records(db,feed,run,records,now)
+            await db.flush()
+            with patch.object(shops,'_biketrek',return_value=shops._bike_leaves(bike_id,store,now,strict=True)):
+                items, stats = await plan.build(db)
+                self.assertEqual([x['sku'] for x in items],['FX-HM70R','FX-LR60R'],stats)
+                delta, receipts = await write.page(db,items,14,'test')
+                self.assertEqual((delta['created'],delta['linked']), (2,2),receipts)
+                self.assertFalse((await plan.build(db))[0])
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM product_identifiers WHERE identifier_type='ean'")),1)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM shop_products")),0)
+        await self.assert_no_inventory_effects()

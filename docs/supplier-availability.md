@@ -13,6 +13,10 @@ Najprv načítajte [produkty](supplier-catalog.md#vertone), potom zvoľte samost
 
 [Spoločný zdroj produktov](supplier-catalog.md#activent-365) používa pre aktuálny počet u dodávateľa iba celé nezáporné `availability`. Nula znamená nulový počet u dodávateľa. Prázdna alebo chybná hodnota nezakladá nulu. `availability7d` sa k tomuto stavu nepripočítava. Odmietnuté a chýbajúce identifikátory ostávajú v diagnostike. Indexovanie katalógu nezapína pravidelné sťahovanie dostupností ani publikovanie na e-shop.
 
+## Párovanie pred inventúrou
+
+[Automatické párovanie kariet](supplier-catalog.md#spoločné-párovanie-kariet) pracuje s uloženými produktovými ponukami. Samostatný skladový feed ani údaj o dostupnosti nestačia na založenie karty. Intervaly párovania sú nezávislé od sťahovania a od publikovania dostupnosti.
+
 ## Pre obsluhu
 
 V obrazovke **Dostupnosti a synchronizácia** má každý dodávateľ samostatný zdroj, interval sťahovania, platnosť údajov a vypínač automatického načítavania. Nové nastavenia sú vypnuté. Najprv vyberte nakonfigurovaný feed a uložte nastavenia; potom môžete spustiť načítanie ručne aj bez zapnutia automatiky. Spustenie zaradí úlohu do frontu. Obrazovka zobrazuje prebiehajúci beh, posledný úspech, chybu a ďalší termín.

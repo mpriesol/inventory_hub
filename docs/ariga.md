@@ -87,6 +87,15 @@ adresár a po spracovaní ho odstránia. Nie je potrebná migrácia ani nová
 závislosť. Testy používajú syntetické HTML; úspešné CI nenahrádza prvé úplné
 živé načítanie po uložení serverových prihlasovacích údajov.
 
+## Väzby na karty
+
+[Spoločné párovanie](supplier-catalog.md#spoločné-párovanie-kariet) porovná kód
+z B2B so skutočným predajným SKU v e-shope, aktívnym prefixom značky a modelom.
+Bez EAN na oboch stranách musí existovať jediný zodpovedajúci variant BIKETREK
+s natívnym ID, známym dodávateľom a presnou zhodou značky, kódu a modelu.
+Neplatný EAN sa nepovažuje za chýbajúci. Karta zostane bez čiarového kódu.
+B2B kód sám osebe nevytvorí nové SKU. Odlišné varianty a rozpory ostanú na kontrolu.
+
 ## PDF faktúry bez feedu
 
 `adapters/ariga_invoice.py` podporuje overený jednostranový textový EUR formát

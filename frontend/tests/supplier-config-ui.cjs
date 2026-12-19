@@ -40,12 +40,29 @@ let stored = structuredClone(fixture);
 let failSave = false;
 let lockOnSave = false;
 const writes = [];
+const matchingCommands = [];
+let matching = {id:0,state:'off',enabled:false,minutes:5,hours:24};
 let finishReadiness, finishNextPage, failReport = false;
 global.fetch = async (path, init = {}) => {
   const url = new URL(path, 'https://hub.example.test');
   let data;
   let status = 200;
   if (url.pathname === '/api/suppliers') data = [];
+  else if (url.pathname === '/api/suppliers/readiness/matching') {
+    if (init.method === 'POST') {
+      const arg = JSON.parse(init.body);
+      matchingCommands.push(arg);
+      assert.equal(arg.expected, matching.id);
+      if (arg.action === 'preview') {
+        matching = {...matching, id:1, state:'ready', total:3, preview:'f'.repeat(64), stats:{fixture:{link:2,biketrek:1,proof:4}}};
+      } else if (arg.action === 'enable') {
+        matching = {...matching, id:2, state:'watching', enabled:true, linked:2, created:1, cumulative:{fixture:{saved_links:2,saved_cards:1}}};
+      } else if (arg.action === 'stop') {
+        matching = {...matching, state:'stopped', enabled:false};
+      }
+    }
+    data = matching;
+  }
   else if (url.pathname === '/api/suppliers/readiness') {
     assert.equal(init.method || 'GET', 'GET');
     const year = Number(url.searchParams.get('year'));
@@ -378,6 +395,18 @@ async function input(element, value) {
   assert(document.querySelector('.sr-spin'), 'Cached result renders before refresh finishes');
   await act(async () => { finishReadiness(); await tick(); });
   assert.equal(document.querySelector('.sr-spin'), null);
+  await click(button('Párovanie kariet'));
+  assert.equal(matchingCommands.length, 0);
+  await click(button('Skontrolovať bez zápisu'));
+  assert(document.querySelector('.sr-match').textContent.includes('Prepojiť 2'));
+  assert(document.querySelector('.sr-match').textContent.includes('Založiť 1'));
+  await click(button('Spracovať a zapnúť automatiku'));
+  assert.equal(matchingCommands.at(-1).preview, 'f'.repeat(64));
+  assert(document.querySelector('.sr-match').textContent.includes('Nové väzby 2'));
+  await click(button('Zastaviť'));
+  assert.deepEqual(matchingCommands.map(x=>x.action), ['preview','enable','stop']);
+  assert(document.querySelector('.sr-match').textContent.includes('Zastavené'));
+  await click(document.querySelector('[aria-label="Close modal"]'));
   const info = document.querySelector('.sr-scroll .help-hint button');
   await click(info);
   assert.equal(info.getAttribute('aria-expanded'), 'true');

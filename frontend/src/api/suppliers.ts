@@ -323,3 +323,19 @@ export function confirmReadiness(scope: ReadinessScope, preview_hash: string, co
     body: JSON.stringify({ ...scope, preview_hash, codes, confirmed: true }),
   });
 }
+
+export type MatchingAction = 'preview' | 'enable' | 'once' | 'stop' | 'schedule';
+export type MatchingState = {
+  id: number; state: 'off' | 'checking' | 'ready' | 'queued' | 'applying' | 'watching' | 'failed' | 'completed' | 'interrupted' | 'stopped';
+  enabled: boolean; minutes: number; hours: number; preview?: string; changed?: boolean;
+  total?: number; done?: number; linked?: number; created?: number; skipped?: number; error?: string;
+  stats?: Record<string, Record<string, number>>; finished?: string;
+  cumulative?: Record<string, Record<string, number>>; rescan?: boolean;
+};
+export function inventoryMatching(signal: AbortSignal, command?: {
+  action: MatchingAction; expected: number; minutes: number; hours: number; preview?: string;
+}) {
+  return fetchJSON<MatchingState>(`${API_BASE}/suppliers/readiness/matching`, command ? {
+    signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command),
+  } : {signal});
+}
