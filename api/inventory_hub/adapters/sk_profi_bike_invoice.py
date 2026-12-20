@@ -47,6 +47,12 @@ def _row_pattern(discounted: bool) -> re.Pattern:
 
 
 _ROWS = {discounted: _row_pattern(discounted) for discounted in (False, True)}
+# Only this separately printed, negative allowance is supported. Never treat
+# a generic negative product row as a discount or a supplier payment.
+_PAYMENT_BONUS = re.compile(
+    rf"\s*(\d+)\s+06\s+Bonus za rýchlu platbu\s+1,00\s+Ks\s+-\u200b?({_AMOUNT})\s+"
+    rf"(\d+(?:,\d+)?)\s*%\s+-\u200b?({_AMOUNT})\s*€\s+-\u200b?({_AMOUNT})\s*€\s*"
+)
 _CENT = Decimal("0.01")
 _UNIT_COST = Decimal("0.0001")
 
@@ -72,6 +78,14 @@ class InvoiceLine:
     ean: str = ""
 
 
+class _PaymentBonus(InvoiceLine):
+    line_type = "discount"
+
+    @property
+    def source_facts(self):
+        return {"service_code": "06"}
+
+
 @dataclass(frozen=True)
 class Invoice:
     number: str
@@ -89,7 +103,7 @@ class Invoice:
 
     @property
     def receiving_lines(self) -> tuple[InvoiceLine, ...]:
-        return self.lines
+        return tuple(line for line in self.lines if not isinstance(line, _PaymentBonus))
 
     def csv_bytes(self) -> bytes:
         output = io.StringIO(newline="")
@@ -145,6 +159,17 @@ def _parse_lines(text: str) -> tuple[InvoiceLine, ...]:
             continue
         if index == len(raw_lines) and re.fullmatch(r"\s*(?:Payment terms|Platobné podmienky):[^\n]*", raw):
             continue
+        bonus = None if discount_mode else _PAYMENT_BONUS.fullmatch(raw)
+        if bonus:
+            price, rate, net, gross = map(_decimal, bonus.groups()[1:])
+            if (int(bonus[1]) != len(lines) + 1 or not 0 < price == net < Decimal("100000000")
+                    or not 0 <= rate <= 100 or _money(net * (1 + rate / 100)) != gross
+                    or any(isinstance(line, _PaymentBonus) for line in lines)):
+                raise InvoiceParseError("Nesúhlasí bonus za rýchlu platbu.")
+            lines.append(_PaymentBonus(int(bonus[1]), "", "Bonus za rýchlu platbu",
+                                       Decimal(1), -price, rate, -net, -gross))
+            title_columns = None
+            continue
         row = _ROWS[discount_mode].fullmatch(raw)
         if row is None:
             # Layout extraction aligns continuation text under the Name column.
@@ -174,7 +199,7 @@ def _parse_lines(text: str) -> tuple[InvoiceLine, ...]:
         lines.append(InvoiceLine(int(values["line"]), values["sku"], " ".join(values["title"].split()),
                                  quantity, price, rate, net, gross))
         title_columns = (row.start("title"), row.start("qty"))
-    if not lines:
+    if not any(not isinstance(line, _PaymentBonus) for line in lines):
         raise InvoiceParseError("PDF neobsahuje žiadne rozpoznané položky.")
     if discount_mode and _money(sum((line.qty * line.price for line in lines), Decimal(0))) != sum(
             (line.net for line in lines), Decimal(0)):
@@ -228,7 +253,7 @@ def parse_invoice_text(text: str) -> Invoice:
     gross = _decimal(gross_match.group(1))
     # Supplier documents use either per-rate or per-line tax rounding. Require
     # an exact match to one convention, never a tolerance for unexplained cents.
-    if (len(vat_rows) != len(vat_by_rate) or vat_by_rate not in (expected_vat, line_vat)
+    if (net < 0 or len(vat_rows) != len(vat_by_rate) or vat_by_rate not in (expected_vat, line_vat)
             or sum((line.net for line in lines), Decimal(0)) != net or net + vat != gross):
         raise InvoiceParseError("Súčty položiek, DPH a celkovej sumy faktúry nesúhlasia.")
     return Invoice(numbers[0], issue_date, due_date, net, vat, gross, lines)

@@ -1,8 +1,8 @@
-"""Common validation for layout-based, reverse-charge purchase invoices."""
+"""Common validation for layout-based purchase invoices."""
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 
 from pypdf import PdfReader
@@ -63,3 +63,27 @@ def read_pdf(content, parser, error):
         return parser([page.extract_text(extraction_mode='layout').replace('\xa0', ' ') for page in reader.pages])
     except Exception as exc:
         raise InvoiceParseError(error) from exc
+
+
+def layout_lines(page):
+    return [' '.join(line.split()) for line in page.splitlines() if line.strip()]
+
+
+def cents(value):
+    return value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+def require(condition):
+    if not condition:
+        raise InvoiceParseError('Inconsistent purchase invoice')
+
+
+def domestic_invoice(number, first, issued_label, net, tax, gross, lines):
+    def date_for(label):
+        value = one(label + r' *: *(\d{1,2}\. *\d{1,2}\. *\d{4})\b', first)
+        return datetime.strptime(value.replace(' ', ''), '%d.%m.%Y').date()
+
+    issued, due = date_for(issued_label), date_for('Dátum splatnosti')
+    require(due >= issued and gross > 0 and net + tax == gross
+            and sum(row.net for row in lines) == net and any(row.line_type == 'goods' for row in lines))
+    return PurchaseInvoice(number, issued, due, net, tax, gross, tuple(lines))
