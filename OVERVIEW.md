@@ -98,7 +98,7 @@ Pri dodávateľskom PDF alebo skene možno doplniť sumu s DPH a menu z originá
 
 Faktúry, Príjem aj Dodávatelia používajú spoločný modal a backend `invoice_upload`. Modal spracuje viac súborov postupne s vlastným výsledkom pre každý doklad. Pri podporovanom PDF overí dodávateľa existujúci parser. Operátor môže dodávateľa doplniť ručne. História je samostatná navigácia s návratom do Príjmu. Dávka príjmu podporuje výber aktívneho skladu, výslovnú výnimku bez faktúry a vratné odstránenie prázdneho konceptu; neskoršia faktúra neopakuje ručný príjem automaticky.
 
-[Sloger, Husky SK a Cyklo Žitný](docs/invoice-archive.md#sloger-husky-sk-and-cyklo-žitný) podporujú rozpoznanie textových PDF aj doplnenie položiek z uloženého originálu. SK Profi Bike pri doplnení z PDF rozlišuje samostatný bonus za rýchlu platbu a kontroluje recyklačné poplatky už zahrnuté v cenách tovaru. Spracovanie zachová evidenciu platieb a ostáva oddelené od potvrdenia fyzického príjmu.
+[Sloger, Husky SK a Cyklo Žitný](docs/invoice-archive.md#sloger-husky-sk-and-cyklo-žitný) podporujú rozpoznanie textových PDF aj doplnenie položiek z uloženého originálu. Gramino podporuje faktúry ABRA Flexi v EUR vrátane kontroly zľavy a bezplatnej dopravy. SK Profi Bike pri doplnení z PDF rozlišuje samostatný bonus za rýchlu platbu a kontroluje recyklačné poplatky už zahrnuté v cenách tovaru. Spracovanie zachová evidenciu platieb a ostáva oddelené od potvrdenia fyzického príjmu.
 
 [Ticket To The Moon](docs/invoice-archive.md#ticket-to-the-moon) podporuje automatické rozpoznanie PDF, opakované čítanie originálov a [ročný katalóg Masterdata](docs/supplier-catalog.md#ticket-to-the-moon) bez odhadu dostupnosti.
 

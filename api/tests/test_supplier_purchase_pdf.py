@@ -6,7 +6,7 @@ from unittest.mock import patch
 from sqlalchemy import text
 
 from invoice_db_fixture import DATABASE_REQUIRED, TEST_URL, InvoiceDatabaseCase
-from inventory_hub.adapters import cyklo_zitny_invoice, husky_invoice, invoice_pdf, sloger_invoice
+from inventory_hub.adapters import cyklo_zitny_invoice, gramino_invoice, husky_invoice, invoice_pdf, sloger_invoice
 from inventory_hub.services import invoice_upload
 
 SLOGER = """DODÁVATEĽ: Faktúra 1900000001
@@ -72,12 +72,74 @@ Dodání zboží je osvobozeno od DPH dle § 64 zákona o DPH.
 Rekapitulace DPH v Kč: 139,00"""
 
 
+GRAMINO = """Faktura - daňový doklad VF1-0000/2030
+Gramino s.r.o.
+IČO: 05769884, DIČ: CZ05769884
+Vystaveno: 01.03.2030
+Datum splatnosti: 08.03.2030
+Označení dodávky Množství MJ Cena za MJ Sazba DPH Základ [€] DPH [€] Celkem [€]
+Označení
+Sample M
+2,00 KS 1,3065 0,00 2,61 0,00 2,61
+000-M
+Před slevou: 2,01 4,02 0,00 4,02
+DPD Pickup – výdejní místo 1,00 0,00 0,00 0,00 0,00 0,00
+Před slevou: 0,00 0,00 0,00 0,00
+Celkem: 2,61 0,00 2,61
+Vytištěno systémem ABRA Flexi. Stránka 1"""
+GRAMINO_END = """Faktura - daňový doklad VF1-0000/2030
+Celkem před slevou: 4,02
+Sleva dokladu [%]: 35,00
+Kurz 25,0000 CZK za 1 € Celkem k úhradě 2,61
+Zálohy 0,00
+Zbývá uhradit [€] 2,61
+Razítko a podpis
+Vytištěno systémem ABRA Flexi. Stránka 2"""
+
+
 class PurchaseLayoutTests(unittest.TestCase):
     def reject_changes(self, parser, pages, changes):
         for old, new in changes:
             self.assertIn(old, pages[0])
             with self.subTest(field=old), self.assertRaises(ValueError):
                 parser([pages[0].replace(old, new, 1), *pages[1:]])
+
+    def test_gramino_eur_after_discount_and_reject_ambiguous_documents(self):
+        parse = gramino_invoice.parse_pages
+        pages = [GRAMINO, GRAMINO_END]
+        invoice = parse(pages)
+        self.assertEqual(invoice.gross, Decimal('2.61'))
+        self.assertEqual(invoice.lines[1].line_type, 'freight')
+        self.assertEqual([(r.sku, r.qty, r.price, r.unit_price_before_discount, r.discount_percent, r.ean)
+                          for r in invoice.receiving_lines],
+                         [('000-M', 2, Decimal('1.3065'), Decimal('2.01'), 35, '')])
+        self.assertNotIn(b'DPD', invoice.csv_bytes())
+        self.reject_changes(parse, pages, [
+            ('CZ05769884', 'other'), ('Gramino', 'other'), ('000-M', ''), ('Stránka 1', 'Stránka 9'),
+            ('2,00 KS', '1,00 KS'), ('1,3065', '1,3066'), ('1,3065 0,00', '1,3065 1,00'),
+            ('DPD Pickup', 'Unknown'), ('Před slevou: 2,01', 'Před slevou: 2,02'),
+            ('Celkem: 2,61', 'Celkem: 2,62'), ('Základ [€]', 'Základ [Kč]'),
+            ('Sample M', 'Sample M\nExtra'), ('08.03.2030', '01.02.2030'),
+        ])
+        for old, new in [('VF1-0000', 'VF1-1234'), ('35,00', '36,00'), ('4,02', '3,00'),
+                         ('uhradit [€]', 'uhradit [Kč]'), ('úhradě 2,61', 'úhradě 2,62'),
+                         ('Zálohy 0,00', 'Zálohy 1,00')]:
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                parse([GRAMINO, GRAMINO_END.replace(old, new)])
+        for bad in ([GRAMINO], pages[::-1], [*pages, GRAMINO_END]):
+            with self.assertRaises(ValueError):
+                parse(bad)
+
+    def test_gramino_without_discount_repeated_heading_and_inline_name(self):
+        head = GRAMINO.split('Označení dodávky')[0]
+        block = gramino_invoice.HEADING + '\nOznačení\nItem 2,00 KS 1,00 0,00 2,00 0,00 2,00\nCODE\n'
+        first = head + block + 'Vytištěno systémem ABRA Flexi. Stránka 1'
+        last = (head.splitlines()[0] + '\n' + block.replace('CODE', 'SECOND') + 'Celkem: 4,00 0,00 4,00\n'
+                + 'Kurz ' + GRAMINO_END.split('Kurz ')[1].replace('2,61', '4,00'))
+        invoice = gramino_invoice.parse_pages([first, last])
+        self.assertEqual([r.sku for r in invoice.lines], ['CODE', 'SECOND'])
+        self.assertIsNone(invoice.lines[0].discount_percent)
+        self.assertEqual(invoice.lines[1].price, Decimal('1.00'))
 
     def test_sloger_variants_services_discounts_and_rate_rounding(self):
         parse = sloger_invoice.parse_pages
@@ -117,7 +179,8 @@ class PurchaseLayoutTests(unittest.TestCase):
 class PurchaseCompletionTests(InvoiceDatabaseCase):
     async def test_process_original_twice_preserves_history_payments_and_stock(self):
         async with self.sessions() as db:
-            for code, pages in [('sloger', [SLOGER]), ('husky', [HUSKY, HUSKY_END]), ('cyklo-zitny', [ZITNY])]:
+            for code, pages in [('sloger', [SLOGER]), ('husky', [HUSKY, HUSKY_END]),
+                                ('cyklo-zitny', [ZITNY]), ('gramino', [GRAMINO, GRAMINO_END])]:
                 adapter = invoice_pdf.PARSERS[code]
                 invoice = adapter.parse_pages(pages)
                 await db.execute(text('INSERT INTO suppliers(code,name) VALUES (:code,:code)'), {'code': code})
@@ -137,6 +200,6 @@ class PurchaseCompletionTests(InvoiceDatabaseCase):
                         self.assertTrue(result['processing']['receiving_ready'])
                 self.assertEqual(await db.scalar(text('SELECT count(*) FROM invoice_files WHERE invoice_id=:id'),
                                                  {'id': identifier}), 1)
-            self.assertEqual(await db.scalar(text('SELECT sum(amount) FROM invoice_payments')), Decimal('1.50'))
+            self.assertEqual(await db.scalar(text('SELECT sum(amount) FROM invoice_payments')), Decimal('2.00'))
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM uploaded_invoices WHERE payment_assumed_unpaid')), 0)
         await self.assert_no_inventory_effects()

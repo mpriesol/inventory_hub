@@ -694,7 +694,7 @@ global.fetch = async (path, init = {}) => {
   await click('invoice-reparse-pdf');
   assert(document.body.textContent.includes(i18n.t('invoiceArchive.reparseReady')));
   assert(!element('invoice-reparse-pdf'));
-  for (const [id, code] of [[96, 'total-outdoor'], [92, 'husky'], [93, 'cyklo-zitny'], [94, 'sloger'], [91, 'sk-profi-bike']]) {
+  for (const [id, code] of [[96, 'total-outdoor'], [92, 'husky'], [93, 'cyklo-zitny'], [94, 'sloger'], [91, 'sk-profi-bike'], [89, 'gramino']]) {
     invoices.set(id, makeInvoice(id, { supplier_code: code, source_kind: 'upload', is_parsed: false, receiving_status: 'not_started',
       receiving_session_id: null, receiving_invoice_number: null, lines: [] }));
     await render('/invoices/' + id);
