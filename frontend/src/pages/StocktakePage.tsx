@@ -13,7 +13,8 @@ import { StocktakeAcceptance } from './StocktakeAcceptance';
 import { allocations, MoveCount, StocktakeSections, type SectionChange, type SectionMove } from './StocktakeSections';
 import { StocktakeFindDialog, findFields, type FindDescription } from './StocktakeFindDialog';
 import { itemTitle, StocktakeItemLink } from './StocktakeItemLink';
-import { familiesOf, familyQuantity, lookupTokens, matchesLookup, metricKeys, status, summarize, type Scope, type Bucket, type CountHeader, type CountLine, type CountSection, type CountSession, type PendingFind } from './stocktakeReport';
+import { ItemCounts } from '../components/ui/ItemCounts';
+import { identifiedCards, stockColumn, familiesOf, familyQuantity, lookupTokens, matchesLookup, metricKeys, status, summarize, type Scope, type Bucket, type CountHeader, type CountLine, type CountSection, type CountSession, type PendingFind } from './stocktakeReport';
 import './StocktakePage.css';
 
 type Input = SectionChange | SectionMove | FindDescription | { action: 'scan'; code: string|null; separate_find:true; ambiguous?:boolean; section_id?:string } | { action:'expected'; name:string; reference:string; quantity:number; code?:string } | { action: 'close'|'save_report'|'resume'; revision: number } |
@@ -264,6 +265,12 @@ function StocktakeWorkspace() {
   const total = useMemo(() => summarize(lines || []),[lines]);
   const visible = useMemo(() => summarize(filtered),[filtered]);
   const [reportOpen,setReportOpen] = useState(false);
+  const [expandedGroup, setExpandedGroup] = useState<string>();
+  const breakdown = (label: string, rows: CountLine[], stats: typeof visible) =>
+    <ItemCounts label={label} columns={[
+      identifiedCards(rows, t('itemCounts.stock')),
+      ...metricKeys.map(key => stockColumn(s(key), stats[key].variants, stats[key].children)),
+    ]}/>;
   const groups = useMemo(() => {
     const map = new Map<string,CountLine[]>();
     if (reportOpen) for (const row of filtered) { const key = row[group] || '—'; if (!map.has(key)) map.set(key,[]); map.get(key)!.push(row); }
@@ -387,11 +394,23 @@ function StocktakeWorkspace() {
       {session.closed_at && <><StocktakeOutcome key={'outcome'+session.id} session={session} scope={(session.practice?s('batches.practice')+' · ':'')+scopeLabel(session.scope)}/>
         {!session.report_saved_at && (showAcceptance || session.accepted_at) && <div ref={acceptancePanel}><StocktakeAcceptance key={'accept'+session.id}
           session={session} onAccepted={()=>void openSession(session.id)}/></div>}</>}
-      <dialog ref={report} className="st-dialog" aria-label={s('report')} onClose={()=>setReportOpen(false)}>
+      <dialog ref={report} className="st-dialog" aria-label={s('report')} onClose={()=>{setReportOpen(false); setExpandedGroup(undefined);}}>
         <div className="st-heading"><h2>{s('report')}</h2><button onClick={()=>report.current?.close()}>{s('dismiss')}</button></div>
-        <label className="st-group-by">{s('groupBy')}<span><select value={group} onChange={e=>setGroup(e.target.value as typeof group)}><option value="brand">{s('brand')}</option><option value="category">{s('category')}</option></select><ChevronDown size={16} aria-hidden="true"/></span></label>
-        <p>{s('legend')}{hasFilter && ' · '+s('filtered')}</p><div className="st-scroll"><table><thead><tr><th>{s(group)}</th>{metricKeys.map(k=><th key={k}>{s(k)}</th>)}</tr></thead><tbody>
-          {groups.map(([name,rows])=>{ const stats=summarize(rows); return <tr key={name}><th>{name === '—' ? s('unassigned') : name}</th>{metricKeys.map(k=><td key={k}>{amount(stats[k])}</td>)}</tr>; })}</tbody></table></div></dialog>
+        <label className="st-group-by">{s('groupBy')}<span><select value={group} onChange={e=>{setExpandedGroup(undefined); setGroup(e.target.value as typeof group);}}><option value="brand">{s('brand')}</option><option value="category">{s('category')}</option></select><ChevronDown size={16} aria-hidden="true"/></span></label>
+        <p>{s('legend')}{hasFilter && ' · '+s('filtered')}</p>
+        <p>{t('itemCounts.stockHelp')}</p>
+        {reportOpen && breakdown(t('itemCounts.title'), filtered, visible)}
+        <div className="st-scroll"><table><thead><tr><th>{s(group)}</th>{metricKeys.map(k=><th key={k}>{s(k)}</th>)}</tr></thead><tbody>
+          {groups.map(([name,rows]) => {
+            const stats = summarize(rows), label = name === '—' ? s('unassigned') : name;
+            const open = expandedGroup === name;
+            return <React.Fragment key={name}>
+              <tr><th scope="row"><button type="button" aria-expanded={open}
+                onClick={() => setExpandedGroup(open ? undefined : name)}>{label}</button></th>
+                {metricKeys.map(k => <td key={k}>{amount(stats[k])}</td>)}</tr>
+              {open && <tr><td colSpan={metricKeys.length + 1}>{breakdown(label, rows, stats)}</td></tr>}
+            </React.Fragment>;
+          })}</tbody></table></div></dialog>
     </>}
   </main>;
 }

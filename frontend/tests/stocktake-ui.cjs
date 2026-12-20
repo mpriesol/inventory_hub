@@ -15,7 +15,7 @@ for (const ext of ['.ts', '.tsx']) require.extensions[ext] = (module, filename) 
 require.extensions['.css'] = () => {};
 const React = require('react'); const { act } = React; const { createRoot } = require('react-dom/client');
 const i18n = require('../src/i18n/index.ts').default;
-const { summarize, familiesOf, outcome } = require('../src/pages/stocktakeReport.ts');
+const { summarize, familiesOf, outcome, identifiedCards } = require('../src/pages/stocktakeReport.ts');
 const { default: StocktakePage } = require('../src/pages/StocktakePage.tsx');
 const { setHubUser } = require('../src/api/access.ts');
 const { MemoryRouter } = require('react-router-dom');
@@ -37,6 +37,9 @@ assert.equal(familiesOf([line('Unseen','2',null,1,'g:10')],true,'sk')[0].state,'
 const totals = summarize(rows);
 assert.deepEqual(Object.values(totals).map(b=>[b.products,b.variants,b.units.pcs||0]),
   [[1,2,7],[2,2,6],[2,2,3],[1,1,2],[0,0,2],[0,0,0]]);
+assert.deepEqual(identifiedCards(rows, 'all'), {label:'all',total:3,split:{total:{parents:1,variants:2}}});
+assert.equal(totals.scanned.children,2);
+assert.equal(totals.expected.children,1);
 const meters = {...line('M','2.3','1.75',4,'p:4'),unit:'m'};
 assert.deepEqual(summarize([...rows,meters]).scanned.units,{pcs:7,m:1.75});
 const api = {...header,warehouse_code:'wh',pending_finds:[],lines:structuredClone(rows),last_scan_key:null}, events=[], starts=[];
@@ -99,6 +102,15 @@ async function change(el,value) {
   assert(document.querySelector('.st-intent button[aria-pressed=true]').textContent.includes('Iba preveriť'));
   await click(document.querySelector('.st-resume button'));
   assert.equal(visible().length,4);
+  const report = document.querySelector('dialog.st-dialog[aria-label="Rozpis inventúry"]');
+  report.showModal = () => report.setAttribute('open','');
+  report.close = () => { report.removeAttribute('open'); report.dispatchEvent(new window.Event('close')); };
+  await click(button('Rozpis podľa značky alebo kategórie'));
+  assert.equal(report.querySelector('.item-total [role=cell]').textContent,'3');
+  assert.deepEqual([...report.querySelectorAll('.item-part')].map(r=>r.children[1].textContent),['1','2']);
+  await click(report.querySelector('tbody th button'));
+  assert.equal(report.querySelectorAll('.item-counts').length,2);
+  await click(report.querySelector('.st-heading button'));
   const viewSelector=document.querySelector('.hub-section .st-toolbar label:last-of-type select');
   await change(viewSelector,'parents');
   assert.equal(document.querySelectorAll('.st-family').length,3);
@@ -159,6 +171,7 @@ async function change(el,value) {
   assert(api.closed_at);assert.equal(document.querySelector('.st-scan'),null);
   assert(document.querySelector('.st-outcomes'));
   await change(document.querySelector('.st-outcomes select'),'extraUnknown');
+  assert.equal(document.querySelector('.st-outcomes .item-total [role=cell]').textContent,'0');
   assert.equal(document.querySelectorAll('.st-outcomes tbody tr').length,1);
   assert(document.querySelector('.st-outcomes tbody').textContent.includes('Navyše bez karty'));
   await click(document.querySelector('.st-evidence summary'));

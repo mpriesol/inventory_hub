@@ -247,7 +247,10 @@ export async function deleteSupplier(code: string): Promise<{ success: boolean; 
 
 export type CoverageSource = 'feed' | 'b2b' | 'biketrek' | 'xtrek';
 
+export type ItemSplit = Partial<Record<'total' | 'linked' | 'missing', { parents: number; variants: number } | null>>;
+
 export interface CardCoverage {
+  split?: ItemSplit;
   total: number | null;
   linked: number | null;
   missing: number | null;
@@ -259,7 +262,7 @@ export interface CardCoverage {
   preview?: { candidate?: number; conflict?: number; unresolved?: number; changed?: number };
 }
 
-type Coverage = {cards: number; linked_cards: number} & Record<CoverageSource, CardCoverage>;
+export type Coverage = {cards: number; linked_cards: number; card_split?: ItemSplit} & Record<CoverageSource, CardCoverage>;
 export interface ReadinessBrand { name: string; coverage: Coverage; invoices: number | null }
 export interface GapPage {
   total: number;
@@ -313,8 +316,8 @@ export interface SupplierReadinessReport {
   unassigned: Record<'biketrek' | 'xtrek', number | null>;
   unassigned_brands?: Array<{
     name: string;
-    xtrek: { total: number; linked: number } | null;
-    biketrek: { total: number; linked: number } | null;
+    xtrek: { total: number; linked: number; split?: ItemSplit } | null;
+    biketrek: { total: number; linked: number; split?: ItemSplit } | null;
   }>;
 }
 

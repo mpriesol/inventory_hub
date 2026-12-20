@@ -18,7 +18,7 @@ from inventory_hub.services.product_identity import (
 )
 from inventory_hub.services.sku_policy import brand_key
 from inventory_hub.services.upgates import UpgatesParameterError, variant_attributes
-from inventory_hub.services.supplier_readiness_detail import Breakdown
+from inventory_hub.services.supplier_readiness_detail import Breakdown, item_counts
 from inventory_hub.services.supplier_catalog_coverage import active_offers
 
 
@@ -243,6 +243,8 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop):
         if label and card_brand and label != card_brand:
             conflict = True
         linked = bool(card and not conflict)
+        variant = (bool(identity.parent_code and identity.parent_code != identity.code)
+                   if identity.is_variant is None else identity.is_variant)
         suppliers = sources.get(resolved.product_id)
         if not suppliers and shop_brand in detail.preferred and not (card_brand and card_brand != shop_brand):
             # The operator assigns responsibility, never a GTIN, card or source link.
@@ -259,18 +261,18 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop):
             offers = {offer for key in barcode_keys(identity.barcodes) for offer in barcodes.get(key, ())}
             candidates.update(code for code, _ in offers)
             if len(candidates) != 1 or None in candidates:
-                unknown[shop_brand, linked] += 1
+                unknown[shop_brand, linked, variant] += 1
                 continue
             brands = {detail.brand(value) for _, value in offers} - {""}
             if not independent and brands and (len(brands) > 1 or (label and label not in brands)):
-                unknown[shop_brand, linked] += 1
+                unknown[shop_brand, linked, variant] += 1
                 continue
             if not label and len(brands) == 1 and not conflict:
                 label = next(iter(brands))
             suppliers = candidates
         suppliers = suppliers & codes
         if not suppliers:
-            unknown[shop_brand, linked] += 1
+            unknown[shop_brand, linked, variant] += 1
             continue
         total.update(suppliers)
         if linked:
@@ -280,7 +282,8 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop):
             if linked:
                 detail.card(code, label, card.id, code in sources.get(card.id, ()))
             gap = (identity.code, name, next(iter(identity.barcodes), ""), issue)
-            detail.record(code, label, shop, 1, int(linked), () if linked else (gap,))
+            detail.record(code, label, shop, 1, int(linked), () if linked else (gap,),
+                          variants=int(variant), linked_variants=int(linked and variant))
     return total, matched, unknown
 
 
@@ -298,12 +301,14 @@ async def shop_coverage(db, supplier_codes: set[str], *, detail=None, archive=No
     for card, code in await db.execute(query):
         sources[card].add(code)
     products = (await db.execute(select(Product.id, Product.sku, Product.item_type, Product.brand,
-                                        Product.stock_unit, Product.is_active))).all()
+                                        Product.stock_unit, Product.is_active, Product.group_id))).all()
     aliases = dict((await db.execute(select(ProductCanonicalAlias.retired_product_id,
                                             ProductCanonicalAlias.canonical_product_id))).all())
     for card in products:
         if not card.is_active or card.item_type != "stock" or card.id in aliases:
             continue
+        if card.group_id is not None:
+            detail.variant_cards.add(card.id)
         label = detail.brand(card.brand)
         direct = sources.get(card.id, set())
         for code in (direct or {detail.owners.get(label)}) & supplier_codes:
@@ -323,12 +328,24 @@ async def shop_coverage(db, supplier_codes: set[str], *, detail=None, archive=No
         if snapshot:
             snapshots[shop] = snapshot
             continue
-        listed = await db.scalars(select(ShopProduct.product_id).distinct().where(
+        listed = await db.execute(select(ShopProduct.product_id, ShopProduct.is_variant).distinct().where(
             ShopProduct.shop_id == shops.get(shop), ShopProduct.retired_at.is_(None), ShopProduct.is_listed))
-        counts = Counter(code for card in listed for code in sources.get(card, ()))
+        kinds = defaultdict(set)
+        for card, variant in listed:
+            kinds[card].add(variant)
+        counts, variants, ambiguous = Counter(), Counter(), set()
+        for card, flags in kinds.items():
+            direct = sources.get(card, ())
+            counts.update(direct)
+            if len(flags) != 1:
+                ambiguous.update(direct)
+            elif True in flags:
+                variants.update(direct)
         unattributed[shop] = None
         for code in supplier_codes:
-            result[code][shop] = dict(total=None, missing=None, linked=counts[code], as_of=None, source="hub_links")
+            result[code][shop] = dict(total=None, missing=None, linked=counts[code], as_of=None, source="hub_links",
+                                      split=item_counts(None, counts[code], None, None,
+                                                        None if code in ambiguous else variants[code]))
     if snapshots:
         barcodes = await _supplier_barcodes(db, snapshots)
         # One compact projection for both identity indexes, including aliases

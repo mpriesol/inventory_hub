@@ -321,6 +321,17 @@
     "conflict": "Conflict",
     "held": "Protected links"
   },
+  "itemCounts": {
+    "total": "Total items",
+    "parents": "of which parent products",
+    "variants": "of which variants",
+    "title": "Item breakdown",
+    "sources": "Sources and documents",
+    "help": "Standalone items count as parent products. Variants follow the grouping in each source. Stock cards use the family in the Hub. A grouping header with no item of its own does not increase the total. A dash indicates missing or incomplete data.",
+    "stock": "Stock cards",
+    "stockHelp": "Only identified cards are counted. Unidentified finds contribute quantities only.",
+    "jump": "Jump to breakdown"
+  },
   "readiness": {
     "duplicateSupplier": "This name, code or alias already belongs to a supplier. Check inactive cards and working names in invoice review.",
     "download": "B2B invoices",
@@ -737,7 +748,7 @@
     "extraUnknown": "Surplus without card",
     "unconfirmed": "Unconfirmed stock",
     "filtered": "Filtered",
-    "legend": "prod = parent products, var = stock variants, pcs = pieces. Unidentified finds contribute quantity only.",
+    "legend": "prod = models including standalone products, cards = stock cards, pcs = pieces. Unidentified finds contribute quantity only.",
     "more": "Breakdown by brand or category",
     "ean": "EAN",
     "scan": "Add scan",
@@ -846,7 +857,7 @@
     "scanEan": "Barcode to count",
     "lastScanned": "Last scanned item",
     "productsShort": "prod",
-    "variantsShort": "var",
+    "variantsShort": "cards",
     "refreshHelp": "Reloads the saved counts for this stocktake.",
     "view": "View",
     "variantsView": "Variants by parent",

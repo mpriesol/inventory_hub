@@ -94,12 +94,16 @@ global.fetch = async (path, init = {}) => {
     data.brand_assignments = {revision: 7, rules: {}};
     if (year === 2024) data.items[0].invoice_check = {source:'b2b', through:'2024-12-30', checked:'2024-12-31',
       complete:true, invoice_count:3, expected:4, found:4, review:0, extra:0, missing:0, undated:0};
+    const coverage = data.items[0].coverage;
+    coverage.card_split = {total:{parents:4,variants:5},linked:{parents:2,variants:5}};
+    coverage.feed.split = {total:{parents:3,variants:9},linked:{parents:2,variants:7},missing:{parents:1,variants:2}};
     data.items[0].brands = [{name: 'North Peak', invoices: 1, coverage: data.items[0].coverage}];
     data.unassigned_brands = [
       {name: 'Brand; One', xtrek: null, biketrek: {total: 3, linked: 2}},
       {name: '=Example', xtrek: null, biketrek: {total: 1, linked: 0}},
       {name: '', xtrek: null, biketrek: {total: 1, linked: 1}},
     ];
+    data.unassigned_brands[0].biketrek.split = {total:{parents:1,variants:2},linked:{parents:0,variants:2}};
     if (year === 2023) data.items[0].code='vertone';
     if (year === 2022) {
       data.items[0].code = 'tilak';
@@ -446,6 +450,9 @@ async function input(element, value) {
   assert.equal(brandRows().length, 3);
   assert.deepEqual([...brandRows()[0].cells].map(c => c.textContent), ['Brand; One', '—', '3', '3', '2']);
   assert(brandRows()[2].textContent.includes('Bez značky'));
+  await click(brandRows()[0].querySelector('button'));
+  assert.equal(document.querySelector('.sr-unassigned .item-part [role=cell]:last-child').textContent, '1');
+  await click(brandRows()[0].querySelector('button'));
   await input(document.querySelector('input[type=search]'), ' ONE ');
   assert.equal(brandRows().length, 1);
   await click(button('Stiahnuť celý rozpis (CSV)'));
@@ -489,7 +496,22 @@ async function input(element, value) {
   assert(document.querySelector('.sr-detail a[href*="date_from=2024-01-01"]'));
   assert(document.querySelector('.sr-detail').textContent.includes('Zabezpečuje produktový feed'));
   assert(document.querySelector('.sr-brand').textContent.includes('North Peak'));
+  assert(supplierRows()[0].nextElementSibling.classList.contains('sr-brand'));
+  const detail = document.querySelector('#supplier-item-counts');
+  const firstParts = () => [...detail.querySelectorAll('.item-part')].map(r => [...r.children].map(c => c.textContent));
+  assert.deepEqual(firstParts()[0].slice(0,5), ['z toho materské produkty','4','2','3','—']);
+  assert.deepEqual(firstParts()[1].slice(0,5), ['z toho varianty','5','5','9','—']);
+  await click(detail.querySelector('.item-missing button'));
+  assert.deepEqual(firstParts().slice(2).map(row=>row[3]), ['1','2']);
+  await click(detail.querySelector('.item-linked button'));
+  assert.deepEqual(firstParts().slice(2,4).map(row=>row[3]), ['2','7']);
+  await click(document.querySelector('.sr-brand th button'));
+  assert.equal(document.querySelectorAll('.sr-detail .item-counts').length,2);
+  await click(document.querySelector('.sr-brand th button'));
+  assert.equal(document.querySelectorAll('.sr-detail .item-counts').length,1);
   await click(document.querySelector('.sr-brand .sr-gap-button'));
+  assert.equal(document.querySelector('.sr-gaps .item-total [role=cell]').textContent,'51');
+  assert.equal(document.querySelector('.sr-gaps .item-part [role=cell]').textContent,'—');
   assert(document.querySelector('.sr-gaps').textContent.includes('00052'));
   assert(document.querySelector('.sr-gaps').textContent.includes('OLD-007'));
   assert(document.querySelector('.sr-gaps').textContent.includes('Možné zhody 1'));

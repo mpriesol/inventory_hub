@@ -80,7 +80,20 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
         evidence = (SupplierProduct.stock_qty.is_not(None)
                     | SupplierProduct.attributes["catalog"]["supplier_available"].astext.in_(["true", "false"])
                     | SupplierProduct.attributes["catalog"]["supplier_stock_min"].astext.is_not(None))
+        # The importer normalizes single-SKU groups. For older snapshots check
+        # the full run as well, never the filtered brand or the linked subset.
+        grouped = (select(SupplierProduct.source_feed_id, SupplierProduct.last_seen_run_id,
+                          SupplierProduct.supplier_group_code)
+                   .where(SupplierProduct.supplier_group_code.is_not(None),
+                          SupplierProduct.supplier_group_code != '')
+                   .group_by(SupplierProduct.source_feed_id, SupplierProduct.last_seen_run_id,
+                             SupplierProduct.supplier_group_code)
+                   .having(func.count() > 1).subquery())
+        variant = included & (grouped.c.supplier_group_code.is_not(None)) & (
+            SupplierProduct.attributes["catalog"]["variant_relationship"].astext == "explicit")
         fields.extend([
+            func.count(SupplierProduct.id).filter(variant).label("variants"),
+            func.count(links.c.card_id).filter(variant).label("linked_variants"),
             func.bool_or(included & evidence).label("has_stock"),
             func.array_agg(SupplierProduct.id).filter(
                 included, SupplierProduct.id.is_not(None), links.c.card_id.is_(None)).label("missing_ids"),
@@ -99,6 +112,11 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
                SupplierFeedRun.status == FeedRunStatus.completed, SupplierFeed.last_run_at.is_not(None))
         .group_by(Supplier.id, SupplierFeed.id, SupplierFeedRun.id, SupplierProduct.brand)
     )
+    if detail is not None:
+        query = query.outerjoin(grouped, and_(
+            grouped.c.source_feed_id == SupplierFeed.id,
+            grouped.c.last_seen_run_id == SupplierFeedRun.id,
+            grouped.c.supplier_group_code == SupplierProduct.supplier_group_code))
     runs = {}
     for row in await db.execute(query):
         totals = runs.setdefault(row.feed_id, [row, 0, 0, 0])
@@ -113,7 +131,8 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
                 targets.append("b2b")
             for target in targets:
                 detail.record(row.code, row.brand, target, row.indexed - row.extra,
-                              row.linked, row.missing_ids)
+                              row.linked, row.missing_ids, variants=row.variants,
+                              linked_variants=row.linked_variants)
     for row, indexed, extra, linked in runs.values():
         supplier = result[row.code]
         observed = row.last_run_at.isoformat()

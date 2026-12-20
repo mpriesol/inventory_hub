@@ -47,7 +47,8 @@ class SupplierShopCoverageTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             data, unknown = await shop_coverage(db, {"receipt-test"})
             self.assertEqual(data["receipt-test"]["biketrek"],
-                             dict(source="hub_links", total=None, missing=None, as_of=None, linked=1))
+                             dict(source="hub_links", total=None, missing=None, as_of=None, linked=1,
+                                  split=dict(total=None, missing=None, linked=dict(parents=0, variants=1))))
             self.assertEqual(unknown, {"biketrek": None, "xtrek": None})
 
     async def test_catalog_brand_only_fills_blanks_and_rejects_conflicting_gtin_attribution(self):
@@ -72,7 +73,9 @@ class SupplierShopCoverageTests(unittest.IsolatedAsyncioTestCase):
             data, unknown = await shop_coverage(db, {"receipt-test"}, detail=detail)
             self.assertEqual(unknown["xtrek"], 2)
             self.assertEqual(detail.unassigned_brands(), [
-                dict(name=name, xtrek=dict(total=1, linked=0), biketrek=None) for name in ("", "Other")])
+                dict(name=name, xtrek=dict(total=1, linked=0, split=dict(total=dict(parents=1, variants=0),
+                     linked=dict(parents=0, variants=0), missing=dict(parents=1, variants=0))), biketrek=None)
+                for name in ("", "Other")])
             self.assertEqual(data["receipt-test"]["xtrek"]["total"], 2)
             group = detail.gaps["receipt-test", "Peak Sports", "xtrek"]
             self.assertCountEqual([item[0] for item in group], ["NO-BRAND", "ALIAS"])
@@ -101,6 +104,14 @@ class SupplierShopCoverageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(unknown, {"biketrek": 3, "xtrek": 2})
             self.assertEqual(data["receipt-test"]["xtrek"]["total"], 1)
             rows = detail.unassigned_brands()
+            self.assertEqual(rows[0]["xtrek"]["split"]["total"], dict(parents=0, variants=1))
+            self.assertEqual(rows[0]["biketrek"]["split"]["total"], dict(parents=0, variants=2))
+            self.assertEqual(rows[0]["biketrek"]["split"]["missing"], dict(parents=0, variants=1))
+            for row in rows:
+                for shop in unknown:
+                    counts = row[shop].pop("split")
+                    for kind in ("total", "linked"):
+                        self.assertEqual(sum(counts[kind].values()), row[shop][kind])
             self.assertEqual(rows, [
                 dict(name="Peak Sports", xtrek=dict(total=1, linked=1), biketrek=dict(total=2, linked=1)),
                 dict(name="", xtrek=dict(total=1, linked=1), biketrek=dict(total=0, linked=0)),
