@@ -121,7 +121,7 @@ async def stamp(db, *, include_cards=True):
         fields += """, (SELECT max(id) FROM product_identifiers), (SELECT max(updated_at) FROM products),
                         (SELECT max(updated_at) FROM product_supply_sources)"""
     values = (await db.execute(text('SELECT '+fields))).one()
-    return digest(['existing-offer-v2', [str(x) for x in values], await asyncio.to_thread(files_stamp)])
+    return digest(['existing-offer-v3', [str(x) for x in values], await asyncio.to_thread(files_stamp)])
 
 
 async def due(db, row):

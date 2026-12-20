@@ -1,6 +1,7 @@
 """Title and variant proof for an existing, uniquely GTIN-matched stock card."""
 import re
 
+from inventory_hub.adapters import ticket_to_the_moon_catalog as moon
 from inventory_hub.services.product_links import axes, folded, LinkError
 from .evidence import normalized
 
@@ -30,10 +31,11 @@ def _northfinder(name, sku, offer, remote):
     title = re.sub(r'^northfinder(?:\s*\|)?\s+', '', folded(name))
     stem = folded(model[1])
     # The generation is part of the name even if the shop uses Roman numerals.
-    base, _, generation = stem.rpartition(' ')
-    if base and generation in ('1', '2', '3', '4', '5'):
-        roman = ('i', 'ii', 'iii', 'iv', 'v')[int(generation)-1]
-        title = re.sub('^' + re.escape(base + ' ' + roman) + r'(?=\s)', stem, title)
+    generation = re.fullmatch(r'([a-z]{3,}) ?([1-5])', stem)
+    if generation:
+        base, digit = generation.groups()
+        roman = ('i', 'ii', 'iii', 'iv', 'v')[int(digit)-1]
+        title = re.sub(rf'^{base} (?:{roman}|{digit})(?=\s)', stem, title)
     parts = re.split(r'\s+[-–—]\s+', title)
     if len(parts) in (2, 3) and parts[0] == stem and parts[-1] == folded(sku):
         return True
@@ -46,6 +48,32 @@ def _northfinder(name, sku, offer, remote):
     return _size(leaf_size) == size and bool(color) and compact(color) == compact(remote['color'])
 
 
+def _listed_model(card, offer, title, local):
+    """Match a labelled model, never a partial name or just a supplier code."""
+    code = offer.code
+    sku = card['sku']
+    if not code or (sku != code and not sku.endswith('-' + code)):
+        return False
+    if offer.supplier == 'spokey' and folded(offer.brand) == 'spokey' and not local:
+        # The B2B title has an uppercase model followed by a Czech product type.
+        # Keep every number and qualifier, e.g. AIR BED BIG is not AIR BED.
+        label = re.match(r'^Spokey ([A-Z0-9][A-Z0-9-]*(?: [A-Z0-9-]+)*)(?: [*])? [A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ][a-záčďéěíňóřšťúůýž]+\b',
+                         offer.name)
+        return bool(label and re.fullmatch(r'K[0-9]{5,7}', code)
+                    and title == normalized(label[1], ''))
+    if offer.supplier == 'vertone' and folded(offer.brand) == 'petzl':
+        # Vertone includes the type before the brand and may print axes inline.
+        text = folded(offer.name)
+        if text.count(' petzl ') != 1:
+            return False
+        model, *parts = re.split(r' (farba|velkost) ', text.split(' petzl ')[1])
+        if title != normalized(model, ''):
+            return False
+        printed = axes([dict(name=k, value=v) for k, v in zip(parts[::2], parts[1::2])])
+        return printed == local
+    return False
+
+
 def matches(card, offer):
     try:
         local = axes(card['attributes'])
@@ -54,13 +82,29 @@ def matches(card, offer):
         return False
     if any(local[k] != remote[k] for k in local.keys() & remote.keys()):
         return False
-    title = normalized(card['name'], card['brand'])
+    name = folded(card['name'])
+    # Some existing cards repeat their own full SKU after a typographical dash.
+    # Only remove it when it also equals this exact variant's reference.
+    if card['sku'] == offer.code or card['sku'].endswith('-' + offer.code):
+        name = name.removesuffix(' – ' + folded(card['sku']))
+    title = normalized(name, card['brand'])
     parent = normalized(offer.group_name or offer.name, offer.brand)
     if not title or not parent:
         return False
+    if offer.supplier == moon.SUPPLIER:
+        meta = moon.confirmed_variant(offer.model_dump())
+        if meta and card['sku'] in (offer.code, 'TM-' + offer.code) and not local.keys() - remote.keys():
+            if title.removeprefix('tttm ') in {parent, normalized(meta['model'], '')}:
+                return True
     if not remote:
-        return (not local and not offer.group_code and offer.variant_relationship != 'explicit'
-                and title == normalized(offer.name, offer.brand))
+        if offer.group_code or offer.variant_relationship == 'explicit':
+            return False
+        if not local and title == normalized(offer.name, offer.brand):
+            return True
+        try:
+            return _listed_model(card, offer, title, local)
+        except LinkError:
+            return False
     if local.keys() - remote.keys():
         return False
     if local == remote and title in {parent, normalized(offer.name, offer.brand)}:
