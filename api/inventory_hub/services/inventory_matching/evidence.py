@@ -7,6 +7,7 @@ import re
 from sqlalchemy import select, text
 
 from inventory_hub import config_io
+from inventory_hub.adapters.sk_profi_bike_invoice import skp_service_kind
 from inventory_hub.db_models import Shop
 from inventory_hub.services import supplier_shop_coverage as shops
 from inventory_hub.services.atomer_card_evidence import Evidence, complete_export
@@ -126,7 +127,7 @@ async def invoice_evidence(db):
           AND u.is_parsed AND NOT u.is_service_invoice AND s.is_active AND l.quantity>0
     """))
     for s, code, ean, values, pid, name in rows:
-        if not goods(name):
+        if not goods(name) or skp_service_kind(s, code, name):
             continue
         keys = {gtin(x) for x in verified_barcodes([ean, *(values or [])])}
         if len(keys) == 1:
