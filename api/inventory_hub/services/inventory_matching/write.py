@@ -16,6 +16,7 @@ from inventory_hub.services.new_card_tracking import add_new_cards, new_card_zer
 from inventory_hub.services.product_candidates import _load_cards
 from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, barcode_keys
 from inventory_hub.services.supplier_availability_source import AvailabilityError
+from . import existing
 from .evidence import gtin
 from .plan import OFFERS, compatible, manufacturer, valid_offer
 
@@ -66,7 +67,8 @@ async def _save(db, item, offer, card, actor):
         check(offer and card and card['is_active'] and card['sku'] == item['sku']
               and card['name'] == item['name'] and barcode_keys(card['eans']) == barcode_keys([item['ean']])
               and (card['manual_eans'] is None or barcode_keys(card['manual_eans']) == {gtin(item['ean'])})
-              and compatible(card['name'], card['brand'], card['sku'], offer, card['attributes']))
+              and (existing.matches(card, offer) if offer.eans else
+                   compatible(card['name'], card['brand'], card['sku'], offer, card['attributes'])))
         check(await db.scalar(select(Product.id).where(Product.id == pid, Product.item_type == 'stock',
             Product.stock_unit == 'pcs', current_product_condition())))
     else:
@@ -74,9 +76,12 @@ async def _save(db, item, offer, card, actor):
     if offer:
         check(not await db.scalar(select(ProductSupplySource.id).where(
             ProductSupplySource.supplier_product_id == offer.id)))
-        check(not await db.scalar(select(ProductIdentifier.id).where(
+        check(not await db.scalar(select(Product.id).where(
+            Product.source_supplier_product_id == offer.id, Product.id != pid)))
+        owners = set(await db.scalars(select(ProductIdentifier.product_id).where(
             ProductIdentifier.identifier_type == IdentifierType.supplier_sku,
             ProductIdentifier.supplier_id == item['supplier_id'], ProductIdentifier.value == item['code'])))
+        check(not owners or (item['pid'] and offer.eans and owners == {pid}))
         result = await supplier_links.bind_explicit_supplier_source(db, pid, item['supplier_id'], item['code'],
             barcodes=(item['ean'],), brand=item['brand'], actor=actor)
         check(result['created_link'] and result['supplier_product_id'] == offer.id)
