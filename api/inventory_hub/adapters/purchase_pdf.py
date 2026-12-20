@@ -36,7 +36,7 @@ def one(pattern, text):
     return matches[0]
 
 
-def validated(number, first, total, lines):
+def validated(number, first, total, lines, *, issued_label='Datum vystavení'):
     def read_date(label):
         value = one(label + r':\s*(\d{2}\.\d{2}\.\d{4})\b', first)
         try:
@@ -44,7 +44,7 @@ def validated(number, first, total, lines):
         except ValueError as exc:
             raise InvoiceParseError('Invalid invoice date') from exc
 
-    issued = read_date('Datum vystavení')
+    issued = read_date(issued_label)
     due = read_date('Datum splatnosti')
     if (due < issued or total <= 0 or sum(row.net for row in lines) != total
             or sorted(row.number for row in lines) != list(range(1, len(lines) + 1))
