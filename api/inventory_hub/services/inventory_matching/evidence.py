@@ -145,8 +145,14 @@ class Index:
         self.names = set()
         self.card_skus = {}
         self.held = set()
+        self.origins = defaultdict(set)
         self.existing = set()
         self.stats = defaultdict(Counter)
+
+    def reserved(self, row, key):
+        claims = self.origins.get(row.id, set()) | self.aliases.get((row.supplier_id, row.code), set())
+        return row.id in self.held or bool(claims and (
+            not gtin(row.ean) or len(claims) != 1 or claims != self.owners.get(key)))
 
     async def load(self, db):
         self.configs = await asyncio.to_thread(configurations)
@@ -166,19 +172,19 @@ class Index:
             self.card_skus[row.sku] = row.id
             self.names.add((self.registry.brand(row.brand), normalized(row.name, row.brand)))
             if row.source_supplier_product_id:
-                self.held.add(row.source_supplier_product_id)
+                self.origins[row.source_supplier_product_id].add(row.id)
             if row.is_active and row.item_type == 'stock' and row.stock_unit == 'pcs':
                 self.existing.add(row.id)
             for value in (row.manual if isinstance(row.manual, list) else []):
                 if gtin(value):
                     self.owners[gtin(value)].add(row.id)
-        self.aliases = set()
+        self.aliases = defaultdict(set)
         for row in await db.execute(text("SELECT product_id,identifier_type,supplier_id,value FROM product_identifiers")):
             self.taken.add(row.value.casefold())
             if row.identifier_type in ('ean', 'upc') and gtin(row.value):
                 self.owners[gtin(row.value)].add(row.product_id)
             if row.identifier_type == 'supplier_sku':
-                self.aliases.add((row.supplier_id, row.value))
+                self.aliases[row.supplier_id, row.value].add(row.product_id)
         self.taken.update(await db.scalars(text("""
             SELECT lower(external_code) FROM shop_products WHERE external_code IS NOT NULL
             UNION SELECT source_code_fold FROM product_sku_identities

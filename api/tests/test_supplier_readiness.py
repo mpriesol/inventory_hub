@@ -440,6 +440,54 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             self.assertEqual((await catalog.refresh_catalog(db, code))['new'], 0)
             self.assertFalse(await db.scalar(text("SELECT count(*) FROM product_supply_sources")))
 
+    async def test_matching_existing_alias_requires_the_same_barcode_owner(self):
+        from inventory_hub.services.inventory_matching import plan, write
+        await self.inventory_fixture()
+        async with self.sessions.begin() as db:
+            await db.execute(text("""INSERT INTO product_identifiers(product_id,value,identifier_type,supplier_id)
+                                  VALUES (:id,'V-1','supplier_sku',:sid),(:id,'V-2','supplier_sku',:sid)"""),
+                             dict(id=self.product_id, sid=self.supplier_id))
+            await db.execute(text("""UPDATE products SET source_supplier_product_id=(
+                SELECT id FROM supplier_products WHERE supplier_id=:sid AND supplier_sku='V-1') WHERE id=:pid"""),
+                dict(sid=self.supplier_id, pid=self.product_id))
+            items, stats = await plan.build(db)
+            self.assertEqual([(i['source'], i['sku']) for i in items], [('link', 'ARCHIVE-1')], stats)
+            delta, receipts = await write.page(db, items, 7, 'test')
+            self.assertEqual((delta['created'], delta['linked']), (0, 1), receipts)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM product_identifiers WHERE value='V-1'")), 1)
+            self.assertFalse((await plan.build(db))[0])
+            await db.execute(text("UPDATE product_supply_sources SET is_active=false"))
+            self.assertFalse((await plan.build(db))[0])
+            self.assertEqual((await write.page(db, items, 7, 'test'))[0]['skipped'], 1)
+        await self.assert_no_inventory_effects()
+
+    def test_existing_card_needs_a_full_model_and_all_axes(self):
+        from catalog_fixtures import product
+        from inventory_hub.services.inventory_matching.existing import matches
+        offer = product(variant_relationship='explicit', group_name='Test | Alpha',
+                        variant_attributes=[dict(name='Veľkosť', value='S'), dict(name='Farba', value='čierna')])
+        card = dict(name='Test | Alpha S Black', sku='A-001', brand='Test', attributes=[])
+        self.assertTrue(matches(card, offer))
+        self.assertFalse(matches(dict(card, name='Test | Alpha XS Black'), offer))
+        self.assertFalse(matches(dict(card, name='Test | Alpha'), offer))
+        attrs = [dict(name='Color', value='black'), dict(name='Size', value='S')]
+        self.assertTrue(matches(dict(card, name='Test | Alpha', attributes=attrs), offer))
+        self.assertFalse(matches(dict(card, name='Test | Alpha Pro', attributes=attrs), offer))
+        self.assertFalse(matches(dict(card, attributes=[dict(name='Size', value='M')]), offer))
+        offer.name = offer.group_name = 'Pánske nohavice ALPHA 2'
+        offer.supplier, offer.brand, offer.code = 'northfinder', 'NORTHFINDER', '123456-114-201'
+        card.update(brand='Northfinder', sku='ZZ-123AB-114S', name='Northfinder | Alpha II S Black')
+        self.assertTrue(matches(card, offer))
+        self.assertTrue(matches(dict(card, name='Northfinder | Alpha II – ZZ-123AB-114S'), offer))
+        ref = 'NF-' + offer.code
+        encoded = dict(card, name='Northfinder Alpha II – ' + ref, sku=ref)
+        self.assertTrue(matches(encoded, offer))
+        self.assertFalse(matches(dict(encoded, sku='NF-123456-114-202'), offer))
+        for title in ['Alpha S Black', 'Alpha III S Black', 'Alpha II XS Black', 'Alpha II S Blue']:
+            self.assertFalse(matches(dict(card, name=title), offer))
+        for sku in ['ZZ-123AB-112S', 'ZZ-123AB-114XS']:
+            self.assertFalse(matches(dict(card, sku=sku), offer))
+
     async def test_inventory_matching(self):
         from inventory_hub.services.inventory_matching import plan, write
         await self.inventory_fixture()

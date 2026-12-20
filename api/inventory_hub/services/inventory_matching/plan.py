@@ -12,6 +12,7 @@ from inventory_hub.services.manufacturer_references import PAUL_LANGE_SHIMANO_RE
 from inventory_hub.services.product_candidates import _load_cards
 from inventory_hub.services.product_identity import barcode_keys
 from inventory_hub.sku_policy_types import SkuIdentityInput
+from . import existing
 from .evidence import Index, goods, gtin, normalized
 
 # Never use a stock-only record, a retained old offer or a failed feed run as a listing.
@@ -101,7 +102,7 @@ def _existing(index, row, offer, card, key, brand):
             or index.registry.brand(card['brand']) != brand or barcode_keys(card['eans']) != {key}
             or card['manual_eans'] is not None and barcode_keys(card['manual_eans']) != {key}
             or offer.hub_identity_status != 'assigned' or offer.hub_product_id != card['product_id']
-            or not compatible(card['name'], card['brand'], card['sku'], offer, card['attributes'])):
+            or not existing.matches(card, offer)):
         return None
     return dict(supplier=row.supplier, source='link', pid=card['product_id'], sku=card['sku'],
                 name=card['name'], brand=brand, ean=row.ean)
@@ -208,7 +209,7 @@ async def build(db):
             stats['identity'] += 1
         elif counts[row.supplier, key] != 1 or len(brands[key]) != 1:
             stats['conflict'] += 1
-        elif row.id in index.held or (row.supplier_id, row.code) in index.aliases:
+        elif index.reserved(row, key):
             stats['held'] += 1
         elif (row.id in ariga or key in index.owners or key in index.by_gtin or row.confirmed == 'true'
               or row.supplier == moon.SUPPLIER
