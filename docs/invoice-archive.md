@@ -2,6 +2,16 @@
 
 The Hub archives documents issued by suppliers and by BIKETREK/xTrek. It does not issue, number or send sales invoices. Existing e-shop invoicing remains authoritative. Importing a document does not create a receiving session, a stock movement, an order or a payment.
 
+## Sloger, Husky SK and Cyklo Žitný
+
+Use **Pridať faktúru** with the original text PDF or **Spracovať uložené PDF** for an existing unparsed purchase. The same adapters run for detection, archive and receiving preparation. Replaying a verified original preserves its document ID, payments and historical review state. An existing receipt, a different file or conflicting commercial facts prevent completion. Importing the invoice does not post stock, publish to a shop or accept supplier payment statements.
+
+| Source | Validation and identity |
+| --- | --- |
+| Sloger | Check page sequence, supplier product code and EAN including leading zeros, printed line amounts, VAT base and tax per rate, then the EUR invoice total. Embedded recycling fees are already included. Keep freight, COD fees and discounts outside receiving. |
+| Husky SK | Check the Helios number on each page, delivery rows, GTINs, both discount columns, quantities and tax recap. The supported layout has a zero second discount. Keep the printed unit value and calculate net cost from the discounted line total divided by quantity to four places. Exclude courier services. |
+| Cyklo Žitný | Check the POHODA number and variable symbol, tax exemption, EUR rows and amount due. Preserve the printed supplier code, including dots. A CZK recap never supplies a price or an EAN. DPD delivery stays outside receiving. |
+
 ## Ticket To The Moon
 
 The purchase PDF adapter recognizes the English originals with the issuer and VAT registration, both invoice number layouts and US calendar dates. It checks page order, line prices after discounts, zero tax, intracommunity delivery and totals in EUR. Freight and zero-value samples stay in the archive and are excluded from receiving. Upload, reprocessing and attachment to an exact existing header use the shared pipeline. An order, payment method, reminder or copy of a document cannot certify annual coverage.
@@ -56,6 +66,9 @@ The modal accepts several files and submits them in order through the same uploa
 | Supplier | Implemented invoice input |
 | --- | --- |
 | ARIGA | Validated text PDF via the existing supplier parser. |
+| Sloger | [Text PDF with VAT recap](#sloger-husky-sk-and-cyklo-žitný) and verified product codes. |
+| Husky SK | Helios text PDF with line discounts and EAN. |
+| Cyklo Žitný | VAT-exempt EUR text PDF from POHODA. |
 | SK Profi Bike | Validated text PDF via the existing supplier parser. |
 | Zookee | Original PDF with embedded ISDOC; arbitrary scanned/text PDFs are not equivalent. |
 | Lasting | Original ISDOC or PDF with embedded ISDOC. Both formats resolve to the same verified invoice. See [Lasting](lasting.md). |
@@ -173,7 +186,7 @@ In **Kontrola úplnosti faktúr**, select an issue-date period and read a CSV, X
 
 ## Vertone and Warmpeace originals
 
-**Process saved PDF** in a purchase invoice uses the supplier already attached to the original. The operator endpoint `POST /invoices/{id}/reparse-supplier-pdf` accepts only supported replay adapters (Vertone, Warmpeace, Total Outdoor, Activent 365 and Northfinder). The previous Northfinder endpoint retains its scope. The original, identity, header, payment history and receiving safeguards also apply to replay via upload. Uploading an old original for the first time requires selecting historical import if its payment state is unknown.
+**Process saved PDF** in a purchase invoice uses the supplier already attached to the original. The operator endpoint `POST /invoices/{id}/reparse-supplier-pdf` uses the replay adapters registered in `invoice_pdf.COMPLETABLE_PDFS`. The previous Northfinder endpoint retains its scope. The original, identity, header, payment history and receiving safeguards also apply to replay via upload. Uploading an old original for the first time requires selecting historical import if its payment state is unknown.
 
 Vertone requires an exact invoice number, matching variable symbol, issuer, dates, zero tax, all row amounts, subtotal and amount due in EUR. A second page can contain the Czech currency recap and footer. When a single ISDOC is embedded, the parser checks supplier ID, currency, dates, number, symbol, ordered descriptions, quantities and EUR totals against the PDF. CZK unit costs never replace printed EUR prices. Seller codes and validated barcodes identify goods only. Unprinted zero-value stickers stay in the document facts. Freight, samples and unprinted items do not enter the receiving file. Without ISDOC only the printed lines are archived. On a previously parsed text-only invoice, **Process saved PDF** can add identifiers to the same unchanged lines after rechecking the original bytes, previous facts, absence of receipts, and missing identities. This preserves invoice IDs and settlements.
 

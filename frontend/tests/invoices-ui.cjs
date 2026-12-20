@@ -694,10 +694,12 @@ global.fetch = async (path, init = {}) => {
   await click('invoice-reparse-pdf');
   assert(document.body.textContent.includes(i18n.t('invoiceArchive.reparseReady')));
   assert(!element('invoice-reparse-pdf'));
-  invoices.set(96, makeInvoice(96, { supplier_code: 'total-outdoor', source_kind: 'upload', is_parsed: false, receiving_status: 'not_started',
-    receiving_session_id: null, receiving_invoice_number: null, lines: [] }));
-  await render('/invoices/96');
-  assert(required('invoice-reparse-pdf'));
+  for (const [id, code] of [[96, 'total-outdoor'], [92, 'husky'], [93, 'cyklo-zitny'], [94, 'sloger']]) {
+    invoices.set(id, makeInvoice(id, { supplier_code: code, source_kind: 'upload', is_parsed: false, receiving_status: 'not_started',
+      receiving_session_id: null, receiving_invoice_number: null, lines: [] }));
+    await render('/invoices/' + id);
+    assert(required('invoice-reparse-pdf'));
+  }
   invoices.set(95, makeInvoice(95, { supplier_code: 'vertone', file_type: 'pdf', is_parsed: true, receiving_session_id: null,
     receiving_invoice_number: null, lines: [{ id: 1, line_number: 1, product_name: 'Test' }] }));
   await render('/invoices/95');

@@ -1,14 +1,16 @@
 """Dispatch validated supplier originals across upload and receiving."""
 from inventory_hub.adapters import (
-    activent_invoice, ariga_invoice, lasting_invoice, northfinder_invoice, sk_profi_bike_invoice,
+    activent_invoice, ariga_invoice, cyklo_zitny_invoice, husky_invoice, lasting_invoice,
+    northfinder_invoice, sk_profi_bike_invoice, sloger_invoice,
     ticket_to_the_moon_invoice, total_outdoor_invoice, vavrys_invoice, vertone_invoice, warmpeace_invoice, zookee_invoice,
 )
 
 
 COMPLETABLE_PDFS = frozenset(("northfinder", "activent-365", "vertone", "warmpeace", "total-outdoor",
-                              "ticket-to-the-moon"))
+                              "ticket-to-the-moon", "sloger", "husky", "cyklo-zitny"))
 
 PARSERS = {
+    "sloger": sloger_invoice, "husky": husky_invoice, "cyklo-zitny": cyklo_zitny_invoice,
     "activent-365": activent_invoice, "ariga": ariga_invoice, "lasting": lasting_invoice, "northfinder": northfinder_invoice,
     "sk-profi-bike": sk_profi_bike_invoice, "zookee": zookee_invoice, "vavrys": vavrys_invoice,
     "ticket-to-the-moon": ticket_to_the_moon_invoice,
