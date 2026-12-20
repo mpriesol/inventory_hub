@@ -95,3 +95,39 @@ class SupplierCatalogCoverageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(page["total"], 1)
             self.assertEqual(page["items"][0]["code"], "0042")
             self.assertEqual((await gap_page(db, detail.gaps, "both-feeds", "feed", None, 2))["items"], [])
+
+    async def test_report_splits_the_complete_feed_before_filtering_or_linking(self):
+        from inventory_hub.services.supplier_readiness_detail import Breakdown
+
+        await self.refresh()
+        async with self.sessions.begin() as db:
+            offers = list(await db.scalars(select(SupplierProduct).order_by(SupplierProduct.id)))
+            for index, offer in enumerate(offers):
+                offer.supplier_group_code = 'family' if index < 2 else 'singleton'
+                offer.attributes = {"catalog": {"variant_relationship": "explicit"}}
+                offer.brand = 'A' if index == 0 else 'B'
+            card = Product(sku="EXISTING", name="One card")
+            db.add(card)
+            await db.flush()
+            db.add(ProductSupplySource(product_id=card.id, supplier_product_id=offers[0].id))
+            await db.flush()
+            detail = Breakdown()
+            coverage = (await catalog_coverage(db, {"paul-lange"}, detail=detail))["paul-lange"]
+            detail.card('paul-lange', 'A', card.id, True)
+            detail.variant_cards.add(card.id)
+            unavailable = dict(total=None, linked=None, missing=None, source='unavailable')
+            coverage.update(xtrek=unavailable.copy(), biketrek=unavailable.copy())
+            brands = detail.rows('paul-lange', coverage)
+            self.assertEqual(coverage['feed']['split'], dict(
+                total=dict(parents=1, variants=2), linked=dict(parents=0, variants=1),
+                missing=dict(parents=1, variants=1)))
+            self.assertEqual(brands[0]['coverage']['feed']['split']['total'], dict(parents=0, variants=1))
+            self.assertEqual(brands[1]['coverage']['feed']['split']['missing'], dict(parents=1, variants=1))
+            self.assertEqual(coverage['card_split']['linked'], dict(parents=0, variants=1))
+            self.assertIsNone(coverage['b2b']['split']['total'])
+            coverage['feed'].update(total=4, missing=None, source='catalog_partial')
+            check = Breakdown()
+            check.record('x', 'A', 'feed', 3, 1, (), variants=2, linked_variants=1)
+            check.rows('x', coverage)
+            self.assertEqual(coverage['feed']['split'], dict(
+                total=None, missing=None, linked=dict(parents=0, variants=1)))

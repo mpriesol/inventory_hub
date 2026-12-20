@@ -3,7 +3,8 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { hubRequest } from '../api/access';
 import { downloadCategoryCsv, spreadsheetCsv } from '../utils/categoryMappingCsv';
-import { outcome, type CountSession } from './stocktakeReport';
+import { ItemCounts } from '../components/ui/ItemCounts';
+import { identifiedCards, outcome, type CountSession } from './stocktakeReport';
 import { allocations } from './StocktakeSections';
 import { StocktakeItemLink } from './StocktakeItemLink';
 
@@ -89,7 +90,12 @@ export function StocktakeOutcome({session,scope}:{session:CountSession;scope:str
       <button onClick={()=>downloadCategoryCsv('inventura-'+session.id+'-'+(filter||'all')+'.csv',spreadsheetCsv([[s('warehouseReport'),s('scope'),s('closedDate'),...headings,...(finds?findExtras.map(s):[])],
         ...selected.map(row=>[session.warehouse,scope,session.closed_at,...cells(row,true)])]))}>{s('csv')}</button>
       <button onClick={()=>{flushSync(()=>setPrinting(true));window.print();}}>{s('print')}</button></div>
-    <p>{s(filter||'all')} · {selected.length}</p>
+    <details className="st-noprint">
+      <summary>{s(filter||'all')} · {selected.length} · {t('itemCounts.title')}</summary>
+      <ItemCounts label={t('itemCounts.stock')} columns={[identifiedCards(selected.map(row => row.line), s(filter||'all'))]}/>
+      <p>{t('itemCounts.stockHelp')}</p>
+    </details>
+    <p className="st-print-count">{s(filter||'all')} · {selected.length}</p>
     <div className="st-scroll"><table><thead><tr>{headings.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>
       {(printing?selected:selected.slice(page*75,(page+1)*75)).map(row=><tr key={row.line.key}>{cells(row).map((cell,i)=><td key={i}>
         {i===1 && !printing ? <StocktakeItemLink row={row.line} warehouse={session.warehouse_code}/> : cell}</td>)}</tr>)}

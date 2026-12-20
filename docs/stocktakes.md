@@ -69,7 +69,9 @@ Počas počítania rozbaľte **Nálezy na dohľadanie**. Počítadlo sa zvýši 
 
 ## Súhrn a rozpis
 
-Pripnutá horná lišta, filtrované výsledky a rozpis podľa značky či kategórie používajú napríklad **1 prod / 3 var / 8 ks**. Každá metrika ráta rôzne lokálne materské produkty, príslušné skladové varianty a množstvo. Karta bez rodiny predstavuje jeden produkt s jedným predajným variantom. Viaceré predajné kanály tej istej karty počet nezvyšujú. Pokladňové zoskupenie v e-shope neurčuje lokálnu rodinu. Neidentifikovaný nález má iba množstvo. Metre, páry a balenia majú vlastné jednotky. Na menšej obrazovke možno lištu posúvať vodorovne.
+Pripnutá horná lišta, filtrované výsledky a rozpis podľa značky či kategórie používajú napríklad **1 prod / 3 kar / 8 ks**. Každá metrika ráta rôzne lokálne materské produkty, príslušné skladové karty a množstvo. Samostatná karta predstavuje jeden model a jednu kartu. Viaceré predajné kanály tej istej karty počet nezvyšujú. Pokladňové zoskupenie v e-shope neurčuje lokálnu rodinu. Neidentifikovaný nález má iba množstvo. Metre, páry a balenia majú vlastné jednotky. Na menšej obrazovke možno lištu posúvať vodorovne.
+
+V **Rozpise podľa značky alebo kategórie** je celkový počet identifikovaných kariet vo výbere a pod ním samostatné materské produkty a varianty patriace do lokálnych rodín. Kliknutím na názov značky alebo kategórie rozbalíte jej vlastné počty. Model so štyrmi variantmi tvorí jeden model a štyri karty. V rozpise kariet je v tomto prípade nula samostatných položiek a štyri varianty. V záverečnom reporte otvorí **Rozpis položiek** počty pre celý zvolený filter, vrátane strán mimo aktuálnej obrazovky. Nálezy bez karty do týchto súčtov nevstupujú.
 
 **Obnoviť** znovu načíta uložený stav tej istej inventúry vrátane skenov kolegov. Zachová filtre a pôvodný referenčný stav. **Ukončiť počítanie** zastaví skenovanie a otvorí report. Hub označí karty s pohybom od začiatku. Kontrolnú inventúru možno uložiť ako report alebo sa vrátiť k počítaniu. V režime s možnosťou opravy je dostupná aj tretia voľba.
 

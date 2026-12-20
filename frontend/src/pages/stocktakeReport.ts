@@ -25,7 +25,7 @@ export interface PendingFind {
 export interface CountSession extends CountHeader { sections?:CountSection[]; lines: CountLine[]; last_scan_key: string | null; pending_finds:PendingFind[] }
 export const metricKeys = ['scanned', 'expected', 'missing', 'extraKnown', 'extraUnknown', 'unconfirmed'] as const;
 export type Metric = typeof metricKeys[number];
-export type Bucket = { products: number; variants: number; units: Record<string, number> };
+export type Bucket = { products: number; variants: number; children: number; units: Record<string, number> };
 
 export function status(row: CountLine) {
   if (row.counted === null) return 'unseen';
@@ -49,11 +49,31 @@ export function matchesLookup(row: CountLine, tokens: string[]) {
   return tokens.every(word => haystack.includes(word));
 }
 
+// Inventory metrics retain their family, stock card and physical unit totals.
+// The expanded report partitions those cards, excluding unidentified finds.
+export function stockColumn(label: string, total: number, children: number) {
+  return { label, total, split: { total: { parents: total - children, variants: children } } };
+}
+
+function isChild(row: CountLine) {
+  return row.family_key?.startsWith('g:') === true;
+}
+
+export function identifiedCards(rows: CountLine[], label: string) {
+  let total = 0, children = 0;
+  for (const row of rows) {
+    if (row.product_id == null) continue;
+    total++;
+    if (isChild(row)) children++;
+  }
+  return stockColumn(label, total, children);
+}
+
 export function summarize(rows: CountLine[]) {
   const sums = {} as Record<Metric, Bucket>;
   const families = {} as Record<Metric, Set<string>>;
   for (const key of metricKeys) {
-    sums[key] = {products: 0, variants: 0, units: {}};
+    sums[key] = {products: 0, variants: 0, children: 0, units: {}};
     families[key] = new Set();
   }
   function add(key: Metric, row: CountLine, value: number) {
@@ -63,6 +83,7 @@ export function summarize(rows: CountLine[]) {
       families[key].add(row.family_key ?? 'p:' + row.product_id);
       bucket.products = families[key].size;
       bucket.variants++;
+      if (isChild(row)) bucket.children++;
     }
     bucket.units[row.unit] = Math.round(((bucket.units[row.unit] || 0) + value) * 1000) / 1000;
   }

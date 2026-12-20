@@ -321,6 +321,17 @@
     "conflict": "Rozpor",
     "held": "Chránené prepojenia"
   },
+  "itemCounts": {
+    "total": "Položky spolu",
+    "parents": "z toho materské produkty",
+    "variants": "z toho varianty",
+    "title": "Rozpis položiek",
+    "sources": "Zdroje a doklady",
+    "help": "Samostatné položky patria medzi materské produkty. Varianty určujeme podľa skupiny v danom zdroji, pri kartách podľa rodiny v Hube. Rodiča bez vlastnej položky do súčtu nepridávame. Pomlčka označuje chýbajúci alebo neúplný podklad.",
+    "stock": "Skladové karty",
+    "stockHelp": "Na rozpis sa používajú identifikované karty. Nálezy bez karty sú iba v množstvách.",
+    "jump": "Prejsť na rozpis"
+  },
   "readiness": {
     "duplicateSupplier": "Tento názov, kód alebo alias už patrí dodávateľovi. Skontrolujte aj neaktívne karty a mená v kontrole faktúr.",
     "download": "Faktúry z B2B",
@@ -737,7 +748,7 @@
     "extraUnknown": "Navyše bez karty",
     "unconfirmed": "Neoverená zásoba",
     "filtered": "Vo filtri",
-    "legend": "prod = materské produkty, var = skladové varianty, ks = kusy. Nálezy bez karty sa rátajú iba do množstva.",
+    "legend": "prod = počet modelov vrátane samostatných produktov, kar = skladové karty, ks = kusy. Nálezy bez karty sa rátajú iba do množstva.",
     "more": "Rozpis podľa značky alebo kategórie",
     "ean": "EAN",
     "scan": "Pridať sken",
@@ -846,7 +857,7 @@
     "scanEan": "EAN na započítanie",
     "lastScanned": "Posledná napípaná položka",
     "productsShort": "prod",
-    "variantsShort": "var",
+    "variantsShort": "kar",
     "refreshHelp": "Znova načíta uložené počty tejto inventúry.",
     "view": "Zobraziť",
     "variantsView": "Varianty podľa rodiča",

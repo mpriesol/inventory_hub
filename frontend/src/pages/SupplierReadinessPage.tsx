@@ -6,8 +6,9 @@ import { accessRevision, subscribeAccess, hubUser } from '../api/access';
 import {
   portalStatuses, PortalStatus, savePortalReviews,
   previewReadiness, confirmReadiness, ReadinessReview, ReadinessReceipt,
-  CardCoverage, CoverageSource, ReadinessBrand, GapPage, readinessGaps, cachedReadiness, SupplierReadiness, SupplierReadinessReport, supplierReadiness,
+  CardCoverage, Coverage, ItemSplit, CoverageSource, ReadinessBrand, GapPage, readinessGaps, cachedReadiness, SupplierReadiness, SupplierReadinessReport, supplierReadiness,
 } from '../api/suppliers';
+import { ItemCounts } from '../components/ui/ItemCounts';
 import { HelpHint } from '../components/ui/HelpHint';
 import { Modal } from '../components/ui/Modal';
 import { Button } from '../components/ui/Button.new';
@@ -72,6 +73,15 @@ function InvoiceCheck({row, detail = false}: {row: SupplierReadiness; detail?: b
     <small className={check.complete ? 'sr-ready' : 'sr-gap'} title={source + ' · ' + facts}>{label}</small>;
 }
 
+function CoverageCounts({ coverage, name }: { coverage: Coverage; name: string }) {
+  const { t } = useTranslation();
+  return <ItemCounts label={name} columns={[
+    { label: 'Hub', total: coverage.cards, split: { total: coverage.card_split?.total } },
+    { label: t('readiness.linkedCards'), total: coverage.linked_cards, split: { total: coverage.card_split?.linked } },
+    ...sources.map(key => ({ label: t('readiness.' + key), ...coverage[key] })),
+  ]}/>;
+}
+
 function Details({ row, year }: { row: SupplierReadiness; year: number }) {
   const { t, i18n } = useTranslation();
   const { code, coverage, invoices, formats } = row;
@@ -79,39 +89,32 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
   const number = (value: number | null) => formatNumber(value, i18n.language);
   const supplier = encodeURIComponent(code || '');
   const dates = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeZone: 'Europe/Bratislava' });
-  return <div className="sr-detail">
-    <div>
-      <strong>{row.name}</strong> · {t('invoiceProgress.states.' + row.card)}
-      {formats?.length > 0 && <span> · {t('readiness.parser')} {formats.join(', ')}</span>}
-      {invoices && <p>{t('readiness.breakdown', { year, total: invoices.total, headers: invoices.headers,
-        original: invoices.total - invoices.parsed - invoices.headers, parsed: invoices.parsed, credits: invoices.credits })}</p>}
-      <InvoiceCheck row={row} detail/>
-      {!code && <p>{t('invoiceProgress.pendingHelp')}</p>}
-    </div>
-    {coverage && <div className="sr-sources">
-      {sources.map(key => {
-        const data = coverage[key];
-        return <div key={key}>
-          <strong>{t('readiness.' + key)}</strong>
-          <div className="sr-muted">{t('readiness.sources.' + data.source)}</div>
-          {data.as_of && <time dateTime={data.as_of}>{dates.format(new Date(data.as_of))}</time>}
-          {data.linked != null && <div>{t('readiness.linked')} <strong>{number(data.linked)}</strong></div>}
-          {data.total != null && <div>{t('readiness.missing')} <strong className={data.missing ? 'sr-gap' : ''}>
-            {number(data.missing)}</strong></div>}
-        </div>;
-      })}
-    </div>}
-    {excluded && <p>{t('readiness.exclusions', {
-      accepted: number(coverage.feed.total), missing: excluded.missing || 0, invalid: excluded.invalid || 0,
-      duplicate: excluded.duplicate || 0, incomplete: excluded.incomplete || 0,
-    })}</p>}
-    <Preview data={coverage?.feed.preview}/>
-    {row.availability && <div>
-      <strong>{t('readiness.availability')}</strong> · {t('readiness.origin.' + row.availability.source)}
-      {row.availability.as_of && <> · {dates.format(new Date(row.availability.as_of))}</>}
-      {row.availability.error && <strong className="sr-gap"> · {t('readiness.stockFailed')}</strong>}
-    </div>}
+  return <div className="sr-detail" tabIndex={-1} id="supplier-item-counts">
+    {coverage && <CoverageCounts coverage={coverage} name={row.name}/>}
     <div className="sr-actions">
+      <details>
+        <summary>{t('itemCounts.sources')}</summary>
+        <p>{t('itemCounts.help')}</p>
+        <strong>{row.name}</strong> · {t('invoiceProgress.states.' + row.card)}
+        {formats?.length > 0 && <span> · {t('readiness.parser')} {formats.join(', ')}</span>}
+        {invoices && <p>{t('readiness.breakdown', { year, total: invoices.total, headers: invoices.headers,
+          original: invoices.total - invoices.parsed - invoices.headers, parsed: invoices.parsed, credits: invoices.credits })}</p>}
+        <InvoiceCheck row={row} detail/>
+        {coverage && <dl className="sr-sources">{sources.map(key => {
+          const data = coverage[key];
+          return <div key={key}>
+            <dt>{t('readiness.' + key)}</dt><dd>{t('readiness.sources.' + data.source)}</dd>
+            <dd>{data.as_of && <time dateTime={data.as_of}>{dates.format(new Date(data.as_of))}</time>}</dd>
+          </div>;
+        })}</dl>}
+        {row.availability && <div>
+          <strong>{t('readiness.availability')}</strong> · {t('readiness.origin.' + row.availability.source)}
+          {row.availability.as_of && <> · {dates.format(new Date(row.availability.as_of))}</>}
+          {row.availability.error && <strong className="sr-gap"> · {t('readiness.stockFailed')}</strong>}
+        </div>}
+        {!!row.brands?.length && <small>{t('readiness.brandNote')}</small>}
+      </details>
+      {!code && <p>{t('invoiceProgress.pendingHelp')}</p>}
       {code && ['active', 'inactive'].includes(row.card) && <>
         <Link to={'/suppliers?edit=' + supplier}>{t('invoiceProgress.openCard')}</Link>
         <Link to={'/suppliers/' + supplier + '/catalog'}>{t('readiness.catalog')}</Link>
@@ -120,11 +123,15 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
         '&date_from=' + year + '-01-01&date_to=' + year + '-12-31'}>{t('invoiceProgress.openYear')}</Link>}
       <Link to={'/invoices?progress=' + year}>{t('invoiceArchive.completeness.title')}</Link>
     </div>
-    {!!row.brands?.length && <small>{t('readiness.brandNote')}</small>}
+    {excluded && <p>{t('readiness.exclusions', {
+      accepted: number(coverage.feed.total), missing: excluded.missing || 0, invalid: excluded.invalid || 0,
+      duplicate: excluded.duplicate || 0, incomplete: excluded.incomplete || 0,
+    })}</p>}
+    <Preview data={coverage?.feed.preview}/>
   </div>;
 }
 
-type GapQuery = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; title: string; preview?: CardCoverage['preview'] };
+type GapQuery = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; title: string; preview?: CardCoverage['preview']; items: CardCoverage };
 
 function CardReview({query, references}: {query: GapQuery; references?: string}) {
   const { t } = useTranslation();
@@ -231,6 +238,10 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
   return <Modal open onClose={close} align="center" title={query.title}>
     <div role="dialog" aria-label={query.title} className="sr-gaps">
       {reviewing ? <CardReview query={query} references={references}/> : failed ? <p role="alert">{t('readiness.expired')}</p> : !page ? <p>{t('common.loading')}</p> : <>
+        <ItemCounts label={t('itemCounts.title')} columns={[{
+          label: t('readiness.missing'), total: page.total,
+          split: { total: page.total === query.items.missing ? query.items.split?.missing : null },
+        }]}/>
         <Preview data={query.preview}/>
         {canReview && query.supplier === 'tilak' && <div>
           <label>{t(bike ? 'readiness.bikeFile' : 'readiness.variantFile')} <input type="file" accept=".tsv,.txt" disabled={reading}
@@ -262,6 +273,7 @@ function ReadinessTable({ rows, year, snapshot, revision, saved }: {
 }) {
   const { t, i18n } = useTranslation();
   const [selected, setSelected] = useState('');
+  const [selectedBrand, setSelectedBrand] = useState<string>();
   const [gap, setGap] = useState<GapQuery>();
   const [editing, setEditing] = useState(false);
   const [changes, setChanges] = useState(new Map<string, PortalStatus>());
@@ -330,7 +342,7 @@ function ReadinessTable({ rows, year, snapshot, revision, saved }: {
       <td data-label={columns[9][1]}>{formatNumber(coverage?.linked_cards, i18n.language)}</td>
       {sources.map(key => <td key={key} data-label={t('readiness.' + key)}>
         <Counts data={coverage?.[key]} open={() => setGap({
-          snapshot, supplier: row.code, source: key, brand: brand?.name, preview: coverage?.[key].preview,
+          snapshot, supplier: row.code, source: key, brand: brand?.name, items: coverage[key], preview: coverage?.[key].preview,
           title: [row.name, brand && (brand.name || t('readiness.noBrand')), t('readiness.' + key), t('readiness.missing')].filter(Boolean).join(' · ')
         })}/></td>)}
     </>;
@@ -358,21 +370,37 @@ function ReadinessTable({ rows, year, snapshot, revision, saved }: {
             {caption && <small>{caption}</small>}</th>)}</tr></thead>
         <tbody>{rows.map(row => {
           const open = selected === row.subject;
-          const toggle = () => setSelected(open ? '' : row.subject);
+          const toggle = () => { setSelectedBrand(undefined); setSelected(open ? '' : row.subject); };
           return <React.Fragment key={row.subject}>
             <tr className="sr-row" data-open={open} onClick={toggle}>
               <th scope="row"><button type="button" aria-expanded={open} onClick={event => { event.stopPropagation(); toggle(); }}>
                 {open ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
                 <span>{row.name}{row.card !== 'active' && <small>{t('invoiceProgress.states.' + row.card)}</small>}</span>
-              </button></th>
+              </button>
+              {open && row.brands?.length > 3 && <button className="sr-jump" type="button" onClick={event => {
+                event.stopPropagation();
+                document.getElementById('supplier-item-counts')?.focus();
+              }}>{t('itemCounts.jump')}</button>}</th>
               {cells(row)}
             </tr>
             {open && <>
+              {row.brands?.map(brand => {
+                const shown = selectedBrand === brand.name;
+                const name = brand.name || t('readiness.noBrand');
+                return <React.Fragment key={brand.name}>
+                  <tr className="sr-row sr-brand">
+                    <th scope="row"><button type="button" aria-expanded={shown}
+                      onClick={() => setSelectedBrand(shown ? undefined : brand.name)}>
+                      {shown ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}{name}
+                    </button></th>
+                    {cells(row, brand)}
+                  </tr>
+                  {shown && <tr className="sr-expanded"><td colSpan={columns.length}>
+                    <div className="sr-detail"><CoverageCounts coverage={brand.coverage} name={name}/></div>
+                  </td></tr>}
+                </React.Fragment>;
+              })}
               <tr className="sr-expanded"><td colSpan={columns.length}><Details row={row} year={year}/></td></tr>
-              {row.brands?.map(brand => <tr key={brand.name} className="sr-row sr-brand">
-                <th scope="row">↳ {brand.name || t('readiness.noBrand')}</th>
-                {cells(row, brand)}
-              </tr>)}
             </>}
           </React.Fragment>;
         })}</tbody>
@@ -383,9 +411,22 @@ function ReadinessTable({ rows, year, snapshot, revision, saved }: {
   </>;
 }
 
+function shopSum(shops: Array<{ split?: ItemSplit } | null>, key: 'total' | 'linked') {
+  const result = { parents: 0, variants: 0 };
+  for (const shop of shops) {
+    if (!shop) continue;
+    const counts = shop.split?.[key];
+    if (!counts) return null;
+    result.parents += counts.parents;
+    result.variants += counts.variants;
+  }
+  return result;
+}
+
 function UnassignedBrands({ report, saved, loading }: { report: SupplierReadinessReport; saved: () => void; loading: boolean }) {
   const { t, i18n } = useTranslation();
   const [search, setSearch] = useState('');
+  const [opened, setOpened] = useState<string>();
   const rows = report.unassigned_brands;
   if (!rows || (report.unassigned.xtrek == null && report.unassigned.biketrek == null)) {
     return <p>{t('readiness.unknown')}</p>;
@@ -393,12 +434,19 @@ function UnassignedBrands({ report, saved, loading }: { report: SupplierReadines
   const number = (value: number | null) => formatNumber(value, i18n.language);
   const headers = [t('readiness.brand'), 'xTrek', 'BIKETREK', t('readiness.shopTotal'), t('readiness.ofLinked')];
   const query = search.trim().toLowerCase();
-  const listing = rows.map(({ name, xtrek, biketrek }) => ({
-    name, label: name || t('readiness.noBrand'),
-    values: [xtrek?.total ?? null, biketrek?.total ?? null,
-      (xtrek?.total ?? 0) + (biketrek?.total ?? 0), (xtrek?.linked ?? 0) + (biketrek?.linked ?? 0)],
-    linked: [xtrek?.linked, biketrek?.linked],
-  }));
+  const listing = rows.map(({ name, xtrek, biketrek }) => {
+    const total = (xtrek?.total ?? 0) + (biketrek?.total ?? 0);
+    const linked = (xtrek?.linked ?? 0) + (biketrek?.linked ?? 0);
+    return {
+      name, label: name || t('readiness.noBrand'),
+      values: [xtrek?.total ?? null, biketrek?.total ?? null, total, linked],
+      linked: [xtrek?.linked, biketrek?.linked],
+      columns: [{ label: 'xTrek', total: null, ...xtrek }, { label: 'BIKETREK', total: null, ...biketrek },
+        { label: headers[3], total, linked, split: {
+          total: shopSum([xtrek, biketrek], 'total'), linked: shopSum([xtrek, biketrek], 'linked'),
+        } }],
+    };
+  });
   const visible = listing.filter(row => row.label.toLowerCase().includes(query));
   function download() {
     const linked = t('readiness.linked');
@@ -426,12 +474,20 @@ function UnassignedBrands({ report, saved, loading }: { report: SupplierReadines
     <div className="sr-scroll sr-unassigned">
       <table aria-label={t('readiness.unassignedBrands')}>
         <thead><tr>{headers.map(header => <th key={header} scope="col">{header}</th>)}</tr></thead>
-        <tbody>{visible.map(row => <tr key={row.name} className="sr-row sr-brand">
-          <th scope="row">{row.label}</th>
-          {row.values.map((value, i) => <td key={headers[i + 1]} data-label={headers[i + 1]}>
-            {i === 2 ? <strong>{number(value)}</strong> : number(value)}
-          </td>)}
-        </tr>)}</tbody>
+        <tbody>{visible.map(row => <React.Fragment key={row.name}>
+          <tr className="sr-row sr-brand">
+            <th scope="row"><button type="button" aria-expanded={opened === row.name}
+              onClick={() => setOpened(opened === row.name ? undefined : row.name)}>
+              {opened === row.name ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}{row.label}
+            </button></th>
+            {row.values.map((value, i) => <td key={headers[i + 1]} data-label={headers[i + 1]}>
+              {i === 2 ? <strong>{number(value)}</strong> : number(value)}
+            </td>)}
+          </tr>
+          {opened === row.name && <tr className="sr-expanded"><td colSpan={headers.length}>
+            <div className="sr-detail"><ItemCounts label={row.label} columns={row.columns}/></div>
+          </td></tr>}
+        </React.Fragment>)}</tbody>
       </table>
       {!visible.length && <p className="p-4">{t('readiness.noBrandRows')}</p>}
     </div>

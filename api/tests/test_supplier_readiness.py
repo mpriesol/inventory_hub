@@ -298,9 +298,17 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         shop = row["brands"][-1]["coverage"]["xtrek"]
         self.assertEqual((shop["total"], shop["linked"], shop["missing"]), (3, 1, 2))
         self.assertEqual(shop["source"], "atomer_combined")
+        self.assertEqual(shop["split"], dict(total=dict(parents=2, variants=1),
+                                              linked=dict(parents=1, variants=0),
+                                              missing=dict(parents=1, variants=1)))
+        self.assertEqual(shop["split"], row["coverage"]["xtrek"]["split"])
+        self.assertEqual(row["coverage"]["card_split"]["total"], dict(parents=1, variants=0))
+        self.assertIsNone(row["coverage"]["feed"]["split"]["total"])
         self.assertEqual(result["unassigned"]["xtrek"], 1)
         self.assertEqual(result["unassigned_brands"], [
-            dict(name="Shared", xtrek=dict(total=1, linked=0), biketrek=None)])
+            dict(name="Shared", xtrek=dict(total=1, linked=0, split=dict(
+                total=dict(parents=1, variants=0), linked=dict(parents=0, variants=0),
+                missing=dict(parents=1, variants=0))), biketrek=None)])
         self.assertEqual((await self.client.get(url + "&cached=true")).json(), result)
         self.assertIsNone((await self.client.get("/suppliers/readiness?year=2024&cached=true")).json())
         path = "/suppliers/readiness/gaps"

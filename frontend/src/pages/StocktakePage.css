@@ -143,3 +143,8 @@
 .st-batch-row:is([data-status=question],[data-status=changed]) summary strong { background:var(--color-accent-muted); }
 .st-batch-row>div { padding:.1rem .7rem .5rem; border-left:3px solid var(--color-border-strong); margin-top:.4rem; }
 .st-batch-row>div p { margin:.25rem 0; }
+
+.st-dialog .item-counts { margin-block: .6rem; }
+.st-dialog .st-scroll table { width: 100%; }
+.st-outcomes summary { cursor: pointer; }
+@media screen { .st-print-count { display: none; } }

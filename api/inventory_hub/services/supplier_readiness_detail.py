@@ -8,6 +8,17 @@ from inventory_hub.db_models import Product, Supplier, SupplierProduct
 from inventory_hub.services.sku_policy import brand_key, list_brands
 
 
+def item_counts(total, linked, missing, variants, linked_variants):
+    """Split only observed item rows. A grouping header is not a second saleable item."""
+    def split(count, children):
+        if count is None or children is None or not 0 <= children <= count:
+            return None
+        return dict(parents=count - children, variants=children)
+
+    return dict(total=split(total, variants), linked=split(linked, linked_variants),
+                missing=split(missing, variants - linked_variants if variants is not None else None))
+
+
 class Breakdown:
     def __init__(self):
         self.names = {}
@@ -19,6 +30,7 @@ class Breakdown:
         self.assignments = dict(revision=0, rules={})
         self.labels = defaultdict(set)
         self.cards = defaultdict(dict)
+        self.variant_cards = set()
         self.counts = Counter()
         self.gaps = defaultdict(list)
         self.documents = defaultdict(set)
@@ -27,14 +39,17 @@ class Breakdown:
 
     def unassigned_brands(self):
         """Group the exact unassigned leaves by shop manufacturer, without guessing from a card."""
-        names = {name for counts in self.unassigned.values() for name, _ in counts}
+        names = {name for counts in self.unassigned.values() for name, _, _ in counts}
 
         def coverage(shop, name):
             counts = self.unassigned.get(shop)
             if counts is None:
                 return None
-            linked = counts[name, True]
-            return dict(total=linked + counts[name, False], linked=linked)
+            linked = counts[name, True, True] + counts[name, True, False]
+            missing = counts[name, False, True] + counts[name, False, False]
+            variants = counts[name, True, True] + counts[name, False, True]
+            return dict(total=linked + missing, linked=linked,
+                        split=item_counts(linked + missing, linked, missing, variants, counts[name, True, True]))
 
         rows = [dict(name=name, xtrek=coverage("xtrek", name), biketrek=coverage("biketrek", name))
                 for name in names]
@@ -103,12 +118,14 @@ class Breakdown:
             linked = previous[1] or linked
         self.cards[code][card_id] = (label, linked)
 
-    def record(self, code, name, source, total, linked, gaps=()):
+    def record(self, code, name, source, total, linked, gaps=(), *, variants=0, linked_variants=0):
         label = self.brand(name)
         self.labels[code].add(label)
         key = (code, label, source)
         self.counts[key] += total
         self.counts[(*key, "linked")] += linked
+        self.counts[(*key, "variants")] += variants
+        self.counts[(*key, "linked_variants")] += linked_variants
         if gaps:
             self.gaps[key].extend(gaps)
 
@@ -171,13 +188,35 @@ class Breakdown:
             self.gaps[key] = sorted(items, key=lambda row: (row[3] != "conflict", row[1], row[0]))
         coverage["feed"]["preview"] = dict(summary)
 
+    def _split(self, code, labels, coverage):
+        def count(*path):
+            return sum(self.counts[code, label, *path] for label in labels)
+
+        coverage["card_split"] = item_counts(coverage["cards"], coverage["linked_cards"], None,
+                                             count("variants"), count("linked_variants"))
+        for source in ("feed", "b2b", "xtrek", "biketrek"):
+            data = coverage[source]
+            if data["source"] == "hub_links":
+                # A fallback is a count of listed links, with no brand-level snapshot.
+                if data["linked"] is None:
+                    data.pop("split", None)
+                continue
+            observed = data["total"] == count(source) and not data["source"].endswith("_partial")
+            data["split"] = item_counts(data["total"], data["linked"], data["missing"],
+                                        count(source, "variants") if observed else None,
+                                        count(source, "linked_variants"))
+
     def rows(self, code, coverage):
         for card_id, (label, linked) in self.cards[code].items():
             self.labels[code].add(label)
             self.counts[code, label, "cards"] += 1
             self.counts[code, label, "linked_cards"] += int(linked)
+            if card_id in self.variant_cards:
+                self.counts[code, label, "variants"] += 1
+                self.counts[code, label, "linked_variants"] += int(linked)
         coverage["linked_cards"] = coverage["cards"]
         coverage["cards"] = len(self.cards[code])
+        self._split(code, self.labels[code], coverage)
         rows = []
         for label in sorted(self.labels[code], key=lambda s: (not s, s.casefold())):
             result = {k: self.counts[code, label, k] for k in ("cards", "linked_cards")}
@@ -195,6 +234,7 @@ class Breakdown:
                 result["feed"]["preview"] = dict(Counter(
                     item[3] for item in self.gaps.get((code, label, "feed"), ())))
                 result["feed"].pop("excluded", None)
+            self._split(code, [label], result)
             rows.append(dict(name=label, coverage=result, invoices=len(self.documents[code, label]) or None))
         return rows
 

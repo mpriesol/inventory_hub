@@ -34,8 +34,7 @@
 .supplier-readiness small { display: block; font-size: 12px; font-weight: 400; }
 .supplier-readiness p { font-size: 13px; line-height: 1.5; }
 .sr-scroll {
-  overflow: auto;
-  max-height: 67vh;
+  /* Only the page scrolls vertically. Keep column headings pinned to the viewport. */
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-lg);
 }
@@ -59,11 +58,32 @@
 .sr-rules td { white-space: normal; }
 .sr-rules .sr-row { cursor: auto; }
 .sr-gap { color: var(--color-accent); font-weight: 600; }
-.sr-detail { white-space: normal; display: grid; gap: 14px; padding: 16px 22px; line-height: 1.6; }
-.sr-sources { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; font-size: 13px; }
-.sr-sources > div { border-left: 2px solid var(--color-border-strong); padding-left: 12px; }
+.sr-detail {
+  white-space: normal;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  scroll-margin-top: 6rem;
+  overflow-wrap: anywhere;
+}
+.sr-detail .sr-actions { gap: 4px 16px; }
+.sr-detail details[open] { flex-basis: 100%; }
+.sr-detail summary, .sr-row .sr-jump { color: var(--color-accent); cursor: pointer; }
+.sr-row .sr-jump { font-size: 12px; font-weight: normal; margin: 3px 0 0 20px; }
+.sr-sources { display: grid; gap: 2px; margin-block: 4px; }
+.sr-sources div { display: grid; grid-template-columns: 6rem 1fr auto; gap: 6px; }
+.sr-sources dt { font-weight: 600; }
+.sr-sources dd { margin: 0; }
+.sr-expanded + .sr-row > * { border-top: 2px solid var(--color-border-strong); }
+.sr-scroll .sr-brand th button { cursor: pointer; font-weight: 500; }
+@media (min-width: 801px) and (max-width: 1310px) {
+  .sr-scroll { overflow-x: auto; }
+}
 @media (max-width: 800px) {
-  .sr-scroll { max-height: none; overflow: visible; border: 0; }
+  .sr-scroll { border: 0; }
   .sr-scroll table, .sr-scroll tbody, .sr-expanded, .sr-expanded td { display: block; }
   .sr-scroll thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
   .sr-row {
@@ -82,7 +102,8 @@
   .sr-controls { gap: 8px; }
   .sr-controls input { max-width: none; }
   .sr-controls select { max-width: 100%; }
-  .sr-sources { grid-template-columns: 1fr 1fr; }
+  .sr-sources div { grid-template-columns: 5rem 1fr; }
+  .sr-sources dd:last-child { grid-column: 2; }
   .sr-detail { padding: 14px 6px; }
   .sr-summary { gap: 6px 15px; }
 }
@@ -96,7 +117,9 @@
 .sr-scroll .help-hint-content { text-align: left; white-space: normal; }
 .sr-scroll thead th:has(.help-hint-button[aria-expanded=true]) { z-index: 4; }
 .sr-scroll .sr-row .sr-gap-button { display: inline; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
-.sr-gap-list { max-height: 53vh; overflow-y: auto; margin: 12px 0; }
+.sr-gaps { max-height: calc(100dvh - 9rem); overflow-y: auto; overscroll-behavior: contain; }
+.sr-gap-list { margin: 12px 0; }
+.sr-gaps > .sr-actions:last-child { position: sticky; bottom: 0; background: #0f172a; padding-block: 4px; }
 .sr-gap-list > div { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid #ffffff25; font-size: 13px; }
 .sr-gap-list > div > div { overflow-wrap: anywhere; }
 .sr-gap-list > div > span { flex-shrink: 0; color: #fed7aa; }
@@ -118,7 +141,6 @@
   .sr-scroll .sr-brand th { padding-left: 18px; }
   .sr-scroll .sr-brand > * { padding-block: 6px; }
   .sr-scroll thead small { font-size: 11px; }
-  .sr-detail { gap: 8px; padding: 12px 16px; }
 }
 @media (max-width: 800px) {
   .sr-mobile-help { font-size: 13px; }
@@ -126,7 +148,7 @@
   .sr-mobile-help p { margin-top: 6px; }
   .sr-scroll thead { display: none; }
   .sr-scroll .sr-row > td:nth-of-type(-n+4) { grid-column: span 3; }
-  .sr-scroll .sr-brand th { padding-block: 10px; }
+  .sr-scroll .sr-brand th { padding-left: 12px; }
   .sr-row .sr-gap-button { min-height: 0; }
   .sr-scroll .sr-row td::before { font-size: 11px; }
 }
@@ -140,7 +162,7 @@
   .sr-scroll .sr-brand th { white-space: normal; overflow-wrap: anywhere; }
 }
 .sr-gap-list > div > span { max-width: 42%; text-align: right; overflow-wrap: anywhere; }
-.sr-match { max-height: calc(100dvh - 110px); overflow: auto; display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0,1fr); font-size: 13px; }
+.sr-match { overscroll-behavior: contain; max-height: calc(100dvh - 110px); overflow: auto; display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0,1fr); font-size: 13px; }
 .sr-match .sr-scroll { max-height: none; overflow: visible; }
 .sr-match .sr-row { cursor: auto; }
 .sr-match .sr-controls input { width: 78px; }
