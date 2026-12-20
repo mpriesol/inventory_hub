@@ -1,5 +1,5 @@
 """Read-only coverage of the latest indexed supplier catalogues by active stock cards."""
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, select, tuple_
 
 from inventory_hub.db_models import (
     FeedRunStatus, Product, Supplier, SupplierFeed, SupplierFeedRun, SupplierProduct,
@@ -82,14 +82,17 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
                     | SupplierProduct.attributes["catalog"]["supplier_stock_min"].astext.is_not(None))
         # The importer normalizes single-SKU groups. For older snapshots check
         # the full run as well, never the filtered brand or the linked subset.
-        grouped = (select(SupplierProduct.source_feed_id, SupplierProduct.last_seen_run_id,
-                          SupplierProduct.supplier_group_code)
-                   .where(SupplierProduct.supplier_group_code.is_not(None),
+        # With many historical runs PostgreSQL can estimate one current row
+        # and rescan a grouped LEFT JOIN for every offer. Keep membership
+        # independent of the outer query so it can build a hashed set instead.
+        family = (SupplierProduct.source_feed_id, SupplierProduct.last_seen_run_id,
+                  SupplierProduct.supplier_group_code)
+        grouped = (select(*family).correlate(None)
+                   .where(SupplierProduct.source_feed_id.is_not(None),
+                          SupplierProduct.last_seen_run_id.is_not(None),
                           SupplierProduct.supplier_group_code != '')
-                   .group_by(SupplierProduct.source_feed_id, SupplierProduct.last_seen_run_id,
-                             SupplierProduct.supplier_group_code)
-                   .having(func.count() > 1).subquery())
-        variant = included & (grouped.c.supplier_group_code.is_not(None)) & (
+                   .group_by(*family).having(func.count() > 1))
+        variant = included & tuple_(*family).in_(grouped) & (
             SupplierProduct.attributes["catalog"]["variant_relationship"].astext == "explicit")
         fields.extend([
             func.count(SupplierProduct.id).filter(variant).label("variants"),
@@ -112,11 +115,6 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
                SupplierFeedRun.status == FeedRunStatus.completed, SupplierFeed.last_run_at.is_not(None))
         .group_by(Supplier.id, SupplierFeed.id, SupplierFeedRun.id, SupplierProduct.brand)
     )
-    if detail is not None:
-        query = query.outerjoin(grouped, and_(
-            grouped.c.source_feed_id == SupplierFeed.id,
-            grouped.c.last_seen_run_id == SupplierFeedRun.id,
-            grouped.c.supplier_group_code == SupplierProduct.supplier_group_code))
     runs = {}
     for row in await db.execute(query):
         totals = runs.setdefault(row.feed_id, [row, 0, 0, 0])

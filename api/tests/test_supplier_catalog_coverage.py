@@ -106,6 +106,16 @@ class SupplierCatalogCoverageTests(unittest.IsolatedAsyncioTestCase):
                 offer.supplier_group_code = 'family' if index < 2 else 'singleton'
                 offer.attributes = {"catalog": {"variant_relationship": "explicit"}}
                 offer.brand = 'A' if index == 0 else 'B'
+            # A family retained from a different run must not turn a single
+            # current SKU into a variant, even when the group code is reused.
+            feed = await db.scalar(select(SupplierFeed))
+            other = SupplierFeedRun(feed=feed, run_number=2, status=FeedRunStatus.completed, items_fetched=2)
+            db.add(other)
+            await db.flush()
+            for sku in ("other-1", "other-2"):
+                db.add(SupplierProduct(supplier_id=feed.supplier_id, supplier_sku=sku, name="Other",
+                                       source_feed=feed, last_seen_run_id=other.id, supplier_group_code="singleton",
+                                       attributes={"catalog": {"variant_relationship": "explicit"}}))
             card = Product(sku="EXISTING", name="One card")
             db.add(card)
             await db.flush()
