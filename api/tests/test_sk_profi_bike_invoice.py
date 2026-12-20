@@ -116,6 +116,33 @@ class SkpInvoiceParserTests(unittest.TestCase):
             with self.subTest(old=old), self.assertRaises(adapter.InvoiceParseError):
                 adapter.parse_invoice_text(source.replace(old, new, 1))
 
+    def test_included_recycling_fees_are_checked_but_never_added_twice(self):
+        item = "Cena zahŕňa recyklačný poplatok 0,01 € / Ks , celkom 0,02 € na Ks\n"
+        total = "Celkový recyklačný poplatok 0,03 €\n"
+        base = invoice_text().replace("1,00 Ks 0,03", "2,00 Ks 0,015", 1)
+        expected = adapter.parse_invoice_text(base)
+        source = (base.replace("2 DEMO", item + "2 DEMO")
+                  .replace("3 DEMO", item.replace("0,02", "0,01") + "3 DEMO")
+                  .replace("Suma bez DPH", total + "Suma bez DPH"))
+        parsed = adapter.parse_invoice_text(source)
+        self.assertEqual(parsed, expected)
+        self.assertEqual(parsed.csv_bytes(), expected.csv_bytes())
+        self.assertEqual(parsed.fingerprint(), expected.fingerprint())
+        first, rest = source.split("Suma bez DPH")
+        self.assertEqual(self.parse_pages([
+            first + "Platobné podmienky: okamžitá platba\nStrana 1 / 2\n",
+            "Suma bez DPH" + rest + "Strana 2 / 2\n",
+        ]), expected)
+        for bad in (source.replace(item, item * 2), source.replace(item, ""),
+                    source.replace(item, item.replace("0,01", "0,03")),
+                    source.replace(total, ""), source.replace(total, total * 2),
+                    source.replace(total, total.replace("0,03", "0,04")),
+                    source.replace("1 DEMO", item + "1 DEMO"),
+                    source.replace(total, total + "4 DEMO Extra 1,00 Ks 0,00 23 % 0,00 € 0,00 €\n"),
+                    source.replace("zahŕňa", "nezahŕňa")):
+            with self.subTest(bad=bad), self.assertRaises(adapter.InvoiceParseError):
+                adapter.parse_invoice_text(bad)
+
     def test_net_prices_blank_ean_and_invoice_level_tax_rounding(self):
         invoice = adapter.parse_invoice_text(invoice_text())
         self.assertEqual(invoice.number, "9/26/00999")
