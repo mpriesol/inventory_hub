@@ -6,6 +6,7 @@ from decimal import Decimal
 from sqlalchemy import select, text
 
 from inventory_hub import config_io
+from inventory_hub.adapters.sk_profi_bike_invoice import skp_service_kind
 from inventory_hub.db_models import Supplier
 from inventory_hub.product_import_models import ProductImportDraft
 from inventory_hub.services.catalog import CatalogError
@@ -56,6 +57,8 @@ async def _document(db, header, rows, *, for_draft=False):
     supplier = await db.get(Supplier, header.supplier_id)
     lines = []
     for line in rows:
+        if skp_service_kind(supplier.code, line.supplier_sku, line.product_name):
+            continue
         if (line.raw_data or {}).get('vertone_review'):
             continue
         facts = line.raw_data.get('source_facts') if isinstance(line.raw_data, dict) else None
@@ -129,6 +132,11 @@ async def project(db, header, rows):
     document = await _document(db, header, rows)
     review = {row.id: {'card_status': 'ambiguous', 'matched_product_id': None, 'can_prepare': False}
               for row in rows if (row.raw_data or {}).get('vertone_review')}
+    if header.direction == 'purchase':
+        for row in rows:
+            kind = skp_service_kind(getattr(header, 'supplier_code', None), row.supplier_sku, row.product_name)
+            if kind:
+                review[row.id] = {'line_type': kind, 'can_prepare': False}
     if document is None:
         return review
     originals = {row.id: row for row in rows}

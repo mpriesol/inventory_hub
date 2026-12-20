@@ -18,6 +18,7 @@ from sqlalchemy import select, text
 
 from inventory_hub import config_io
 from inventory_hub.adapters import invoice_pdf
+from inventory_hub.adapters.sk_profi_bike_invoice import skp_service_kind
 from inventory_hub.db_models import Product, Shop, Supplier, SupplierProduct
 from inventory_hub.file_access import code_component, confined_path, stored_document_path
 from inventory_hub.invoice_archive_types import ArchiveLine, ArchiveMetadata, InvoiceReconcileInput
@@ -140,7 +141,7 @@ def _vertone_review(index, identity, resolved, catalogue):
             or barcode_keys(index.product_barcodes.get(card.id)) != keys)
 
 
-async def _resolved_lines(db, lines, supplier_id, *, vertone=False):
+async def _resolved_lines(db, lines, supplier_id, *, vertone=False, supplier_code=None):
     """Only existing explicit identities can link a document line to a card."""
     from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index, verified_barcodes
     catalogue = {}
@@ -166,6 +167,14 @@ async def _resolved_lines(db, lines, supplier_id, *, vertone=False):
             source = await db.get(SupplierProduct, line.matched_supplier_product_id)
             if source is None or supplier_id is None or source.supplier_id != supplier_id:
                 raise InvoiceArchiveError('invoice_supplier_product_invalid', 422)
+        # Classify only after hashing the original archive facts so existing
+        # invoice replays keep their identifiers and payment history.
+        kind = skp_service_kind(supplier_code, line.supplier_sku, line.product_name)
+        if kind:
+            values.update(matched_product_id=None, matched_supplier_product_id=None, barcode_values=[],
+                          source_facts={**(line.source_facts or {}), 'line_type': kind})
+            result.append(values)
+            continue
         resolved = index.resolve(identity)
         if resolved.status in ('identified', 'mapped'):
             values['matched_product_id'] = resolved.product_id
@@ -548,7 +557,9 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
         if adopted_lines and not retain_adopted_lines:
             raise InvoiceArchiveError('invoice_archive_existing_lines')
         vertone = owner_code == 'vertone' and bool(header.document_facts.get('vertone_isdoc'))
-        for line in ([] if retain_adopted_lines else await _resolved_lines(db, parsed, supplier_id, vertone=vertone)):
+        resolved = [] if retain_adopted_lines else await _resolved_lines(
+            db, parsed, supplier_id, vertone=vertone, supplier_code=owner_code if direction == 'purchase' else None)
+        for line in resolved:
             await db.execute(text('''INSERT INTO uploaded_invoice_lines
                 (invoice_id,line_number,source_line_key,ean,barcode_values,supplier_sku,product_name,quantity,unit,
                  unit_price,unit_price_before_discount,discount_percent,total_price,vat_rate,unit_price_with_vat,total_price_with_vat,matched_product_id,matched_supplier_product_id,raw_data)

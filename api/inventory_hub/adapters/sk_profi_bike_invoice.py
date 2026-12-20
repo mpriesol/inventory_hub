@@ -78,6 +78,18 @@ class InvoiceLine:
     ean: str = ""
 
 
+def skp_service_kind(supplier, code, name):
+    """Match the exact printed pair. A short supplier code alone is not evidence."""
+    if supplier == 'sk-profi-bike':
+        return {('02', 'Doprava'): 'freight', ('06', 'Bonus za rýchlu platbu'): 'fee'}.get((code, name))
+
+
+class _PositiveService(InvoiceLine):
+    # Keep printed amounts, code and archive fingerprint, including a positive
+    # adjustment called a "bonus". Never reverse the printed sign.
+    pass
+
+
 class _PaymentBonus(InvoiceLine):
     line_type = "discount"
 
@@ -103,13 +115,24 @@ class Invoice:
 
     @property
     def receiving_lines(self) -> tuple[InvoiceLine, ...]:
-        return tuple(line for line in self.lines if not isinstance(line, _PaymentBonus))
+        return tuple(line for line in self.lines if not isinstance(line, (_PaymentBonus, _PositiveService)))
 
     def csv_bytes(self) -> bytes:
+        return self._csv(self.receiving_lines)
+
+    def matches_legacy_skp_csv(self, content: bytes, entry: dict) -> bool:
+        # The old intermediate contained these two positive charges. Accept
+        # only an exact reproduction from the verified original, byte for byte.
+        legacy = [row for row in self.lines if not isinstance(row, _PaymentBonus)]
+        return (any(isinstance(row, _PositiveService) for row in legacy)
+                and entry.get("items_count") == len(legacy) and content == self._csv(legacy))
+
+    @staticmethod
+    def _csv(lines) -> bytes:
         output = io.StringIO(newline="")
         writer = csv.writer(output, delimiter=";", lineterminator="\n")
         writer.writerow(["SCM", "TITLE", "QTY", "PRICE", "EAN"])
-        for line in self.receiving_lines:
+        for line in lines:
             writer.writerow([line.sku, line.title, str(line.qty), str(line.price), line.ean])
         return output.getvalue().encode("utf-8")
 
@@ -222,12 +245,14 @@ def _parse_lines(text: str) -> tuple[InvoiceLine, ...]:
             price = (net / quantity).quantize(_UNIT_COST, rounding=ROUND_HALF_UP)
             if _money(price * quantity) != net:
                 raise InvoiceParseError("Nákupnú cenu po zľave nemožno bezpečne vyjadriť na štyri desatinné miesta.")
-        lines.append(InvoiceLine(int(values["line"]), values["sku"], " ".join(values["title"].split()),
-                                 quantity, price, rate, net, gross))
-        title_columns = (row.start("title"), row.start("qty"))
+        title = " ".join(values["title"].split())
+        service = skp_service_kind("sk-profi-bike", values["sku"], title)
+        cls = _PositiveService if service else InvoiceLine
+        lines.append(cls(int(values["line"]), values["sku"], title, quantity, price, rate, net, gross))
+        title_columns = None if service else (row.start("title"), row.start("qty"))
     if included_fees and not fees_verified:
         raise InvoiceParseError("Chýba súčet recyklačných poplatkov.")
-    if not any(not isinstance(line, _PaymentBonus) for line in lines):
+    if not any(not isinstance(line, (_PaymentBonus, _PositiveService)) for line in lines):
         raise InvoiceParseError("PDF neobsahuje žiadne rozpoznané položky.")
     if discount_mode and _money(sum((line.qty * line.price for line in lines), Decimal(0))) != sum(
             (line.net for line in lines), Decimal(0)):
@@ -360,8 +385,11 @@ def save_receiving_invoice(content: bytes, data_root: Path, supplier: str, overr
         existing = index.get(existing_key)
         if existing is not None and (not isinstance(existing, dict) or existing.get("source_fingerprint") != fingerprint):
             raise InvoiceConflictError("Faktúra s týmto číslom už existuje s inými alebo neoverenými údajmi.")
-        if csv_path.exists() and csv_path.read_bytes() != csv_content:
-            raise InvoiceConflictError("Položky existujúcej faktúry sa líšia; opakovaný príjem nebol vytvorený.")
+        if csv_path.exists():
+            saved = csv_path.read_bytes()
+            if saved != csv_content and not (supplier == "sk-profi-bike" and existing is not None
+                    and raw.is_file() and invoice.matches_legacy_skp_csv(saved, existing)):
+                raise InvoiceConflictError("Položky existujúcej faktúry sa líšia; opakovaný príjem nebol vytvorený.")
         if parse_original is not None:
             candidates = (pdf_path, isdoc_path)
             if existing is not None:

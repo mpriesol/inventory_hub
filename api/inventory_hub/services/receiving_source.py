@@ -18,6 +18,7 @@ from sqlalchemy import select, text
 from inventory_hub.db_models_ext import ReceivingSession
 from inventory_hub.file_access import stored_document_path
 from inventory_hub.adapters import invoice_pdf
+from inventory_hub.adapters.sk_profi_bike_invoice import skp_service_kind
 
 
 class ReceivingSourceError(Exception):
@@ -190,9 +191,14 @@ def _load_source(root, supplier, invoice_number, path, parse):
             raise ReceivingSourceError("receiving_source_unverified") from None
         if getattr(invoice, 'document_type', 'invoice') == 'credit_note':
             raise ReceivingSourceError("invoice_credit_note_no_receiving")
-        if (entry.get("source_fingerprint") != invoice.fingerprint() or number != invoice.number
-                or raw_csv != invoice.csv_bytes()):
+        if entry.get("source_fingerprint") != invoice.fingerprint() or number != invoice.number:
             raise ReceivingSourceError("receiving_source_changed")
+        canonical = invoice.csv_bytes()
+        if raw_csv != canonical:
+            if supplier != "sk-profi-bike" or not invoice.matches_legacy_skp_csv(raw_csv, entry):
+                raise ReceivingSourceError("receiving_source_changed")
+            # Leave the archived file and its hash intact. Only goods can enter a new receipt.
+            rows = parse(path, content=canonical)
         source_kind = "document" if supplier in invoice_pdf.ISDOC_PARSERS else "pdf"
         source_hash = _digest(f"{supplier}:{source_kind}:{invoice.fingerprint()}".encode())
         if supplier == "vavrys":
@@ -268,6 +274,8 @@ async def validate_session(db, session, supplier, root, parse):
     rows = [{"supplier_sku": line.supplier_sku, "ean": line.ean, "description": line.description,
              "ordered_qty": line.ordered_qty, "unit_price": line.unit_price}
             for line in sorted(session.lines, key=lambda row: row.line_number)]
+    if any(skp_service_kind(supplier, line["supplier_sku"], line["description"]) for line in rows):
+        raise ReceivingSourceError("receiving_source_changed")
     proof = (session.session_data or {}).get("receiving_source")
     if proof:
         if (proof.get("version") != 1 or proof.get("currency") != "EUR" or proof.get("vat_included") is not False
