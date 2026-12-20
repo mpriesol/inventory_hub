@@ -130,6 +130,8 @@ def _parse_lines(text: str) -> tuple[InvoiceLine, ...]:
     active = False
     discount_mode = None
     title_columns = None
+    included_fees = Decimal(0)
+    fees_verified = False
     index = 0
     while index < len(raw_lines):
         raw = raw_lines[index]
@@ -148,6 +150,25 @@ def _parse_lines(text: str) -> tuple[InvoiceLine, ...]:
             active = False
             title_columns = None
             continue
+        note = " ".join(raw.split())
+        if "recyklačný poplatok" in note:
+            fee = re.fullmatch(rf"Cena zahŕňa recyklačný poplatok ({_AMOUNT}) € / Ks , celkom ({_AMOUNT}) € na Ks", note)
+            summary = re.fullmatch(rf"Celkový recyklačný poplatok ({_AMOUNT}) €", note)
+            if not active or fees_verified:
+                raise InvoiceParseError("Neočakávaný údaj o recyklačnom poplatku.")
+            if fee and title_columns is not None:
+                unit, total = map(_decimal, fee.groups())
+                if unit <= 0 or not 0 < total == _money(unit * lines[-1].qty):
+                    raise InvoiceParseError("Nesúhlasí recyklačný poplatok pri položke.")
+                # Already in the price. Never add a charge or receiving line.
+                included_fees += total
+                title_columns = None
+                continue
+            if summary and 0 < included_fees == _decimal(summary[1]):
+                fees_verified = True
+                title_columns = None
+                continue
+            raise InvoiceParseError("Nesúhlasí údaj alebo súčet recyklačných poplatkov.")
         if not active:
             if lines and re.match(r"^\s*\d+\s+", raw):
                 raise InvoiceParseError("Položka faktúry nemá rozpoznanú hlavičku tabuľky.")
@@ -159,6 +180,11 @@ def _parse_lines(text: str) -> tuple[InvoiceLine, ...]:
             continue
         if index == len(raw_lines) and re.fullmatch(r"\s*(?:Payment terms|Platobné podmienky):[^\n]*", raw):
             continue
+        if fees_verified:
+            if (note == "Platobné podmienky: okamžitá platba"
+                    and _FOOTER.search(next((s for s in raw_lines[index:] if s.strip()), ""))):
+                continue
+            raise InvoiceParseError("Neočakávaný riadok za súčtom recyklačných poplatkov.")
         bonus = None if discount_mode else _PAYMENT_BONUS.fullmatch(raw)
         if bonus:
             price, rate, net, gross = map(_decimal, bonus.groups()[1:])
@@ -199,6 +225,8 @@ def _parse_lines(text: str) -> tuple[InvoiceLine, ...]:
         lines.append(InvoiceLine(int(values["line"]), values["sku"], " ".join(values["title"].split()),
                                  quantity, price, rate, net, gross))
         title_columns = (row.start("title"), row.start("qty"))
+    if included_fees and not fees_verified:
+        raise InvoiceParseError("Chýba súčet recyklačných poplatkov.")
     if not any(not isinstance(line, _PaymentBonus) for line in lines):
         raise InvoiceParseError("PDF neobsahuje žiadne rozpoznané položky.")
     if discount_mode and _money(sum((line.qty * line.price for line in lines), Decimal(0))) != sum(
