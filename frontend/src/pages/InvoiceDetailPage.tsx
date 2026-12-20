@@ -289,7 +289,7 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
   const receipts = invoice?.processing?.receipts.filter(receipt => !receipt.archived) ?? [];
   const activeReceipt = receipts.find(receipt => receipt.id === invoice?.receiving_session_id) || receipts[0];
   const canReparse = invoice?.direction === 'purchase' && ['northfinder', 'activent-365', 'vertone', 'warmpeace', 'total-outdoor', 'ticket-to-the-moon',
-    'sloger', 'husky', 'cyklo-zitny'].includes(invoice.supplier_code ?? '')
+    'sloger', 'husky', 'cyklo-zitny', 'sk-profi-bike'].includes(invoice.supplier_code ?? '')
     && invoice.file_type === 'pdf' && (!invoice.is_parsed || (invoice.supplier_code === 'vertone'
       && invoice.lines.length > 0 && !invoice.lines.some(line => line.ean || line.matched_product_id)))
     && (invoice.source_kind === 'upload' || invoice.source_kind === 'supplier')

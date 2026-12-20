@@ -69,7 +69,7 @@ The modal accepts several files and submits them in order through the same uploa
 | Sloger | [Text PDF with VAT recap](#sloger-husky-sk-and-cyklo-žitný) and verified product codes. |
 | Husky SK | Helios text PDF with line discounts and EAN. |
 | Cyklo Žitný | VAT-exempt EUR text PDF from POHODA. |
-| SK Profi Bike | Validated text PDF via the existing supplier parser. |
+| SK Profi Bike | Text PDF including the separate negative code 06 for an early payment bonus. The allowance reduces totals, stays outside receiving and never marks an invoice paid. Saved PDFs support the same validated replay. |
 | Zookee | Original PDF with embedded ISDOC; arbitrary scanned/text PDFs are not equivalent. |
 | Lasting | Original ISDOC or PDF with embedded ISDOC. Both formats resolve to the same verified invoice. See [Lasting](lasting.md). |
 | Vertone | Text PDF in EUR with zero VAT and a CZK recap. Freight and used samples are separate. Only verified embedded ISDOC identifiers can prepare receiving. |

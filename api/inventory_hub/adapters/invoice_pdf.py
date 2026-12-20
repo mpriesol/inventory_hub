@@ -7,7 +7,7 @@ from inventory_hub.adapters import (
 
 
 COMPLETABLE_PDFS = frozenset(("northfinder", "activent-365", "vertone", "warmpeace", "total-outdoor",
-                              "ticket-to-the-moon", "sloger", "husky", "cyklo-zitny"))
+                              "ticket-to-the-moon", "sloger", "husky", "cyklo-zitny", "sk-profi-bike"))
 
 PARSERS = {
     "sloger": sloger_invoice, "husky": husky_invoice, "cyklo-zitny": cyklo_zitny_invoice,

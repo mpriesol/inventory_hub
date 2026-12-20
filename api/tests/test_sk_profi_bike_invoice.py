@@ -97,6 +97,25 @@ class SkpInvoiceParserTests(unittest.TestCase):
         with self.assertRaisesRegex(adapter.InvoiceParseError, "Súčet nákupných cien"):
             adapter.parse_invoice_text(multiple)
 
+    def test_early_payment_bonus_is_only_a_verified_allowance(self):
+        source = invoice_text().split("1 DEMO-A")[0] + (
+            "1 06 Bonus za rýchlu platbu 1,00 Ks -\u200b1,00 23 % -\u200b1,00 € -\u200b1,23 €\n"
+            "2 DEMO-A Test product 2,00 Ks 3,00 23 % 6,00 € 7,38 €\n"
+            "Suma bez DPH 5,00 €\nDPH 23 % 1,15 €\nCelkom 6,15 €\n")
+        result = adapter.parse_invoice_text(source)
+        self.assertEqual([r.sku for r in result.receiving_lines], ["DEMO-A"])
+        self.assertNotIn(b"Bonus", result.csv_bytes())
+        metadata, lines = invoice_archive._archive_parsed_document("sk-profi-bike", result)
+        self.assertEqual(metadata["total_with_vat"], Decimal("6.15"))
+        self.assertNotIn("source_paid_amount", metadata)
+        self.assertIsNone(lines[0]["supplier_sku"])
+        self.assertEqual(lines[0]["source_facts"]["line_type"], "discount")
+        self.assertEqual(lines[0]["total_price"], Decimal("-1.00"))
+        for old, new in [("06 Bonus", "03 Bonus"), ("Bonus za", "Item za"), ("1,00 Ks", "2,00 Ks"),
+                         ("1,23", "1,24"), ("-\u200b1,00", "1,00")]:
+            with self.subTest(old=old), self.assertRaises(adapter.InvoiceParseError):
+                adapter.parse_invoice_text(source.replace(old, new, 1))
+
     def test_net_prices_blank_ean_and_invoice_level_tax_rounding(self):
         invoice = adapter.parse_invoice_text(invoice_text())
         self.assertEqual(invoice.number, "9/26/00999")
