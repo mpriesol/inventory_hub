@@ -151,9 +151,17 @@ class InvoiceProcessingDatabaseTests(InvoiceDatabaseCase):
         await self.invoice(number=numbers[0], issuer_name='Fixture CZ')
         await self.invoice(number=numbers[0], issuer_name='Fixture SK', supplier_id=self.other_supplier_id)
         original, _ = await self.invoice(number=numbers[1], issuer_name='Fixture SK')
-        for _ in range(2):
+        first, _ = await self.invoice(number=numbers[2], issuer_name='Fixture SK')
+        with self.assertRaisesRegex(archive.InvoiceArchiveError, 'invoice_archive_existing_ambiguous'):
             await self.invoice(number=numbers[2], issuer_name='Fixture SK')
         async with self.sessions() as db:
+            # Reproduce a legacy collision that predates the supplier index guard.
+            await db.execute(text("""INSERT INTO uploaded_invoices
+                (supplier_id, issuer_name, issuer_key, invoice_number, direction, document_type,
+                 original_filename, stored_filename, file_path)
+                SELECT supplier_id, issuer_name, issuer_key, invoice_number, direction, document_type,
+                       'historical.pdf', 'historical.pdf', 'legacy/historical.pdf'
+                FROM uploaded_invoices WHERE id=:id"""), {'id': first})
             refs = await related_purchase_invoices(db, row, numbers)
         self.assertEqual([(item['invoice_number'], item['status'], item['invoice_id']) for item in refs], [
             (numbers[0], 'missing', None), (numbers[1], 'matched', original),
