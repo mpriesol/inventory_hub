@@ -159,7 +159,7 @@ def _scope(subject, owner):
     return [subject, owner["previous"]] if owner.get("previous") else [subject]
 
 
-def _statement(owner, request, *, saving):
+def _statement(owner, request, *, saving, b2b=False):
     code = owner["code"]
     valid = {issuer_key(v) for v in (owner["name"], code, *owner["aliases"]) if v}
     if code == 'vavrys':
@@ -175,8 +175,9 @@ def _statement(owner, request, *, saving):
                        or not request.date_from <= row.invoice_date <= request.date_to):
             raise InvoiceArchiveError("invoice_progress_rows", 422)
         numbers.add(key)
-        # Keep document facts only. Never persist free-form clipboard or payment data.
-        entries.append(row.model_copy(update={"issuer": issuer, "raw": None, "paid": None, "outstanding": None}))
+        # Only structured observations from a declared B2B statement. No ledger writes.
+        entries.append(row.model_copy(update={"issuer": issuer, "raw": None,
+            "paid": row.paid if b2b else None, "outstanding": row.outstanding if b2b else None}))
     return request.model_copy(update={"supplier_code": code, "rows": entries})
 
 
@@ -207,7 +208,7 @@ async def _validate(db, configs, payload, saving):
     if (not 2000 <= year <= 2100 or request.date_from != date(year, 1, 1)
             or request.date_to > datetime.now(ZoneInfo("Europe/Bratislava")).date()):
         raise InvoiceArchiveError("invoice_progress_dates", 422)
-    return owner, _statement(owner, request, saving=saving)
+    return owner, _statement(owner, request, saving=saving, b2b=payload.source == "b2b")
 
 
 async def compare(db, configs, payload):
@@ -341,3 +342,57 @@ async def report(db, configs, year):
     groups = await _documents(db)
     checks = await _latest(db, year)
     return await asyncio.to_thread(_summarize, year, owners, groups, checks)
+
+
+async def b2b_balances(db, ids):
+    """Project supplier statements onto unique active documents, independent of Hub settlements."""
+    from inventory_hub.services import invoice_finance as finance
+
+    if not ids:
+        return {}
+    # Do not let a later manual coverage list erase supplier observations.
+    observations = (await db.execute(text("""
+        SELECT l.subject,l.created_at,entry.value AS item
+        FROM invoice_progress_lists l CROSS JOIN LATERAL jsonb_array_elements(l.entries) AS entry(value)
+        WHERE l.source='b2b' AND (entry.value->>'paid' IS NOT NULL OR entry.value->>'outstanding' IS NOT NULL)
+          AND l.subject IN (SELECT CASE WHEN u.is_service_invoice THEN 'service:' || u.issuer_key
+                        ELSE 'goods:' || s.code END
+               FROM uploaded_invoices u LEFT JOIN suppliers s ON s.id=u.supplier_id
+               WHERE u.id=ANY(CAST(:ids AS bigint[])))
+        ORDER BY l.id DESC
+    """), dict(ids=ids))).mappings().all()
+    if not observations:
+        return {}
+    groups = await _documents(db)
+    selected, result = set(ids), {}
+    ledger = {r['id']: finance.snapshot(r) for r in await finance.financial_rows(
+        db, conditions="ui.id=ANY(CAST(:ids AS bigint[]))", params={"ids": ids})}
+    index = defaultdict(list)
+    for subject, docs in groups.items():
+        for doc in docs:
+            if not doc['archived_at'] and doc['invoice_number']:
+                index[subject, lists.invoice_number_key(doc['invoice_number']), doc['document_type']].append(doc)
+    for observation in observations:
+        item, subject = observation['item'], observation['subject']
+        rows = index[subject, lists.invoice_number_key(item['number']), item['document_type']]
+        if issuer_key(item['issuer']) in VAVRYS_ISSUER_KEYS:
+            rows = [r for r in rows if r['issuer_key'] == issuer_key(item['issuer'])]
+        if len(rows) != 1 or rows[0]['id'] not in selected:
+            continue
+        row = rows[0]
+        identifier = row['id']
+        if (identifier in result or not row['invoice_date'] or str(row['invoice_date']) != item['invoice_date']
+                or not item.get('currency') or item.get('amount') is None or identifier not in ledger):
+            continue
+        total = finance.amount_value(item['amount'])
+        if item['document_type'] == 'credit_note':
+            total = -abs(total)
+        remaining = (finance.amount_value(item['outstanding']) if item.get('outstanding') is not None
+                     else total - finance.amount_value(item['paid']))
+        state = ledger[identifier]
+        mismatch = (state['currency'] != item['currency'] or state['gross_amount'] != finance.money(total)
+                    or state['status'] != 'unknown' and state['outstanding_amount'] != finance.money(remaining))
+        result[identifier] = dict(source='b2b', checked=observation['created_at'], currency=item['currency'],
+            outstanding=finance.money(remaining), status='paid' if remaining == 0 else 'unpaid' if remaining == total else 'partial',
+            comparison='mismatch' if mismatch else 'unknown' if state['status'] == 'unknown' else 'match')
+    return result

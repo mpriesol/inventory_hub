@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Upload, X } from 'lucide-react';
 import { accessRevision } from '../api/access';
 import { getArchiveSuppliers, getInvoiceSupplierOptions, uploadArchivedInvoice, type InvoiceUploadResult } from '../api/invoiceArchive';
-import { invoiceError } from '../pages/invoiceArchiveUi';
+import { type DuplicateReview, downloadInvoiceArchive } from '../api/invoiceArchive';
+import { invoiceDate, invoiceMoney, invoiceError } from '../pages/invoiceArchiveUi';
 import '../pages/invoiceArchive.css';
 import './InvoiceUploadModal.css';
 
@@ -23,13 +24,15 @@ type SelectedFile = {
   validation?: string;
   error?: { code: string; message: string };
   needsSupplier?: boolean;
+  review?: DuplicateReview;
+  skipped?: boolean;
   result?: InvoiceUploadResult;
 };
 type Props = { open: boolean; allowService?: boolean; initialSupplier?: string; context?: string; onClose: () => void;
   onUploaded?: (results: readonly InvoiceUploadResult[]) => void | Promise<void> };
 
 function canUpload(item: SelectedFile) {
-  return !item.validation && !item.result && (item.service ? !!item.fields.service_issuer.trim() : !!item.fields.supplier_code || item.isdoc || (item.pdf && !item.needsSupplier));
+  return !item.validation && !item.result && !item.review && !item.skipped && (item.service ? !!item.fields.service_issuer.trim() : !!item.fields.supplier_code || item.isdoc || (item.pdf && !item.needsSupplier));
 }
 
 /** All entry points retain their context while sharing upload and processing feedback. */
@@ -101,9 +104,9 @@ function UploadDialog({ initialSupplier = '', context, onClose, onUploaded, allo
   const updateFile = (id: number, update: (item: SelectedFile) => SelectedFile) =>
     setFiles(items => items.map(item => item.id === id ? update(item) : item));
 
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    const pending = files.filter(canUpload).sort((left, right) => Number(left.isdoc) - Number(right.isdoc));
+  async function submit(event?: React.FormEvent, confirmed?: SelectedFile) {
+    event?.preventDefault();
+    const pending = confirmed ? [confirmed] : files.filter(canUpload).sort((left, right) => Number(left.isdoc) - Number(right.isdoc));
     if (lock.current || !pending.length) return;
     lock.current = true; setWorking(true); setRefreshWarning(false);
     const startedAccess = accessRevision();
@@ -114,6 +117,7 @@ function UploadDialog({ initialSupplier = '', context, onClose, onUploaded, allo
         if (!current()) break;
         const body = new FormData(); body.append('file', item.file);
         if (historical && !item.service) body.set('historical_import', 'true');
+        if (confirmed?.review?.token) body.set('duplicate_approval', confirmed.review.token);
         const { service_issuer, service_total, service_currency, ...common } = item.fields;
         const fields = item.service ? { ...common, service_issuer, service_total, service_currency }
           : { ...common, gross_total: service_total, gross_currency: service_currency };
@@ -124,12 +128,17 @@ function UploadDialog({ initialSupplier = '', context, onClose, onUploaded, allo
           const result = await uploadArchivedInvoice(body);
           if (!current()) break;
           saved.push(result);
-          updateFile(item.id, row => ({ ...row, result, error: undefined }));
+          updateFile(item.id, row => ({ ...row, result, review: undefined, error: undefined }));
         } catch (reason) {
           if (!current()) break;
+          const review = (reason as { detail?: { comparison?: DuplicateReview } })?.detail?.comparison;
+          if (review?.existing?.length) {
+            updateFile(item.id, row => ({ ...row, review, error: undefined }));
+            continue;
+          }
           const code = (reason as { code?: string })?.code || 'request_failed';
           const message = t('invoiceArchive.errors.' + code, { defaultValue: invoiceError(reason, t('invoiceArchive.uploadFailed')) });
-          updateFile(item.id, row => ({ ...row, error: { code, message }, needsSupplier: supplierErrors.has(code) }));
+          updateFile(item.id, row => ({ ...row, review: undefined, error: { code, message }, needsSupplier: supplierErrors.has(code) }));
         }
       }
       if (current() && saved.length) {
@@ -162,6 +171,7 @@ function UploadDialog({ initialSupplier = '', context, onClose, onUploaded, allo
           {t('invoiceUpload.historicalImport')}
         </label>}
         {files.map(item => <FileEntry key={item.id} item={item} single={single} suppliers={suppliers} working={working} allowService={allowService}
+          decide={create => create ? void submit(undefined, item) : updateFile(item.id, row => ({...row, review: undefined, skipped: true}))}
           onService={service => updateFile(item.id, row => ({ ...row, service, error: undefined }))} onChange={fields => {
           if (single) setDefaultSupplier(fields.supplier_code);
           updateFile(item.id, row => ({ ...row, fields, error: undefined, needsSupplier: row.needsSupplier && !fields.supplier_code }));
@@ -183,7 +193,8 @@ function SupplierSelect({ suppliers, value, auto, testId, onChange }: {
   </select></label>;
 }
 
-function FileEntry({ item, single, suppliers, working, allowService, onService, onChange }: {
+function FileEntry({ item, single, suppliers, working, allowService, onService, onChange, decide }: {
+  decide: (create: boolean) => void;
   allowService: boolean; onService: (service: boolean) => void;
   item: SelectedFile; single: boolean; suppliers: SupplierOption[]; working: boolean; onChange: (fields: Fields) => void;
 }) {
@@ -207,7 +218,9 @@ function FileEntry({ item, single, suppliers, working, allowService, onService, 
       {item.validation ? t('invoiceArchive.' + item.validation) : item.error?.message}
       {item.error && !supplierErrors.has(item.error.code) && <p><Link to="/settings/logs" target="_blank" rel="noreferrer">{t('invoiceUpload.analyze')}</Link></p>}
     </div>}
-    {!item.validation && !result && <>
+    {item.skipped && <p role="status">{t('invoiceDocs.skipped')}</p>}
+    {item.review && <DuplicateComparison file={item.file} review={item.review} decide={decide} />}
+    {!item.validation && !result && !item.review && !item.skipped && <>
       {allowService && !item.isdoc && <label className="check"><input type="checkbox" checked={item.service}
         data-testid={testId('upload-service-toggle')} onChange={event => onService(event.target.checked)} />{t('invoiceArchive.serviceDocument')}</label>}
       {item.isdoc && <p className="muted small">{t('invoiceArchive.isdocHelp')}</p>}
@@ -232,7 +245,7 @@ function FileEntry({ item, single, suppliers, working, allowService, onService, 
     {result && <div role="status" className={'notice ' + (result.processing?.status === 'complete' && !dateConflict && !result.processing.identity_review ? 'success' : 'warning')} data-testid={testId('invoice-upload-result')}>
       <strong>{t(alternate ? 'invoiceUpload.alternateSaved' : 'invoiceUpload.results.' + (result.processing?.status || 'saved'))}</strong>
       {supplierName && <p>{supplierName}{result.invoice_number ? ' · ' + result.invoice_number : ''}</p>}
-      {result.archive?.replayed && !alternate && <p>{t('invoiceUpload.existingDocument')}</p>}
+      {result.archive?.replayed && <p>{t('invoiceUpload.existingDocument')}</p>}
       {result.processing && !alternate && <p>{t('invoiceUpload.lineCount', { parsed: result.processing.parsed_lines, stored: result.processing.stored_lines })}</p>}
       {alternate ? <>
         {dateConflict && <p>{t('invoiceUpload.reviewDueDate')}</p>}
@@ -244,5 +257,36 @@ function FileEntry({ item, single, suppliers, working, allowService, onService, 
       {!!result.processing?.issues?.length && <ul>{result.processing.issues.map((issue, index) => <li key={index}>{t('invoiceUpload.issues.' + issue, { defaultValue: issue })}</li>)}</ul>}
       {result.processing?.status !== 'complete' && <p><Link to="/settings/logs" target="_blank" rel="noreferrer">{t('invoiceUpload.analyze')}</Link></p>}
     </div>}
+  </section>;
+}
+
+function DuplicateComparison({file, review, decide}: {file: File; review: DuplicateReview; decide: (create: boolean) => void}) {
+  const {t, i18n} = useTranslation();
+  const [failed, setFailed] = useState(false);
+  function incoming() {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+  }
+  return <section className="notice warning" role="alert" data-testid="invoice-duplicate">
+    <strong>{t(review.exact ? 'invoiceDocs.duplicate' : review.incoming.number ? 'invoiceDocs.sameNumber' : 'invoiceDocs.similar')}</strong>
+    <div className="table-scroll"><table><thead><tr>
+      <th>{t('invoiceDocs.document')}</th><th>{t('invoiceArchive.invoice_number')}</th>
+      <th>{t('invoiceArchive.invoice_date')}</th><th>{t('invoiceArchive.due_date')}</th>
+      <th>{t('invoiceDocs.gross')}</th><th>{t('invoiceDocs.original')}</th>
+    </tr></thead><tbody>
+      {[...review.existing, review.incoming].map(row => <tr key={row.id ?? 'new'}>
+        <th scope="row">{row.id ? <Link to={'/invoices/' + row.id} target="_blank" rel="noreferrer">{t('invoiceDocs.existing')}</Link> : t('invoiceDocs.incoming')}</th>
+        <td>{row.number || '—'}</td><td>{invoiceDate(row.issued, i18n.language)}</td><td>{invoiceDate(row.due, i18n.language)}</td>
+        <td>{invoiceMoney(row.total, row.currency, i18n.language)}</td>
+        <td>{!row.id || row.original ? <button type="button" onClick={() => row.id ? downloadInvoiceArchive(row.id).catch(() => setFailed(true)) : incoming()}>{t('invoiceDocs.download')}</button> : '—'}</td>
+      </tr>)}
+    </tbody></table></div>
+    {failed && <p>{t('invoiceDocs.failed')}</p>}
+    {review.token && <p>{t('invoiceDocs.question')}</p>}
+    <div className="actions"><button type="button" onClick={() => decide(false)}>{t('invoiceDocs.keep')}</button>
+      {review.token && <button type="button" data-testid="invoice-confirm-new" onClick={() => decide(true)}>{t('invoiceDocs.create')} {review.proposal}</button>}</div>
   </section>;
 }

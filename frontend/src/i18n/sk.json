@@ -7253,7 +7253,8 @@
         "restore": "Vráti doklad do aktívnych zoznamov a súčtov. Predchádzajúce spracovanie a úhrady zostanú zachované; pripojená príjemka sa obnovuje samostatne."
       },
       "errors": {
-      "invoice_service_fields_required": "Doplňte vystaviteľa, číslo, dátumy, celkovú sumu a menu, ktoré chýbajú na doklade.",
+      "invoice_related_exists": "Súbor už je v evidencii. Ďalšia kópia nevznikla.",
+      "invoice_service_fields_required": "Doplňte vystaviteľa, dátumy, sumu s DPH a menu.",
       "invoice_service_already_exists": "Faktúra s týmto vystaviteľom a číslom už existuje.",
       "invoice_vavrys_pdf_required": "Najprv nahrajte zodpovedajúcu faktúru Vavrys vo formáte PDF.",
       "invoice_lasting_original_invalid": "Lasting: nahrajte pôvodnú faktúru v EUR vo formáte ISDOC alebo PDF s vloženým ISDOC.",
@@ -8185,6 +8186,46 @@
       "attention_not_found": "Upozornenie už nie je dostupné."
     }
   },
+  "invoiceDocs": {
+    "duplicate": "Duplicitná faktúra. Nový záznam nevznikol.",
+    "sameNumber": "V evidencii už máme doklad s týmto číslom. Porovnajte údaje.",
+    "similar": "Našli sme podobný doklad podľa vystaviteľa, dátumu a sumy.",
+    "document": "Doklad",
+    "gross": "Suma s DPH",
+    "original": "Originál",
+    "existing": "V Hube",
+    "incoming": "Nový súbor",
+    "download": "Stiahnuť",
+    "failed": "Doklady sa nepodarilo spracovať. Obnovte prehľad a skontrolujte stav.",
+    "question": "Chcete napriek zhode založiť ďalšiu faktúru?",
+    "keep": "Nevytvárať duplicitu",
+    "create": "Založiť novú",
+    "skipped": "Ponechaná pôvodná faktúra.",
+    "b2b": "Úhrada podľa B2B",
+    "balance": "Zostáva",
+    "match": "Zhoda",
+    "mismatch": "Nesúlad úhrady",
+    "unknown": "V Hube neoverené",
+    "related": "Súvisiace doklady",
+    "waiting": "Doklady bez konečnej faktúry",
+    "add": "Pridať doklad alebo prílohu",
+    "excluded": "Mimo súm faktúr a skladu",
+    "already": "Súbor už je v evidencii. Ďalšia kópia nevznikla.",
+    "saved": "Doklad uložený.",
+    "finalRef": "Číslo konečnej faktúry",
+    "hint": "Nepovinné. Pri jedinej zhode sa príloha zobrazí pri faktúre. Číslo predfaktúry sem nepatrí.",
+    "confirmLink": "Potvrdiť priradenie k tejto faktúre",
+    "link": "Priradiť",
+    "unlinked": "Nepriradené doklady dodávateľa",
+    "kind": {
+      "proforma": "Predfaktúra",
+      "delivery": "Dodací list",
+      "packing": "Baliaci list",
+      "attachment": "Iná príloha",
+      "pdf": "Originál PDF",
+      "isdoc": "Originál ISDOC"
+    }
+  },
   "invoiceUpload": {
     "help": "Vyberte jeden alebo viac dokladov. Pri podporovaných PDF môže Hub rozpoznať dodávateľa automaticky.",
     "autoSupplier": "Automaticky z PDF",
@@ -8213,6 +8254,7 @@
       "saved": "Faktúra bola uložená. Stav spracovania nie je potvrdený."
     },
     "issues": {
+      "invoice_number_review": "Číslo je upravené. Pred príjmom skontrolujte originál a číslo na doklade.",
       "invoice_parser_unavailable": "Pre tento formát dodávateľa nie je dostupný parser. Originál je uložený.",
       "invoice_parse_failed": "Faktúru sa nepodarilo úplne rozpoznať. Originál je uložený; skontrolujte podklad a log.",
       "invoice_not_available_for_receiving": "Faktúra je archivovaná alebo už spracovaná. Skontrolujte jej stav v prehľade faktúr.",

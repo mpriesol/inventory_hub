@@ -156,3 +156,19 @@ class InvoiceProgressTests(InvoiceDatabaseCase):
             with self.assertRaisesRegex(archive.InvoiceArchiveError, 'invoice_progress_dates'):
                 await progress.save_list(db, self.configs, bad, 'test')
         self.assertEqual(await self.scalar("SELECT count(*) FROM invoice_progress_lists"), 0)
+
+    async def test_b2b_claim_separate_from_local_finance(self):
+        statement = self.statement(['FA-7'], source='b2b')
+        row = statement.checklist.rows[0]
+        row.currency, row.amount, row.outstanding = 'CZK', '123.45', '0.00'
+        async with self.sessions.begin() as db:
+            saved = await archive.ingest_invoice(db, direction='purchase', supplier_id=self.supplier_id,
+                source_kind='upload', source_key='example', assume_unpaid=True,
+                metadata=dict(invoice_number='FA-7', invoice_date='2024-05-01',
+                              currency='CZK', total_with_vat='123.45'))
+            await progress.save_list(db, self.configs, statement, 'operator')
+            state = (await progress.b2b_balances(db, [saved['id']]))[saved['id']]
+            self.assertEqual((state['comparison'], state['status'], state['currency']), ('mismatch', 'paid', 'CZK'))
+            self.assertEqual(state['outstanding'], '0.00')
+        self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_payments'), 0)
+        self.assertIsNone(await self.scalar('SELECT source_paid_amount FROM uploaded_invoices'))

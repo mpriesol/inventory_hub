@@ -1,3 +1,4 @@
+import { useDocuments, InvoiceDocuments, B2BBalance } from '../components/InvoiceDocuments';
 import { InvoiceDetailPage, type InvoiceQuickAction } from './InvoiceDetailPage';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
@@ -222,6 +223,7 @@ export function InvoicesPage() {
   };
   const invoiceTitle = (invoice: ArchivedInvoice) => invoice.invoice_number || invoice.original_filename;
   const rows = data?.items || [];
+  const documents = useDocuments(applied.direction === 'purchase' && !!data, rows.map(row => row.id).join(','), refresh, access, applied.supplier_code);
   const sortHeader = (label: string, key: string, amount = false) => <th key={key} className={amount ? 'amount' : undefined}
     aria-sort={applied.sort_by === key ? applied.sort_order === 'asc' ? 'ascending' : 'descending' : 'none'}>
     <button type="button" className="sort-header" data-testid={`invoice-sort-${key}`} disabled={working || loading}
@@ -337,6 +339,8 @@ export function InvoicesPage() {
       {applied.direction === 'purchase' && <InvoiceBatchPayments key={access} selected={[...selected]} disabled={working || loading}
         onApplied={() => setRefresh(value => value + 1)} />}
 
+      {applied.direction === 'purchase' && <InvoiceDocuments key={access + ':' + applied.supplier_code}
+        state={documents} suppliers={suppliers} supplier={applied.supplier_code} />}
       <div className="table-scroll"><table data-testid="invoice-table"><thead><tr>
         <th><input aria-label={t('invoiceArchive.selectPage')} data-testid="invoice-select-page" type="checkbox" disabled={working || loading || !rows.length} checked={rows.length > 0 && rows.every(row => selected.has(row.id))} onChange={event => setSelected(event.target.checked ? new Set(rows.map(row => row.id)) : new Set())} /></th>
         {sortHeader('invoice_number', 'invoice_number')}{sortHeader(applied.direction === 'purchase' ? 'supplier' : 'source', 'supplier_name')}
@@ -353,7 +357,7 @@ export function InvoicesPage() {
           <td className="amount">{invoice.finance?.estimated
             ? <>{invoiceMoney(invoice.finance.planned_outstanding_amount, invoice.currency, i18n.language)}<span className="secondary">{t('invoiceArchive.estimatedBalance')}</span></>
             : invoiceMoney(invoice.finance?.outstanding_amount, invoice.currency, i18n.language)}</td>
-          <td><button className="row-action" aria-haspopup="dialog" data-testid={`invoice-payment-action-${invoice.id}`} onClick={() => setQuick({id: invoice.id, mode: 'payment'})}><InvoicePaymentBadge invoice={invoice} /></button></td>{applied.direction === 'purchase' && <td><button className="row-action receiving-action" aria-haspopup="dialog" data-testid={`invoice-receiving-action-${invoice.id}`} onClick={() => setQuick({id: invoice.id, mode: 'receiving'})}><span className="badge">{t(`invoiceArchive.receivingStatus.${invoice.processing_status === 'processed_without_stock' ? 'processed_without_stock' : invoice.receiving_status}`, { defaultValue: invoice.receiving_status })}</span></button></td>}
+          <td><button className="row-action" aria-haspopup="dialog" data-testid={`invoice-payment-action-${invoice.id}`} onClick={() => setQuick({id: invoice.id, mode: 'payment'})}><InvoicePaymentBadge invoice={invoice} /></button><B2BBalance compact value={documents.overview?.payments?.[invoice.id]} /></td>{applied.direction === 'purchase' && <td><button className="row-action receiving-action" aria-haspopup="dialog" data-testid={`invoice-receiving-action-${invoice.id}`} onClick={() => setQuick({id: invoice.id, mode: 'receiving'})}><span className="badge">{t(`invoiceArchive.receivingStatus.${invoice.processing_status === 'processed_without_stock' ? 'processed_without_stock' : invoice.receiving_status}`, { defaultValue: invoice.receiving_status })}</span></button></td>}
           <td>{invoice.direction === 'purchase' && <span className={`badge ${!invoice.original_filename ? 'header-only' : ''}`}>{t(`invoiceArchive.completeness.${!invoice.original_filename ? 'headerOnly' : invoice.is_parsed && invoice.items_count > 0 ? 'withLines' : 'originalOnly'}`)}</span>}
           <button className="quiet file-download" disabled={working || !invoice.original_filename} data-testid={`invoice-download-${invoice.id}`} aria-label={t('invoiceArchive.downloadInvoice', { number: invoiceTitle(invoice) })} onClick={() => download(invoice.id)}><Download size={15} /></button></td>
         </tr>)}

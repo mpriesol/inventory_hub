@@ -221,6 +221,49 @@ async def list_all_suppliers(db: AsyncSession = Depends(get_session), include_ar
     return {"suppliers": suppliers}
 
 
+@router.get("/documents/overview")
+async def document_overview(invoice_id: int | None = None, supplier_code: str | None = None,
+                            ids: Annotated[list[int] | None, Query(max_length=100)] = None,
+                            db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services import invoice_related
+    return {"files": await invoice_related.listing(db, invoice_id, supplier_code),
+            "payments": await invoice_progress.b2b_balances(db, [invoice_id] if invoice_id else ids)}
+
+
+async def _document_call(db, operation, *, commit=False):
+    from inventory_hub.services.invoice_archive import InvoiceArchiveError
+    try:
+        result = await operation
+        if commit:
+            await db.commit()
+        return result
+    except InvoiceArchiveError as error:
+        await db.rollback()
+        raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
+
+
+@router.post("/documents/related")
+async def upload_related(request: Request, file: UploadFile = File(...), kind: str = Form(...),
+                         supplier_code: str | None = Form(None), invoice_id: int | None = Form(None),
+                         reference: str | None = Form(None, max_length=100), db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services import invoice_related, invoice_archive
+    return await _document_call(db, invoice_related.add(db, filename=file.filename,
+        content=await file.read(invoice_archive.MAX_FILE + 1), kind=kind, code=supplier_code, invoice_id=invoice_id,
+        reference=reference, actor=_actor(request)), commit=True)
+
+
+@router.post("/documents/related/{identifier}/link/{invoice_id}")
+async def link_related(identifier: int, invoice_id: int, request: Request, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services import invoice_related
+    return await _document_call(db, invoice_related.link(db, identifier, invoice_id, _actor(request)), commit=True)
+
+
+@router.get("/documents/related/{identifier}")
+async def download_related(identifier: int, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services import invoice_related
+    return await _document_call(db, invoice_related.download(db, identifier))
+
+
 @router.post("/upload")
 async def upload_invoice(
     supplier_code: Optional[str] = Form(None),
@@ -231,6 +274,7 @@ async def upload_invoice(
     vat_included: bool = Form(True),
     gross_total: Annotated[str | None, Form(max_length=32)] = None,
     gross_currency: Annotated[str | None, Form(max_length=3)] = None,
+    duplicate_approval: Annotated[str | None, Form(max_length=64)] = None,
     service_issuer: Annotated[str | None, Form()] = None,
     service_total: Annotated[str | None, Form()] = None,
     service_currency: Annotated[str | None, Form()] = None,
@@ -246,10 +290,13 @@ async def upload_invoice(
             filename=file.filename, content=content, invoice_number=invoice_number,
             invoice_date=invoice_date, due_date=due_date, vat_included=vat_included,
             service_issuer=service_issuer, service_total=service_total, service_currency=service_currency,
-            historical_import=historical_import, gross_total=gross_total, gross_currency=gross_currency)
+            historical_import=historical_import, duplicate_approval=duplicate_approval, gross_total=gross_total, gross_currency=gross_currency)
     except InvoiceArchiveError as error:
         await db.rollback()
-        raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
+        detail = {"code": error.code, "known_unapplied": True}
+        if hasattr(error, "comparison"):
+            detail["comparison"] = error.comparison
+        raise HTTPException(error.status, detail=detail) from None
 
 
 @router.post("/completeness/preview")

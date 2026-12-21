@@ -81,6 +81,7 @@ MIGRATIONS = (
     "invoice_progress_migrate",       # 078; private supplier roster and year-to-date checklists
     "preparation_migrate",            # 080; shared preparation schedule, no stock writes
     "stocktake_evidence_migrate",     # 081–082; count sections and structured findings
+    "invoice_related_files_migrate",  # 084
 )
 
 

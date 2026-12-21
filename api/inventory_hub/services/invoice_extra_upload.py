@@ -55,7 +55,7 @@ def _pdf_service_metadata(content):
     return result
 
 
-async def save_service_invoice(db, *, filename, content, issuer, invoice_number, invoice_date, due_date, total, currency, actor):
+async def save_service_invoice(db, *, filename, content, issuer, invoice_number, invoice_date, due_date, total, currency, actor, duplicate_approval=None):
     issuer = issuer.strip()
     if not issuer or len(issuer) > 255 or not issuer_key(issuer):
         raise archive.InvoiceArchiveError("invoice_service_fields_required", 422)
@@ -76,15 +76,19 @@ async def save_service_invoice(db, *, filename, content, issuer, invoice_number,
         if total:
             values["total_with_vat"] = total.strip().replace(",", ".")
         values["total_amount"] = values.get("total_with_vat")
-        if any(values.get(key) is None for key in ("invoice_number", "invoice_date", "due_date", "currency", "total_with_vat")):
+        if any(values.get(key) is None for key in ("invoice_date", "due_date", "currency", "total_with_vat")):
             raise ValueError
         metadata = ArchiveMetadata.model_validate(values)
     except ValueError:
         raise archive.InvoiceArchiveError("invoice_service_fields_required", 422) from None
+    from inventory_hub.services.invoice_duplicates import preflight
+    number, printed = await preflight(db, supplier=None, issuer=issuer, metadata=metadata, service=True,
+                                      content=content, approval=duplicate_approval)
+    metadata = metadata.model_copy(update={"invoice_number": number})
     stored = await archive.ingest_invoice(db, direction="purchase", source_kind="upload",
         source_key="sha256:" + hashlib.sha256(content).hexdigest(), metadata=metadata,
         files=[{"filename": filename, "content": content}], issuer_name=issuer, service_invoice=True,
-        source_data={"kind": "service-upload"}, actor=actor)
+        source_data={"kind": "service-upload", "printed_number": printed}, actor=actor)
     if not stored["replayed"]:
         await db.execute(text("""UPDATE uploaded_invoices SET vat_included=TRUE, payment_assumed_unpaid=TRUE
             WHERE id=:id"""), {"id": stored["id"]})
