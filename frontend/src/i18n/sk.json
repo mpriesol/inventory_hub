@@ -427,6 +427,8 @@
     "proposals": "Náhľad bez zápisu",
     "previewCounts": "Možné zhody {{matches}} · Na kontrolu {{conflicts}} · Bez zhody {{unmatched}}",
     "previewLinks": "Skontrolovať väzby podľa EAN",
+    "indexedMatches": "Možné zhody v spracovanej časti ({{count}})",
+    "noVariantFields": "Parametre variantu neuvedené",
     "previewCards": "Skontrolovať karty podľa xTreku",
     "verifyLink": "Porovnajte názvy a varianty. Vybraným kartám sa pridá dodávateľský kód a väzba na ponuku. SKU, zásoby a e-shopy zostanú bez zmeny.",
     "verifyOffer": "Porovnajte údaje xTreku s ponukou Vertone. Nové karty prevezmú SKU a EAN xTreku a prepoja sa s ponukou bez príjmu či zmeny e-shopov.",

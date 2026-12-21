@@ -49,7 +49,10 @@ function Counts({ data, open }: { data?: CardCoverage; open: () => void }) {
     {data.missing ? <button type="button" className="sr-gap sr-gap-button" onClick={event => {
       event.stopPropagation(); open();
     }}>{formatNumber(data.missing, i18n.language)}</button> :
-      <span className="sr-muted">{formatNumber(data.missing, i18n.language)}</span>}</>;
+      <span className="sr-muted">{formatNumber(data.missing, i18n.language)}</span>}
+    {data.missing == null && !!data.preview?.candidate && <button type="button" className="sr-gap-button" onClick={event => {
+      event.stopPropagation(); open();
+    }}>{t('readiness.indexedMatches', {count: data.preview.candidate})}</button>}</>;
 }
 
 function Preview({ data }: { data?: CardCoverage['preview'] }) {
@@ -135,7 +138,16 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
   </div>;
 }
 
-type GapQuery = { snapshot: string; supplier: string; source: CoverageSource; brand?: string; title: string; preview?: CardCoverage['preview']; items: CardCoverage };
+type GapQuery = { snapshot: string; supplier: string; active: boolean; source: CoverageSource; brand?: string; title: string; preview?: CardCoverage['preview']; items: CardCoverage };
+
+function isCatalog(source: CoverageSource) {
+  return source === 'feed' || source === 'b2b';
+}
+
+function ReviewAxes({ values }: { values?: Array<{name: string; value: string}> }) {
+  const { t } = useTranslation();
+  return <small>{values?.length ? values.map(a => [a.name, a.value].join(' ')).join(' · ') : t('readiness.noVariantFields')}</small>;
+}
 
 function CardReview({query, references}: {query: GapQuery; references?: string}) {
   const { t } = useTranslation();
@@ -147,7 +159,7 @@ function CardReview({query, references}: {query: GapQuery; references?: string})
   const [error, setError] = useState(false);
   const source = { snapshot: query.snapshot, supplier: query.supplier, source: query.source, brand: query.brand,
     variant_evidence: references || undefined };
-  const existing = query.source === 'feed';
+  const existing = isCatalog(query.source);
   const bike = query.source === 'biketrek';
   const hasAliases = !existing && review?.items.some(row => !!row.hub_sku);
   async function preview(next: number) {
@@ -192,8 +204,10 @@ function CardReview({query, references}: {query: GapQuery; references?: string})
             <input type="checkbox" aria-label={row.code} disabled={busy || error} checked={selected.includes(row.code)}
               onChange={event => setSelected(event.target.checked ? [...selected,row.code] : selected.filter(c => c !== row.code))}/>
             <div><strong>{row.code}</strong> {row.name}<small>{row.brand} · EAN {row.ean || '—'}
-              {references && row.native_id && <> · {bike ? 'BIKETREK' : 'xTrek'} ID {row.native_id}</>}</small></div>
-            <span>{row.hub_sku ? <><b>{existing ? '' : '→ '}{row.hub_sku}</b><small>{row.hub_name || row.offer_name}</small></> :
+              {references && row.native_id && <> · {bike ? 'BIKETREK' : 'xTrek'} ID {row.native_id}</>}</small>
+              {existing && <ReviewAxes values={row.attributes}/>}</div>
+            <span>{row.hub_sku ? <><b>{existing ? '' : '→ '}{row.hub_sku}</b><small>{row.hub_name || row.offer_name}</small>
+              {existing && <ReviewAxes values={row.hub_attributes}/>}</> :
               <>{row.bike_code || row.bike_parent ? <>BIKETREK · {row.bike_code || row.bike_parent}</> : row.parent}<small>{row.offer_name}</small></>}</span>
           </div>)}</div>
         <Button type="button" disabled={busy || error || !selected.length} onClick={confirm}>
@@ -229,7 +243,7 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
     ((['total-outdoor','vertone'].includes(query.supplier) || (query.supplier === 'vavrys' && query.brand === 'Primus')
       || (query.supplier === 'tilak' && query.brand === 'Tilak')) && query.source === 'xtrek' && !!query.brand && page?.items.some(item => item.reason === 'unresolved')) ||
     (bike && query.supplier === 'tilak' && query.brand === 'Tilak' && page?.items.some(i => i.reason === 'unresolved')) ||
-    (query.supplier === 'vertone' && query.source === 'feed' && !query.brand && !!query.preview?.candidate));
+    (query.active && isCatalog(query.source) && query.brand === undefined && !!query.preview?.candidate));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -255,7 +269,7 @@ function GapList({ query, close }: {query: GapQuery; close: () => void}) {
           {references && <p role="status">{t('readiness.variantRows', { count: references.split('\n').length })}</p>}
         </div>}
         {canReview && <Button type="button" disabled={reading || badFile || (bike && !references)} variant="secondary" onClick={() => setReviewing(true)}>
-          {t(bike ? 'readiness.previewBike' : query.source === 'feed' ? 'readiness.previewLinks' : 'readiness.previewCards')}
+          {t(bike ? 'readiness.previewBike' : isCatalog(query.source) ? 'readiness.previewLinks' : 'readiness.previewCards')}
         </Button>}
         <p>{t(query.preview ? 'readiness.proposalHelp' : 'readiness.gapHelp')}</p>
         <div className="sr-gap-list">{page.items.map((item, index) =>
@@ -346,7 +360,7 @@ function ReadinessTable({ rows, year, snapshot, revision, saved }: {
       <td data-label={columns[9][1]}>{formatNumber(coverage?.linked_cards, i18n.language)}</td>
       {sources.map(key => <td key={key} data-label={t('readiness.' + key)}>
         <Counts data={coverage?.[key]} open={() => setGap({
-          snapshot, supplier: row.code, source: key, brand: brand?.name, items: coverage[key], preview: coverage?.[key]?.preview,
+          snapshot, supplier: row.code, active: row.card === 'active', source: key, brand: brand?.name, items: coverage[key], preview: coverage?.[key]?.preview,
           title: [row.name, brand && (brand.name || t('readiness.noBrand')), t('readiness.' + key), t('readiness.missing')].filter(Boolean).join(' · ')
         })}/></td>)}
     </>;

@@ -198,35 +198,69 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         await self.assert_no_inventory_effects()
 
     async def test_vertone_uses_confirmed_codes_and_rechecks_ean_and_owner(self):
+        await self.check_offer_review('vertone', 'feed')
+
+    async def test_existing_card_review_supports_other_feeds_only_with_current_evidence(self):
+        await self.check_offer_review('gramino', 'feed')
+
+    async def test_existing_card_review_supports_indexed_b2b_and_does_not_expand_shop_creation(self):
+        from inventory_hub.services.readiness_cards import Review
+        for source in ('xtrek', 'xtrek_upgates', 'biketrek'):
+            with self.assertRaises(ValueError):
+                Review(snapshot='a'*32, supplier='ariga', source=source, brand='Brand')
+        await self.check_offer_review('ariga', 'b2b')
+
+    async def check_offer_review(self, supplier, channel):
+        from datetime import datetime, timezone
         from catalog_fixtures import product
-        from inventory_hub.services import readiness_cards
-        self.config('vertone', {'name':'Vertone', 'is_active':True})
-        data = product().model_dump(mode='json')
-        data.update(supplier='vertone', code='007', brand='Brand', eans=['4000000000006'])
+        from inventory_hub.db_models import SupplierFeed, SupplierFeedRun, FeedRunStatus
+        from inventory_hub.services import catalog, readiness_cards
+        self.config(supplier, {'name':supplier.title(), 'is_active':True})
+        item = product(variant_attributes=[{'name':'Veľkosť','value':'M'}])
+        item.supplier, item.code, item.brand, item.eans = supplier, '007', 'Brand', ['4000000000006']
         async with self.sessions.begin() as db:
-            await db.execute(text("UPDATE suppliers SET code='vertone' WHERE id=:id"), {'id':self.supplier_id})
+            await db.execute(text("UPDATE suppliers SET code=:code WHERE id=:id"), {'code':supplier, 'id':self.supplier_id})
             await db.execute(text("UPDATE products SET brand='Brand' WHERE id=:id"), {'id':self.product_id})
             await db.execute(text("""
                 INSERT INTO product_identifiers(product_id,value,identifier_type) VALUES (:id,'4000000000006','ean')
             """),{'id':self.product_id})
-            await db.execute(text("""
-                INSERT INTO supplier_products(supplier_id,supplier_sku,name,brand,ean,attributes)
-                VALUES (:id,'007','Test','Brand','4000000000006',CAST(:catalog AS jsonb))
-            """),{'id':self.supplier_id,'catalog':json.dumps({'catalog':data})})
-        query = readiness_cards.Review(snapshot='a'*32, supplier='vertone', source='feed')
-        key = ('vertone','Brand','feed')
-        row = ('007',data['name'],'4000000000006','candidate','ARCHIVE-1')
+            feed = SupplierFeed(supplier_id=self.supplier_id,code='products',name='Listing',feed_type='products')
+            run = SupplierFeedRun(feed=feed,run_number=1,status=FeedRunStatus.completed,items_fetched=1)
+            db.add(run)
+            await db.flush()
+            feed.last_run_id, feed.last_run_at = run.id, datetime.now(timezone.utc)
+            await catalog.store_catalog_records(db,feed,run,[(item,{})],feed.last_run_at)
+        query = readiness_cards.Review(snapshot='a'*32, supplier=supplier, source=channel)
+        key = (supplier,'Brand',channel)
+        row = ('007',item.name,'4000000000006','candidate','ARCHIVE-1')
         entry = (None,{key:[row]})
         async with self.sessions.begin() as db:
             async def submit(payload, snapshot=entry):
-                return await readiness_cards.prepare(db, snapshot, payload, lambda:['vertone'], 'test')
+                return await readiness_cards.prepare(db, snapshot, payload, lambda:[supplier], 'test')
             preview = await submit(query)
             self.assertEqual([x['hub_sku'] for x in preview['items']], ['ARCHIVE-1'])
+            self.assertEqual(preview['items'][0]['attributes'], [{'name':'Veľkosť','value':'M'}])
             self.assertFalse(await db.scalar(text('SELECT count(*) FROM product_supply_sources')))
             apply = query.model_copy(update={'confirmed':True, 'codes':['007'], 'preview_hash':preview['preview_hash']})
             with self.assertRaises(readiness_cards.Changed):
                 await submit(apply, (None,{key:[(*row[:2],'4000000000013',*row[3:])]}))
+            await db.execute(text("UPDATE supplier_feeds SET is_active=false WHERE supplier_id=:id"), {'id':self.supplier_id})
+            self.assertFalse((await submit(query))['items'])
+            with self.assertRaises(readiness_cards.Changed):
+                await submit(apply)
+            await db.execute(text("UPDATE supplier_feeds SET is_active=true WHERE supplier_id=:id"), {'id':self.supplier_id})
+            await db.execute(text("""INSERT INTO product_variant_attributes(product_id,attribute_name,attribute_value)
+                VALUES (:id,'Veľkosť','L')"""), {'id':self.product_id})
+            self.assertFalse((await submit(query))['items'])
+            await db.execute(text("UPDATE product_variant_attributes SET attribute_value='M' WHERE product_id=:id"),
+                             {'id':self.product_id})
+            with self.assertRaises(readiness_cards.Changed):
+                await submit(apply)
+            apply.preview_hash = (await submit(query))['preview_hash']
             self.assertEqual((await submit(apply))['saved'], 1)
+            await db.flush()
+            self.assertTrue((await submit(apply, None))['replayed'])
+            self.assertFalse((await submit(query))['items'])
         self.assertEqual(await self.scalar('SELECT count(*) FROM product_supply_sources'), 1)
         self.assertEqual(await self.scalar("SELECT count(*) FROM product_identifiers WHERE value='007'"), 1)
         self.assertEqual(await self.scalar("SELECT sku FROM products WHERE id=:id", {'id':self.product_id}), 'ARCHIVE-1')
