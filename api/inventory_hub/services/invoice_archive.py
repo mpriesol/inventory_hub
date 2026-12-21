@@ -197,12 +197,11 @@ async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=
     rows = (await db.execute(text('''SELECT * FROM uploaded_invoices
         WHERE supplier_id=:supplier AND (CAST(:issuer AS text) IS NULL OR issuer_key IS NULL OR issuer_key=:issuer)
           AND (source_key IS NULL OR source_kind='upload' OR :kind='upload')
-          AND (invoice_number=:number OR
-            (source_data->>'register_only'='true' AND lower(btrim(invoice_number))=lower(btrim(:number))) OR
+          AND ((document_type=:doc AND lower(btrim(invoice_number))=lower(btrim(:number))) OR
             file_path=ANY(CAST(:paths AS text[]))
             OR id IN (SELECT invoice_id FROM invoice_files WHERE sha256=ANY(CAST(:hashes AS text[])))) FOR UPDATE'''),
         {'supplier': supplier_id, 'number': header.invoice_number, 'paths': paths,
-         'hashes': hashes, 'kind': source_kind, 'issuer': issuer})).mappings().all()
+         'hashes': hashes, 'kind': source_kind, 'issuer': issuer, 'doc': header.document_type})).mappings().all()
     if not rows:
         return None
     if len(rows) == 1 and (rows[0]['source_data'] or {}).get('register_only'):
@@ -434,6 +433,16 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
             {'issuer': issuer, 'number': header.invoice_number})
         if duplicate:
             raise InvoiceArchiveError('invoice_service_already_exists')
+    if source_kind == 'supplier' and existing is None and header.invoice_number:
+        # A second index key must not reassign the established supplier source.
+        # The worker reports the conflict for review instead of choosing a suffix.
+        conflict = await db.scalar(text("""SELECT 1 FROM uploaded_invoices
+            WHERE supplier_id=:owner AND source_kind='supplier' AND source_key IS NOT NULL
+              AND document_type=:doc AND lower(btrim(invoice_number))=lower(btrim(:number))
+              AND (CAST(:issuer AS text) IS NULL OR issuer_key IS NULL OR issuer_key=:issuer)
+            LIMIT 1"""), dict(owner=owner_id, doc=header.document_type, number=header.invoice_number, issuer=issuer))
+        if conflict:
+            raise InvoiceArchiveError('invoice_archive_existing_ambiguous')
     owner_code = 'documents' if service_invoice else owner.code
     stored = [_file(Path(settings.INVENTORY_DATA_ROOT), area, owner_code, value) for value in files]
     stored.sort(key=lambda row: (row['role'] != 'original', row['file_type'] != 'pdf'))

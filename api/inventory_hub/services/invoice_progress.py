@@ -177,6 +177,7 @@ def _statement(owner, request, *, saving, b2b=False):
         numbers.add(key)
         # Only structured observations from a declared B2B statement. No ledger writes.
         entries.append(row.model_copy(update={"issuer": issuer, "raw": None,
+            "settlement": row.settlement if b2b else None,
             "paid": row.paid if b2b else None, "outstanding": row.outstanding if b2b else None}))
     return request.model_copy(update={"supplier_code": code, "rows": entries})
 
@@ -354,7 +355,8 @@ async def b2b_balances(db, ids):
     observations = (await db.execute(text("""
         SELECT l.subject,l.created_at,entry.value AS item
         FROM invoice_progress_lists l CROSS JOIN LATERAL jsonb_array_elements(l.entries) AS entry(value)
-        WHERE l.source='b2b' AND (entry.value->>'paid' IS NOT NULL OR entry.value->>'outstanding' IS NOT NULL)
+        WHERE l.source='b2b' AND (entry.value->>'paid' IS NOT NULL OR entry.value->>'outstanding' IS NOT NULL
+              OR entry.value->>'settlement' IS NOT NULL)
           AND l.subject IN (SELECT CASE WHEN u.is_service_invoice THEN 'service:' || u.issuer_key
                         ELSE 'goods:' || s.code END
                FROM uploaded_invoices u LEFT JOIN suppliers s ON s.id=u.supplier_id
@@ -387,12 +389,18 @@ async def b2b_balances(db, ids):
         total = finance.amount_value(item['amount'])
         if item['document_type'] == 'credit_note':
             total = -abs(total)
-        remaining = (finance.amount_value(item['outstanding']) if item.get('outstanding') is not None
-                     else total - finance.amount_value(item['paid']))
+        if item.get('outstanding') is not None:
+            remaining = finance.amount_value(item['outstanding'])
+        elif item.get('paid') is not None:
+            remaining = total - finance.amount_value(item['paid'])
+        else:
+            remaining = {'paid': 0, 'unpaid': total}.get(item.get('settlement'))
+        status = item.get('settlement') or ('paid' if remaining == 0 else 'unpaid' if remaining == total else 'partial')
         state = ledger[identifier]
         mismatch = (state['currency'] != item['currency'] or state['gross_amount'] != finance.money(total)
-                    or state['status'] != 'unknown' and state['outstanding_amount'] != finance.money(remaining))
+                    or state['status'] != 'unknown' and (state['status'] != status or
+                        remaining is not None and state['outstanding_amount'] != finance.money(remaining)))
         result[identifier] = dict(source='b2b', checked=observation['created_at'], currency=item['currency'],
-            outstanding=finance.money(remaining), status='paid' if remaining == 0 else 'unpaid' if remaining == total else 'partial',
+            outstanding=finance.money(remaining), status=status,
             comparison='mismatch' if mismatch else 'unknown' if state['status'] == 'unknown' else 'match')
     return result

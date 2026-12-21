@@ -233,7 +233,7 @@ export const getCreditCandidates = (id: number, signal?: AbortSignal) =>
   hubRequest<CreditCandidate[]>(`${base}/${id}/offset-candidates?include_unverified=true`, undefined, signal);
 
 export interface InvoiceChecklistRow {
-  due_date?: string | null; document_type?: 'invoice' | 'credit_note'; paid?: string | null; outstanding?: string | null;
+  due_date?: string | null; document_type?: 'invoice' | 'credit_note'; paid?: string | null; outstanding?: string | null; settlement?: 'paid' | 'unpaid' | 'partial' | null;
   row: number; issuer: string; number: string; invoice_date: string | null; amount: string | null; currency: string | null;
   issue: string | null; raw?: string; invoice_id?: number | null;
 }
@@ -421,7 +421,7 @@ export interface RelatedDocument {
   filename: string; reference_number: string | null; invoice_id: number | null;
 }
 export interface SupplierBalance {
-  status: InvoicePaymentStatus; currency: string; outstanding: string; checked: string; source: 'b2b';
+  status: InvoicePaymentStatus; currency: string; outstanding: string | null; checked: string; source: 'b2b';
   comparison: 'match' | 'mismatch' | 'unknown';
 }
 export type DocumentOverview = { files: RelatedDocument[]; payments: Record<number, SupplierBalance> };

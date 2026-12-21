@@ -305,6 +305,15 @@ class InvoiceArchiveDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual(await self.scalar("SELECT count(*) FROM uploaded_invoice_lines"), 1)
         await self.assert_no_inventory_effects()
 
+    async def test_supplier_index_cannot_duplicate_a_case_variant(self):
+        await self.ingest(self.source())
+        changed = self.source(source_key='second-entry')
+        changed['metadata']['invoice_number'] = 'sup/2026/001'
+        changed['files'][0]['content'] += b'other edition'
+        with self.assertRaisesRegex(archive.InvoiceArchiveError, 'invoice_archive_existing_ambiguous'):
+            await self.ingest(changed)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM uploaded_invoices"), 1)
+
     async def test_source_keys_are_scoped_to_supplier_or_shop(self):
         first = await self.ingest(self.source())
         second = await self.ingest(self.source(supplier_id=self.other_supplier_id))

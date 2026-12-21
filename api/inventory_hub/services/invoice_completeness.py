@@ -32,7 +32,8 @@ HEADERS = {
     "due_date": {"datumsplatnosti", "splatnost", "duedate"},
     "document_type": {"typ", "typdokladu", "type"},
     "paid": {"zaplatene", "paid", "uhradene"},
-    "outstanding": {"zostavauhradit", "outstanding", "balance"},
+    "outstanding": {"zostavauhradit", "zostatok", "zbyvauhradit", "outstanding", "balance"},
+    "settlement": {"stavuhrady", "stavplatby", "paymentstatus"},
     "currency": {"mena", "currency"},
 }
 
@@ -47,6 +48,7 @@ class ChecklistRow(BaseModel):
     document_type: Literal["invoice", "credit_note"] = "invoice"
     paid: str | None = Field(default=None, max_length=32)
     outstanding: str | None = Field(default=None, max_length=32)
+    settlement: Literal["paid", "unpaid", "partial"] | None = None
     amount: str | None = Field(default=None, max_length=32)
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     issue: str | None = Field(default=None, max_length=80)
@@ -281,6 +283,15 @@ def parse(filename, content, supplier=""):
                         raise ValueError
                     if amount not in (None, ""):
                         row.amount = checklist_amount(amount)
+                    if cell("settlement") not in (None, ""):
+                        status = issuer_key(str(cell("settlement")))
+                        row.settlement = next((key for key, labels in {
+                            "paid": ("uhradene", "uhradena", "zaplaceno", "zaplatene", "paid"),
+                            "unpaid": ("neuhradene", "neuhradena", "nezaplaceno", "nezaplatene", "unpaid"),
+                            "partial": ("ciastocneuhradene", "ciastocneuhradena", "partial", "partiallypaid"),
+                        }.items() if status in labels), None)
+                        if not row.settlement or header_issue(row):
+                            raise ValueError
                     if "status" in candidate:
                         status = issuer_key(str(cell("status") or ""))
                         if (row.document_type != "invoice" or not re.fullmatch(r"[0-9]{9}", row.number)
@@ -370,7 +381,7 @@ def header_issue(row):
     if not row.number.strip() or not row.invoice_date:
         return "incomplete"
     if row.amount is None:
-        return "incomplete" if row.paid is not None or row.outstanding is not None else None
+        return "incomplete" if row.paid is not None or row.outstanding is not None or row.settlement else None
     if not row.currency:
         return "incomplete"
     total = amount_value(row.amount)
@@ -385,6 +396,10 @@ def header_issue(row):
     if remaining is not None and (not min(0,total) <= remaining <= max(0,total)
                                   or paid is not None and total - paid != remaining):
         return "amount"
+    if row.settlement and (paid is not None or remaining is not None):
+        balance = remaining if remaining is not None else total - paid
+        if row.settlement != ("paid" if balance == 0 else "unpaid" if balance == total else "partial"):
+            return "amount"
     return None
 
 

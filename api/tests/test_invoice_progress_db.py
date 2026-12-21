@@ -172,3 +172,12 @@ class InvoiceProgressTests(InvoiceDatabaseCase):
             self.assertEqual(state['outstanding'], '0.00')
         self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_payments'), 0)
         self.assertIsNone(await self.scalar('SELECT source_paid_amount FROM uploaded_invoices'))
+
+    async def test_statement_status_without_amount_paid_is_not_a_ledger_entry(self):
+        from inventory_hub.services.invoice_completeness import parse
+        data = ("Číslo faktúry;Dátum vystavenia;Suma;Mena;Stav úhrady\n"
+                "FA-20;2024-05-01;120,00;EUR;Čiastočne uhradená\n").encode()
+        parsed = parse('b2b.csv', data, 'archive-fixture')['rows']
+        self.assertEqual(parsed[0]['settlement'], 'partial')
+        self.assertIsNone(parsed[0]['outstanding'])
+        self.assertIsNone(parsed[0]['paid'])

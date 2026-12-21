@@ -61,6 +61,9 @@ class InvoiceRouteTests(unittest.TestCase):
         requests = [
             ("GET", "/invoices", None), ("GET", "/invoices/suppliers", None),
             ("GET", "/invoices/supplier-options", None),
+            ("GET", "/invoices/documents/overview?ids=1", None),
+            ("GET", "/invoices/documents/related/1", None),
+            ("POST", "/invoices/documents/related/1/link/2", {}),
             ("GET", "/invoices/progress?year=2025", None),
             ("POST", "/invoices/progress/names", {"kind": "goods", "names": [{"name": "Sample"}]}),
             ("POST", "/invoices/progress/compare", {}),

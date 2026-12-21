@@ -97,6 +97,7 @@ class ArigaWorkflowTests(unittest.TestCase):
         self.db = AsyncMock()
         self.db.scalar.return_value = None
         self.db.execute.return_value = Mock()
+        self.db.execute.return_value.mappings.return_value.all.return_value = []
         self.db.execute.return_value.mappings.return_value.first.return_value = {
             'archived_at': None, 'processing_status': 'unprocessed'}
         self.enterContext(patch.object(invoice_archive, 'resolve_supplier',
