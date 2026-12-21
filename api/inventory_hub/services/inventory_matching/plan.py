@@ -8,7 +8,7 @@ from sqlalchemy import select, text
 from inventory_hub.adapters import ticket_to_the_moon_catalog as moon
 from inventory_hub.db_models import SupplierProduct
 from inventory_hub.services import catalog, catalog_hub_identity, product_import, product_links
-from inventory_hub.services.manufacturer_references import PAUL_LANGE_SHIMANO_REFERENCES, supplier_references
+from inventory_hub.services.manufacturer_references import PAUL_LANGE_SHIMANO_REFERENCES, lasting_originals, supplier_references
 from inventory_hub.services.product_candidates import _load_cards
 from inventory_hub.services.product_identity import barcode_keys
 from inventory_hub.sku_policy_types import SkuIdentityInput
@@ -137,14 +137,20 @@ async def _candidate(db, index, row, offer, cards, references, mappings):
         return _shop_item(leaf, row.supplier), ''
     proof = await manufacturer(db, offer, mappings.setdefault(row.supplier, {}), references[row.supplier])
     prefix = index.prefix.get(brand)
-    if not proof or not prefix or proof.source_code == offer.group_code:
+    if (not proof or not prefix or proof.source_code == offer.group_code
+            or row.supplier == 'lasting' and prefix != 'LA'):
         return None, 'proof'
     sku = prefix + '-' + proof.source_code
     if (not index.free(key, sku, row.name, brand) or row.code.casefold() in index.by_sku
             or row.code.casefold() in index.taken or row.code == offer.group_code):
         return None, 'conflict'
+    name = row.name
+    if row.supplier == 'lasting' and offer.variant_attributes:
+        name += ' · ' + ' / '.join(a.value for a in offer.variant_attributes)
+        if len(name) > 500 or not index.free(key, sku, name, brand):
+            return None, 'conflict'
     return dict(supplier=row.supplier, source='invoice' if invoices or billed else 'catalog',
-                sku=sku, name=row.name, brand=brand, ean=row.ean, pid=None,
+                sku=sku, name=name, brand=brand, ean=row.ean, pid=None,
                 proof=proof.model_dump()), ''
 
 
@@ -213,6 +219,7 @@ async def build(db):
             stats['held'] += 1
         elif (row.id in ariga or key in index.owners or key in index.by_gtin or row.confirmed == 'true'
               or row.supplier == moon.SUPPLIER
+              or row.supplier == 'lasting' and row.feed == 'products'
               or row.supplier == 'paul-lange' and row.code in PAUL_LANGE_SHIMANO_REFERENCES
               or row.code in references[row.supplier].get(row.feed, {})
               or (row.supplier_id, row.feed) in mapped):
@@ -230,6 +237,9 @@ async def build(db):
                 offers.append(catalog.public_product(source, detail=True, display=True))
             except ValueError:
                 index.stats[pending[source.id].supplier]['identity'] += 1
+        mappings.setdefault('lasting', {})['lasting_originals'] = await lasting_originals(db, [
+            dict(id=o.id, run_id=o.run_id, source_hash=o.source_hash, supplier=o.supplier, feed_key=o.feed_key)
+            for o in offers if o.supplier == 'lasting'])
         await catalog_hub_identity.attach(db, offers, sources)
         pids = {o.hub_product_id for o in offers if o.hub_product_id}
         for source_id in sources.keys() & ariga.keys():

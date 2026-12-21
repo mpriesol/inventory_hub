@@ -12,6 +12,10 @@ PDF aj ISDOC s rovnakými overenými údajmi patria k jednej faktúre. Archív z
 
 ## Feed a B2B
 
+Od 21. 12. 2026 je pre vlastný produktový XML feed Lastingu potvrdené pole `SHOPITEM/VARIANT/VARIANT_CODE` ako výrobný kód predajného variantu. Napríklad `AMA-001` z poľa `CODE` určuje skupinu a z `AMA-001S` vzniká pri splnení pravidiel nová karta `LA-AMA-001S`. Potvrdenie sa nevzťahuje na skladový feed, cudzie katalógy ani ľubovoľný stĺpec s podobným názvom.
+
+Spoločné párovanie najprv hľadá existujúcu kartu. Pri novom výrobnom kóde overí pôvodný spracovaný XML riadok podľa dodávateľa, feedu, behu, ID ponuky a odtlačku. Musí súhlasiť výrobca, názov, skupina, kód variantu, platný EAN, veľkosť a farba. Pri samostatnej ponuke sú osi pevné parametre. Chýbajúci riadok alebo rozdiel zastaví použitie tohto dôkazu. Pred zápisom sa kontrola opakuje a pôvod kódu zostane evidovaný pri SKU. Založenie nevytvára skladový pohyb ani nič neposiela do e-shopu.
+
 Lasting B2B zobrazuje v **Přehled** samostatné odkazy **Produktový feed XML** a **Skladový feed XML**. Adresy s prístupovým kľúčom patria do chránených nastavení dodávateľa. Katalóg číta `SHOP/SHOPITEM/VARIANT`, používa overené kódy a EAN jednotlivých variantov a zoskupuje ich podľa nadradeného kódu. Zmysluplný výber vychádza z uvedených veľkostí a farieb. Rodiny s nejednoznačnou voľbou treba pred importom skontrolovať. Darčekové poukazy sú mimo fyzického katalógu. České texty zostávajú zdrojom na slovenskú prípravu.
 
 Sklad používa iba samostatné `SHOP/SHOPITEM/QUANTITY` pre presný dodávateľský `CODE`. Nula je výslovný stav, chýbajúci alebo neplatný počet je neznámy alebo zamietnutý. Katalógová položka bez pozorovania skladu nemá potvrdenú dostupnosť. Čítanie dostupnosti využíva existujúce intervaly a politiku pri chýbajúcich položkách. Odosielanie do e-shopov sa zapína samostatne.

@@ -70,6 +70,52 @@ def _prices(item, adapter, warnings):
     return CatalogPrices(**values)
 
 
+def confirmed_article(source, raw):
+    """Owner-confirmed Lasting B2B VARIANT_CODE, checked against the exact saved leaf."""
+    from inventory_hub.services.identifiers import ProductIdentifierService
+
+    if (source.get("supplier") != "lasting" or source.get("feed_key") != "products"
+            or source.get("brand") != "Lasting" or source.get("import_blockers") or not source.get("run_id")
+            or not isinstance(raw, dict) or raw.get("source_row_count") != 1):
+        return None
+    xml = raw.get("xml")
+    if (not isinstance(xml, str) or not xml
+            or hashlib.sha256((xml + "1").encode()).hexdigest() != source.get("source_hash")):
+        return None
+    try:
+        node = etree.fromstring(xml.encode(), etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
+    except (ValueError, etree.XMLSyntaxError):
+        return None
+    if (node.tag != "SHOPITEM" or node.getroottree().docinfo.doctype
+            or any(len(node.findall(tag)) != 1 for tag in ("CODE", "MANUFACTURER", "PRODUCTNAME", "VARIANT"))
+            or _get_text(node, "MANUFACTURER").casefold() != "lasting"
+            or _get_text(node, "PRODUCTNAME") != source.get("name")):
+        return None
+    variant = node.find("VARIANT")
+    if any(len(variant.findall(tag)) != 1 for tag in
+           ("VARIANT_CODE", "VARIANT_EAN", "VARIANT_NAME", "VARIANT_COLOR")):
+        return None
+    code = _get_text(variant, "VARIANT_CODE")
+    group = _get_text(node, "CODE")
+    ean = _get_text(variant, "VARIANT_EAN")
+    size, color = _get_text(variant, "VARIANT_NAME"), _get_text(variant, "VARIANT_COLOR")
+    if (not group or not code or not size or not color or code in (group, ean) or len(code) > 97
+            or not code.isprintable() or ";" in code or source.get("code") != code
+            or source.get("manufacturer_code") != code or source.get("eans") != [ean]
+            or not ProductIdentifierService.gtin_key(ean)):
+        return None
+    # A single physical offer retains its fixed axes as ordinary parameters.
+    grouped = source.get("variant_relationship") == "explicit"
+    if source.get("group_code") != (group if grouped else None):
+        return None
+    fields = source.get("variant_attributes" if grouped else "parameters") or []
+    for label, value in (("Veľkosť", size), ("Farba", color)):
+        if [a.get("value") for a in fields if a.get("name") == label] != [value]:
+            return None
+    return {"brand": "Lasting", "source_code": code, "code_kind": "manufacturer", "leaf_confirmed": True,
+            "source_ref": f"lasting:products:{source['run_id']}:SHOPITEM/VARIANT/VARIANT_CODE:{source['source_hash']}"}
+
+
 def parse_catalog(path, supplier, cfg, feed_key="products"):
     prefix = get_supplier_prefix(cfg)
     adapter = cfg.get("adapter_settings") or {}

@@ -522,8 +522,16 @@ async def automatic_manufacturer_identity(db, row, supplier, mappings, reference
         proof = feed_mapping.confirmed_manufacturer_field(source['raw_fields'], mappings[key])
         if proof:
             identity = identity_from_mapping(proof, proof['value'], values['brand'], supplier, feed_key)
-    candidates = [item for item in (identity, verified_manufacturer_item(source, references),
-                                    native_manufacturer_item(source)) if item]
+    native = native_manufacturer_item(source)
+    if supplier == 'lasting' and feed_key == 'products':
+        from inventory_hub.adapters.lasting_catalog import confirmed_article
+        from inventory_hub.services.manufacturer_references import lasting_originals
+        originals = mappings.get('lasting_originals')
+        if originals is None:
+            originals = await lasting_originals(db, [source])
+        key = (source.get('run_id'), source.get('source_hash'), source.get('id'))
+        native = confirmed_article(source, originals.get(key))
+    candidates = [item for item in (identity, verified_manufacturer_item(source, references), native) if item]
     if len({item['source_code'] for item in candidates}) > 1:
         return None, None
     candidate = candidates[0] if candidates else None
