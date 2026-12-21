@@ -87,7 +87,7 @@ export function InvoiceCompleteness({ from, to, suppliers, initialSupplier, onSa
         <td>{row.row}</td><td>{row.issuer || '—'}</td>
         <td>{row.invoice_id ? <Link to={`/invoices/${row.invoice_id}`}>{row.number}</Link> : row.number || '—'}</td>
         <td>{invoiceDate(row.invoice_date, i18n.language)}</td><td>{invoiceDate(row.due_date, i18n.language)}</td><td>{t(`invoiceArchive.documentType.${row.document_type || 'invoice'}`)}</td><td>{invoiceMoney(row.amount, row.currency, i18n.language)}</td>
-        <td>{invoiceMoney(row.paid, row.currency, i18n.language)}
+        <td>{(row.paid != null || (!row.settlement && row.outstanding == null)) && invoiceMoney(row.paid, row.currency, i18n.language)}
           {row.settlement && <span className="secondary">{t('invoiceArchive.status.' + row.settlement)}</span>}
           {row.outstanding != null && <span className="secondary">{t('invoiceDocs.balance')} {invoiceMoney(row.outstanding, row.currency, i18n.language)}</span>}
         </td><td>{row.issue ? label(`issues.${row.issue}`) : '—'}{row.issue === 'unreadable' && row.raw && <small className="secondary">{row.raw}</small>}</td>
