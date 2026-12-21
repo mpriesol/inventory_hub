@@ -496,6 +496,45 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         for sku in ['ZZ-123AB-112S', 'ZZ-123AB-114XS']:
             self.assertFalse(matches(dict(card, sku=sku), offer))
 
+    async def test_all_catalogues_show_possible_cards_including_mixed_gap_pages(self):
+        await self.inventory_fixture()
+        report = (await self.client.get('/suppliers/readiness?year=2026')).json()
+        row = next(r for r in report['items'] if r['code'] == 'archive-fixture')
+        counts = row['coverage']['feed']['preview']
+        self.assertEqual(counts, dict(candidate=1, unresolved=2))
+        page = (await self.client.get('/suppliers/readiness/gaps', params=dict(
+            snapshot=report['snapshot'], supplier='archive-fixture', source='feed'))).json()
+        self.assertEqual(page['total'], 3)
+        self.assertEqual({r['code']: r['reason'] for r in page['items']},
+                         {'V-1': 'candidate', 'V-2': 'unresolved', 'V-3': 'unresolved'})
+        self.assertEqual(page['items'][0]['hub_sku'], 'ARCHIVE-1')
+        self.assertEqual(await self.scalar("SELECT count(*) FROM product_supply_sources"), 0)
+
+    async def test_xtrek_cache_as_independent_evidence_and_unprefixed_owner_guard(self):
+        from datetime import datetime, timezone
+        from inventory_hub.services import supplier_shop_coverage as shops
+        from inventory_hub.services.inventory_matching import plan, write
+        await self.inventory_fixture()
+        async with self.sessions.begin() as db:
+            sid = await db.scalar(text("SELECT id FROM shops WHERE code='xtrek'"))
+            self.assertTrue(sid)
+            store = [dict(product_id=3, code='QA-NEW', manufacturer='Trail Lab', ean='4000000000020',
+                          descriptions=[{'language':'sk','name':'Model A3'}]),
+                     dict(product_id=4, code='QA-ARCHIVE-1', manufacturer='Trail Lab', ean='4000000000037',
+                          descriptions=[{'language':'sk','name':'Different title'}])]
+            snapshot = shops._bike_leaves(sid, store, datetime.now(timezone.utc), strict=True)
+            with patch.object(shops, '_xtrek_upgates', return_value=snapshot):
+                items, stats = await plan.build(db)
+                self.assertEqual([(i['source'], i['sku']) for i in items],
+                    [('link','ARCHIVE-1'),('xtrek_upgates','QA-NEW'),('catalog','QA-0002')], stats)
+                delta, receipts = await write.page(db, items, 7, 'test')
+                self.assertEqual((delta['created'], delta['linked']), (2,3), receipts)
+                self.assertFalse((await plan.build(db))[0])
+                self.assertEqual(await db.scalar(text("SELECT created_from_source FROM products WHERE sku='QA-NEW'")),
+                                 'upgates:xtrek')
+                self.assertEqual(await db.scalar(text("SELECT count(*) FROM shop_products")), 0)
+        await self.assert_no_inventory_effects()
+
     async def test_inventory_matching(self):
         from inventory_hub.services.inventory_matching import plan, write
         await self.inventory_fixture()

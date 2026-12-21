@@ -80,7 +80,18 @@ V časti **Dodávatelia → Pripravenosť** (`/suppliers/readiness`) je jeden ri
 
 Chránený `GET /api/suppliers/readiness?year=2026` iba číta uložené údaje. S parametrom `cached=true` poskytne posledný úspešný výsledok pre daný rok alebo null. V pamäti procesu zostávajú najviac tri výsledky, po reštarte sa prvý znovu vypočíta. Rozhranie súbežne načíta nový stav. Pri chybe ponechá predošlý. `GET /api/suppliers/readiness/gaps` vyžaduje rovnaký prístup, identifikátor výsledku, kód dodávateľa a zdroj. Voliteľné sú značka a posun. Vypršaný výsledok vyžaduje obnovenie. Tieto operácie nespúšťajú sťahovanie, import, úpravu identít ani skladové pohyby.
 
+Kontrola oboch xTrekov zobrazí prvých 50 rozdielov v GTIN alebo priradení
+karty pri rovnakom kóde. GTIN tu má na účely porovnania 14 miest vrátane
+úvodných núl. Zdrojové hodnoty sa nemenia. Pomlčka označuje chýbajúci dôkaz.
+
 ### Overenie väzieb a nových kariet
+
+Pre všetky dostupné feedy a katalógy B2B sa v rámci položiek bez väzby
+samostatne zobrazí počet možných zhôd, prípadov na kontrolu a položiek
+bez zistenej zhody. Rozhoduje rovnaké priradenie ako v detaile katalógu
+podľa overeného GTIN, kódu v rámci dodávateľa a pôvodu väzby. Bez zhody
+môže ostať aj existujúca karta, ak v dátach chýba spoločný identifikátor.
+Pri zdieľanom katalógu sa prekrývajúce zdroje nesčítavajú.
 
 Po otvorení chýbajúcich väzieb má správca dve samostatné možnosti. V oboch prípadoch musí najprv skontrolovať náhľad, označiť konkrétne položky a potvrdiť zápis. Pri prechode na inú stranu sa výber neprenáša. Po dokončení obnovte prehľad.
 
@@ -105,7 +116,7 @@ Počet preskočených operácií v stave úlohy vychádza z uloženého počíta
 V **Dodávatelia → Pripravenosť → Párovanie kariet** správca najprv zvolí **Skontrolovať bez zápisu**. Náhľad zahŕňa všetkých aktívnych dodávateľov bez ohľadu na filter tabuľky či rok dokladov. Uloží sa iba stav kontroly. Správca môže zvoliť jednorazové spracovanie alebo zapnúť pravidelné kontroly. Po nasadení je služba vypnutá, pokiaľ správca automatiku nezapol už skôr.
 
 1. Skontroluje sa posledný dokončený produktový katalóg každého aktívneho dodávateľa a jeho súborové nastavenia. Najskôr sa doplnia priame väzby na jednoznačné existujúce karty. Samotný podobný názov nestačí. Musí súhlasiť značka, identita konkrétneho variantu, použiteľné GTIN a názov alebo presný kód s modelom. Samostatný dodávateľský identifikátor alebo pôvod karty ešte nie sú aktívnou väzbou. Ak patria výlučne tej istej karte ako jedinečný GTIN, môže Hub doplniť väzbu po overení názvu a všetkých parametrov variantu. Pri starších kartách overí aj úplný názov s veľkosťou a farbou. Pri Northfinderi sa overuje názov modelu vrátane generácie, číslo farby a veľkosť v SKU. Konflikt variantov, druhý vlastník a zrušená väzba ostávajú na kontrolu. Číslo generácie Northfinder môže byť oddelené, pripojené k modelu alebo zapísané rímsky. V starších názvoch možno odobrať príponu za pomlčkou len pri zopakovaní vlastného SKU s presným kódom dodávateľa. Pri Spokey musí sedieť celý model pred popisom druhu tovaru, pri Petzl z Vertone aj všetky pomenované parametre uvedené v názve. Ticket To The Moon môže potvrdiť model a kód variantu v overenom zdroji Masterdata. Verzia pravidiel vstupuje do kontroly zmien pre už zapnuté sledovanie.
-2. Prednosť pri zakladaní má overená samostatná položka či variant xTreku alebo BIKETREK a ponuka s dokladom. Hub zachová pôvodné SKU a v zázname dávky uloží pôvod a natívne ID. Pre xTrek sa vyžaduje úplný administrátorský export. Priradenie e-shopu v tomto prehľade sa vyhodnocuje z identity. Postup neprepisuje predajné mapovania ani záznamy dokladov. Faktúra dokladá nákup, jej kód sám osebe neurčuje výrobné SKU.
+2. Prednosť pri zakladaní má overená samostatná položka či variant xTreku alebo BIKETREK a ponuka s dokladom. Hub zachová pôvodné SKU a v zázname dávky uloží pôvod a natívne ID. Starý xTrek vyžaduje úplný administrátorský export Atomeru. Nový xTrek a BIKETREK majú samostatné snímky Upgates. Natívne ID sa porovnávajú len v rámci jedného obchodu a platformy. Pri navrhovanej novej karte sa kontroluje aj možný vlastník kódu s predponou a bez nej. Kontrola sa zopakuje pod zámkom pred zápisom. Priradenie e-shopu v tomto prehľade sa vyhodnocuje z identity. Postup neprepisuje predajné mapovania ani záznamy dokladov. Faktúra dokladá nákup, jej kód sám osebe neurčuje výrobné SKU.
 3. Na ďalšie nové karty z katalógu treba jedinečný platný GTIN, známu značku s prefixom a dôkaz výrobného kódu predajnej jednotky podľa [pravidiel SKU](sku-policy.md). Pri viacerých navrhnutých vlastníkoch toho istého nového SKU alebo GTIN sa nezaloží žiadny. [Ariga](ariga.md) bez EAN vyžaduje nezávislý dôkaz z e-shopu.
 
 Predvolene sa každých 5 minút kontroluje zmena uloženého katalógu, faktúr, e-shopových podkladov, nastavení alebo kariet. Po zmene nasleduje nový prepočet. Úplná kontrola sa vykoná aj bez zmeny po 24 hodinách. Oba intervaly sú nastaviteľné. Automatika nesťahuje externé dáta. Počas spracovania možno zvoliť **Zastaviť**, dokončené dávky sa zachovajú. Po načítaní nových údajov obnovte prehľad dodávateľov.

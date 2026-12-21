@@ -189,6 +189,15 @@ class SkuPolicyDatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(restored["archived"])
             self.assertEqual((await service.preview_sku(db, new_item))["status"], "new")
 
+    async def test_unprefixed_legacy_sku_requires_independent_evidence(self):
+        async with self.transaction() as db:
+            legacy = await self.add_product(db, sku="0001410", brand=None, barcode="5901234123457")
+            item = SkuIdentityInput(**evidence())
+            held = await service.preview_sku(db, item)
+            self.assertEqual((held["status"], held["candidate_product_ids"]), ("conflict", [legacy.id]))
+            matched = await service.preview_sku(db, item, barcodes=["5901234123457"])
+            self.assertEqual((matched["status"], matched["sku"]), ("existing", "0001410"))
+
     async def test_old_prefix_finds_legacy_unproven_card_and_cannot_reassign_to_other_brand(self):
         async with self.transaction() as db:
             legacy = await self.add_product(db, sku="TP-123", brand=None, barcode="5901234123457")

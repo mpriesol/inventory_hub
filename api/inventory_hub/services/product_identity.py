@@ -12,7 +12,7 @@ from collections import defaultdict
 from copy import copy
 from dataclasses import dataclass, field
 
-from sqlalchemy import select, func, tuple_
+from sqlalchemy import select, func, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from inventory_hub.db_models import IdentifierType, Product, ProductIdentifier
@@ -65,6 +65,53 @@ class IdentityResolution:
     candidate_product_ids: list[int] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
     mapping_id: int | None = None
+
+
+def possible_base_code(sku: str) -> str | None:
+    """A missing shop prefix is a collision signal only. Never resolve a card from it."""
+    prefix, separator, code = sku.partition("-")
+    if separator and 2 <= len(prefix) <= 6 and prefix.isascii() and prefix.isalpha() and code:
+        return code.casefold()
+    return None
+
+
+async def flag_prefix_collisions(db, families, index, *, selected=None, canonical_skus=None):
+    """Hold only proposed allocations. An independently resolved SKU or GTIN still wins."""
+    proposed = defaultdict(list)
+    for family in families:
+        for identity, _ in family["leaves"]:
+            if selected is not None and identity.code not in selected:
+                continue
+            if index.resolve(identity).status == "unresolved":
+                sku = (canonical_skus or {}).get(identity.code, identity.code)
+                proposed[sku.casefold()].append(family)
+    for code, candidates in (await prefix_collisions(db, proposed)).items():
+        for family in proposed[code]:
+            family["reasons"].add("possible_sku_prefix_duplicate")
+            family.setdefault("prefix_candidates", set()).update(candidates)
+
+
+async def prefix_collisions(db, proposed):
+    """Compare proposed SKU keys in both directions, including within the current batch."""
+    if not proposed:
+        return {}
+    held = defaultdict(set)
+    owners = defaultdict(set)
+    for pid, code in await db.execute(text("""
+        SELECT id, sku FROM products
+        UNION ALL SELECT product_id, value FROM product_identifiers WHERE identifier_type='internal_sku'
+        UNION ALL SELECT product_id, external_code FROM shop_products WHERE external_code IS NOT NULL
+    """)):
+        if code:
+            owners[code.casefold()].add(pid)
+    for code in owners.keys() | set(proposed):
+        base = possible_base_code(code)
+        if not base or (base not in owners and base not in proposed):
+            continue
+        for target, alternate in ((code, base), (base, code)):
+            if target in proposed:
+                held[target].update(owners.get(alternate, ()))
+    return held
 
 
 def mapping_code(mapping: ShopProduct) -> str:

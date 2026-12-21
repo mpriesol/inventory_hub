@@ -28,9 +28,13 @@ def _xtrek_upgates(shop_id, *, strict=False):
     from inventory_hub.routers import upgates_sync as pull
 
     cache = pull._cache_load("xtrek")
-    if not shop_id or not isinstance(cache, dict):
+    if (not shop_id or not isinstance(cache, dict) or not isinstance(cache.get('pulled_at'), str)
+            or not isinstance(cache.get('products'), list)):
         return None
-    observed = datetime.fromisoformat(cache["pulled_at"])
+    try:
+        observed = datetime.fromisoformat(cache["pulled_at"])
+    except ValueError:
+        return None
     if observed.tzinfo is None:
         observed = observed.replace(tzinfo=timezone.utc)
     return _bike_leaves(shop_id, cache["products"], observed, strict=strict)
@@ -256,6 +260,7 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop, legacy=None):
     unknown = Counter()
     audit = Counter()
     verified = set()
+    differences = []
     for identity, brand, labels, conflict, name in leaves:
         resolved = index.resolve(identity)
         card = index.products.get(resolved.product_id)
@@ -295,6 +300,10 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop, legacy=None):
                 if linked and prior and not blocked:
                     audit["both_resolved"] += 1
                     audit["different_card"] += int(card.id != prior)
+                if len(differences) < 50 and ((keys and old_keys and keys.isdisjoint(old_keys))
+                        or (linked and prior and not blocked and card.id != prior)):
+                    differences.append(dict(code=identity.code, atomer_gtin=sorted(old_keys),
+                        upgates_gtin=sorted(keys), atomer_card=prior, upgates_card=card.id if linked else None))
         suppliers = sources.get(resolved.product_id)
         if not suppliers and shop_brand in detail.preferred and not (card_brand and card_brand != shop_brand):
             # The operator assigns responsibility, never a GTIN, card or source link.
@@ -344,6 +353,7 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop, legacy=None):
         if legacy is not None:
             detail.shop_audit[shop]["atomer"] = {k: audit[k] for k in (
                 "same_code", "comparable", "different_gtin", "both_resolved", "different_card")}
+            detail.shop_audit[shop]["atomer"]["differences"] = differences
     return total, matched, unknown
 
 

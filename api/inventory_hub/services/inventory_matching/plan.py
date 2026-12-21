@@ -293,6 +293,6 @@ async def build(db):
         else:
             clean.append(item)
             index.stats[item['supplier']][item['source']] += 1
-    priority = {'link':0, 'xtrek':1, 'biketrek':1, 'invoice':1, 'catalog':2}
+    priority = {'link':0, 'xtrek':1, 'xtrek_upgates':1, 'biketrek':1, 'invoice':1, 'catalog':2}
     clean.sort(key=lambda i: (priority[i['source']], i['supplier'], i['sku']))
     return clean, {code:dict(index.stats[code]) for code in sorted(index.configs)}

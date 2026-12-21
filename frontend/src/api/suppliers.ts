@@ -320,7 +320,8 @@ export interface SupplierReadinessReport {
     both_resolved: number; different_card: number} } & Partial<Record<'xtrek_upgates' | 'biketrek', {
     saved: number; verified: number; unverified: number; mapped: number; identified: number;
     conflicts: number; unresolved: number; as_of: string;
-    atomer?: {same_code: number; comparable: number; different_gtin: number; both_resolved: number; different_card: number};
+    atomer?: {same_code: number; comparable: number; different_gtin: number; both_resolved: number; different_card: number;
+      differences?: {code: string; atomer_gtin: string[]; upgates_gtin: string[]; atomer_card: number | null; upgates_card: number | null}[]};
   }>>;
   unassigned_brands?: Array<{
     name: string;

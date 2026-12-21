@@ -58,7 +58,7 @@ from inventory_hub.db_models_ext import (
 from inventory_hub.services.identifiers import ProductIdentifierService
 from inventory_hub.services.new_card_tracking import add_new_cards, new_card_zero_configured
 from inventory_hub.services.product_identity import (
-    IDENTITY_WRITE_LOCK, RemoteIdentity, load_identity_index, verified_barcodes,
+    IDENTITY_WRITE_LOCK, RemoteIdentity, flag_prefix_collisions, load_identity_index, verified_barcodes,
 )
 from inventory_hub.services.upgates import (
     UpgatesClient, UpgatesError, UpgatesParameterError, product_title, variant_params_text,
@@ -301,7 +301,7 @@ def _family_resolution(family: dict, index) -> tuple[list, Optional[dict]]:
         variants = bool(raw.get("variants"))
         if raw.get("set_yn", False) is not False or raw.get("variants_exists_yn", variants) is not variants:
             reasons.add("remote_identity_invalid")
-    candidates = set()
+    candidates = set(family.get("prefix_candidates", ()))
     for resolution in resolutions:
         reasons.update(resolution.reasons)
         candidates.update(resolution.candidate_product_ids)
@@ -362,6 +362,7 @@ async def preview_upgates_products(
     families = _pull_families(shop.id, products)
     index = await load_identity_index(db, shop.id, [i for f in families for i, _ in f["leaves"]])
     _mark_resolved_duplicates(families, index)
+    await flag_prefix_collisions(db, families, index)
     new_items, conflicts = [], []
     known_count = 0
     for family in families:
@@ -448,6 +449,8 @@ async def register_observed_products(db, shop, products, *, selected_leaves, wan
     identities = [i for f in families for i, _ in f["leaves"]]
     index = await load_identity_index(db, shop.id, identities)
     _mark_resolved_duplicates(families, index)
+    if not existing_only:
+        await flag_prefix_collisions(db, families, index, selected=selected_leaves, canonical_skus=canonical_skus)
     # update_existing controls refresh behavior, not the explicitly selected scope.
     selected = [f for f in families if (selected_leaves is not None and any(
         i.code in selected_leaves for i, _ in f["leaves"])) or import_all or f["code"] in wanted or (

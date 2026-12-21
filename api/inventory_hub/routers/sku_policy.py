@@ -1,5 +1,5 @@
 """Authenticated brand registry and read-only shared SKU preview."""
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from inventory_hub.access import operator_access
@@ -73,6 +73,15 @@ async def preview(payload: SkuPreviewRequest, db: AsyncSession = Depends(get_ses
     return await _call(service.preview_sku(db, payload.sku_identity, barcodes=payload.barcodes,
         supplier_id=payload.supplier_id, supplier_sku=payload.supplier_sku,
         expected_product_id=payload.expected_product_id, sku=payload.sku, item_type=payload.item_type))
+
+
+@router.get("/dependencies")
+async def sku_dependencies(product_id: list[int] = Query(min_length=1, max_length=20),
+                           db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services import sku_migration
+    if any(pid < 1 or pid > 9223372036854775807 for pid in product_id):
+        raise HTTPException(422, detail={"code": "invalid_product_id"})
+    return await sku_migration.dependencies(db, sorted(set(product_id)))
 
 
 @router.post("/migration-preview")

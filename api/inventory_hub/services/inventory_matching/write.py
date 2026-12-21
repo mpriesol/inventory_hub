@@ -14,7 +14,7 @@ from inventory_hub.services.identifiers import ProductIdentifierService
 from inventory_hub.services.manufacturer_references import supplier_references
 from inventory_hub.services.new_card_tracking import add_new_cards, new_card_zero_configured
 from inventory_hub.services.product_candidates import _load_cards
-from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, barcode_keys
+from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, barcode_keys, prefix_collisions
 from inventory_hub.services.supplier_availability_source import AvailabilityError
 from . import existing
 from .evidence import gtin
@@ -43,9 +43,12 @@ async def _create(db, item, offer, actor):
             supplier_id=item['supplier_id'], supplier_sku=item['code'])
         check(result['status'] == 'new' and result['sku'] == sku)
     else:
-        check(item['source'] in ('xtrek', 'biketrek') and item['native'])
+        check(item['source'] in ('xtrek', 'xtrek_upgates', 'biketrek') and item['native'])
+        if item['source'] == 'xtrek_upgates':
+            check(item['remote_parent_id'])
     product = Product(sku=sku, name=item['name'], brand=item['brand'],
-                      created_from_source={'biketrek':'upgates', 'xtrek':'atomer'}.get(item['source'], 'catalog'),
+                      created_from_source={'biketrek':'upgates', 'xtrek':'atomer',
+                                           'xtrek_upgates':'upgates:xtrek'}.get(item['source'], 'catalog'),
                       source_supplier_product_id=item.get('offer_id'))
     await add_new_cards(db, [product])
     if ean:
@@ -91,6 +94,7 @@ async def _save(db, item, offer, card, actor):
 async def page(db, items, run, actor):
     check(0 < len(items) <= 25)
     await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), dict(k=IDENTITY_WRITE_LOCK))
+    held = await prefix_collisions(db, {i['sku'].casefold() for i in items if not i['pid']})
     ids = [i['offer_id'] for i in items if i.get('offer_id')]
     sources = {r.id:r for r in await db.scalars(select(SupplierProduct).where(
         SupplierProduct.id.in_(ids)).with_for_update(read=True))}
@@ -107,6 +111,7 @@ async def page(db, items, run, actor):
             'supplier','sku','offer_id','source','native','parent','remote_parent_id','run','source_hash','pid')}
         try:
             async with db.begin_nested():
+                check(pid or item['sku'].casefold() not in held)
                 check(gtin(item['ean']) or (oid and item['supplier'] == 'ariga' and item.get('native')
                       and item.get('remote_parent_id') and not item['ean']))
                 if oid:

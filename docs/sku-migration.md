@@ -6,6 +6,14 @@ Pravidlá novej identity sú v [sku-policy.md](sku-policy.md).
 
 ## Náhľad v Hube
 
+Pred výberom nového kódu môže obsluha zavolať čítací
+`GET /api/sku-policy/dependencies?product_id=123&product_id=456`.
+Prijíma 1 až 20 ID. Pre každú nájdenú kartu vracia súčasné SKU, aliasy,
+počet aktívnych dodávateľských ponúk, nezrušené väzby e-shopov vrátane
+rodičov a natívnych ID a počty závislostí z rovnakého výpočtu ako náhľad.
+Chýbajúce ID vracia v `missing`. Nevolá e-shopy. Hodnota `can_apply` je vždy
+`false`. Oblasti uvedené v `unverified` treba preveriť osobitne.
+
 V detaile existujúcej skladovej karty otvor **Náhľad zmeny SKU**. Doplň značku,
 presný kód predajnej jednotky, jeho druh a podklad. Náhľad oddeľuje súčasné SKU
 od navrhovaného SKU a ukazuje konflikty, aliasy, mapovania a dotknuté záznamy.

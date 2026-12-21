@@ -304,6 +304,23 @@ class UpgatesPullDatabaseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await db.scalar(select(func.count()).select_from(Product)), 3)
             self.assertEqual(await db.scalar(select(func.count()).select_from(ShopProduct)), 4)
 
+    async def test_unresolved_prefixed_code_cannot_create_a_duplicate_in_either_direction(self):
+        async with self.sessions.begin() as db:
+            db.add_all([Product(sku="ITEM70", name="Item"), Product(sku="ZZ-ITEM71", name="Other")])
+        self.remote[:] = [dict(product_id=n, code=sku) for n, sku in
+                          enumerate(["ZZ-ITEM70", "ITEM71", "ZZ-DIFFERENT"], 1)]
+        async with self.sessions() as db:
+            preview = await upgates_sync.preview_upgates_products("biketrek", False, db)
+            self.assertEqual(preview["conflict_count"], 2)
+            self.assertEqual(preview["new_count"], 1)
+        result = await self.pull()
+        self.assertEqual(result["conflict_count"], 2)
+        self.assertEqual(result["created_products"], 1)
+        for conflict in result["conflicts"]:
+            self.assertIn("possible_sku_prefix_duplicate", conflict["reasons"])
+            self.assertEqual(len(conflict["candidate_product_ids"]), 1)
+        self.assertEqual(await self.stock_snapshot(), {"stock_balances": [], "stock_movements": []})
+
     async def test_partial_mapped_variant_family_stays_visible_and_adds_missing_sibling(self):
         self.remote[1]["variants"] = self.remote[1]["variants"][:1]
         await self.pull()

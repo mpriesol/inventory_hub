@@ -4,6 +4,13 @@ Prepojenie priradí existujúcej karte Hubu konkrétny existujúci produkt alebo
 
 ## Postup obsluhy
 
+Pri sťahovaní z Upgates náhľad aj zápis kontrolujú pri nových kartách
+kódy s predponou a bez nej. Napríklad `FX-HM70R` a `HM70R` bez ďalšieho
+dôkazu vyvolajú `possible_sku_prefix_duplicate`. Kontrolujú sa aj interné
+aliasy, uložené kódy e-shopov a iné návrhy v dávke. Kým nie je potvrdená
+zhoda, rodina ostáva na kontrolu. Pri potvrdenej zhode možno existujúcu
+kartu prepojiť s rozdielnym kódom v e-shope podľa nasledujúceho postupu.
+
 1. Otvorte **Sklad**. Pre karty bez potvrdeného príjmu vyberte **Skladová evidencia → Všetky produkty** alebo **Nepotvrdené položky**.
 2. Otvorte detail jednej karty alebo označte konkrétne riadky v tabuľke a zvoľte prepojenie s existujúcim produktom e-shopu. Najprv uložte alebo zahoďte rozpracované úpravy buniek.
 3. Vyberte cieľový e-shop. Jedna dávka obsahuje 1 až 100 vybraných kariet; ďalší e-shop má vlastný náhľad a výsledok.
