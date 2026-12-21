@@ -427,6 +427,8 @@
     "proposals": "Read-only preview",
     "previewCounts": "Possible matches {{matches}} · Review {{conflicts}} · No match {{unmatched}}",
     "previewLinks": "Review links by GTIN",
+    "indexedMatches": "Possible matches in indexed offers ({{count}})",
+    "noVariantFields": "Variant attributes not supplied",
     "previewCards": "Review cards from xTrek",
     "verifyLink": "Compare the names and variants. Selected cards receive a supplier code and a link to the offer. SKU, inventory and stores stay unchanged.",
     "verifyOffer": "Compare xTrek items with Vertone offers. New cards retain their xTrek SKU and GTIN and link to the offer without a receipt or store changes.",

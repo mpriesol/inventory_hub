@@ -5,12 +5,13 @@ import json
 from datetime import datetime, timezone
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, text
 
-from inventory_hub.db_models import IdentifierType, Product, Supplier, SupplierProduct
-from inventory_hub.db_models_ext import SyncLog
-from inventory_hub.services import catalog, catalog_hub_identity, supplier_links
+from inventory_hub.db_models import (FeedRunStatus, IdentifierType, Product, Supplier, SupplierFeed,
+                                     SupplierFeedRun, SupplierProduct)
+from inventory_hub.db_models_ext import ProductSupplySource, SyncLog
+from inventory_hub.services import catalog, catalog_hub_identity, product_links, supplier_links
 from inventory_hub.services.atomer_card_evidence import Evidence, complete_export, unclaimed
 from inventory_hub.services.atomer_source_cards import insert_source_card
 from inventory_hub.services.identifiers import ProductIdentifierService
@@ -27,14 +28,22 @@ LOG_TYPE = 'readiness_cards'
 class Review(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     snapshot: str = Field(pattern=r'^[a-f0-9]{32}$')
-    supplier: Literal['vertone', 'total-outdoor', 'vavrys', 'tilak']
-    source: Literal['xtrek', 'biketrek', 'feed']
+    supplier: str = Field(pattern=r'^[a-z0-9][a-z0-9_-]{0,99}$')
+    source: Literal['xtrek', 'biketrek', 'feed', 'b2b']
     brand: str | None = Field(default=None, min_length=1, max_length=255)
     offset: int = Field(default=0, ge=0, multiple_of=50)
     variant_evidence: str = Field(default='', max_length=96000)
     confirmed: bool = False
     preview_hash: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     codes: list[str] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode='after')
+    def restrict_shop_creation(self):
+        if self.source == 'xtrek' and self.supplier not in ('vertone', 'total-outdoor', 'vavrys', 'tilak'):
+            raise ValueError('unsupported xTrek review')
+        if self.source == 'biketrek' and self.supplier != 'tilak':
+            raise ValueError('unsupported BIKETREK review')
+        return self
 
 
 class Changed(Exception):
@@ -84,31 +93,56 @@ async def _verified_leaves(db, items, detail):
     return result
 
 
-async def _offers(db, rows, detail):
+async def _offers(db, supplier, rows, detail):
     codes = {entry[0]: entry for entry in rows}
     require(len(codes) == len(rows))
-    records = await db.scalars(select(SupplierProduct).join(Supplier).where(
-        Supplier.code == 'vertone', Supplier.is_active, SupplierProduct.is_active,
-        ~SupplierProduct.is_discontinued, SupplierProduct.supplier_sku.in_(codes)).with_for_update(read=True))
+    records = await db.scalars(select(SupplierProduct).join(Supplier)
+        .join(SupplierFeed, SupplierFeed.id == SupplierProduct.source_feed_id)
+        .join(SupplierFeedRun, SupplierFeedRun.id == SupplierFeed.last_run_id)
+        .where(Supplier.code == supplier, Supplier.is_active, SupplierProduct.is_active,
+               ~SupplierProduct.is_discontinued, SupplierProduct.supplier_sku.in_(codes),
+               SupplierFeed.supplier_id == Supplier.id, SupplierFeed.is_active, SupplierFeed.feed_type == 'products',
+               SupplierFeed.code != 'stock', SupplierFeed.last_run_at.is_not(None),
+               SupplierFeedRun.feed_id == SupplierFeed.id, SupplierFeedRun.status == FeedRunStatus.completed,
+               SupplierProduct.last_seen_run_id == SupplierFeedRun.id)
+        .with_for_update(read=True, of=SupplierProduct))
     sources = {row.id: row for row in records}
     offers = [catalog.public_product(row, display=True) for row in sources.values() if (row.attributes or {}).get('catalog')]
     await catalog_hub_identity.attach(db, offers, sources)
     cards = await _load_cards(db, {o.hub_product_id for o in offers if o.hub_product_id})
+    occupied = set(await db.scalars(select(ProductSupplySource.product_id).join(
+        SupplierProduct, SupplierProduct.id == ProductSupplySource.supplier_product_id).join(Supplier).where(
+        Supplier.code == supplier, ProductSupplySource.product_id.in_(cards)))) if cards else set()
     result = []
     for offer in sorted(offers, key=lambda x: x.code):
         card = cards.get(offer.hub_product_id)
-        if not card or not card['is_active'] or offer.import_blockers or offer.hub_identity_status != 'assigned':
+        if (not card or not card['is_active'] or offer.import_blockers or offer.hub_identity_status != 'assigned'
+                or offer.code not in codes or card['sku'] != offer.hub_sku):
             continue
         code, name, ean, _, sku = codes[offer.code]
         keys = barcode_keys([ean])
-        if (not keys or offer.supplier != 'vertone' or not offer.brand or not card['brand']
+        record = sources[offer.id]
+        if (not keys or offer.supplier != supplier or not offer.brand or not card['brand']
+                or offer.hub_product_id in occupied or offer.code != record.supplier_sku
+                or offer.run_id != record.last_seen_run_id or not offer.source_hash
+                or 'stock_feed_only' in offer.warnings or not detail.brand(offer.brand)
                 or detail.brand(offer.brand) != detail.brand(card['brand'])
                 or (offer.name, offer.hub_sku, sources[offer.id].ean) != (name, sku, ean)
                 or keys != barcode_keys(offer.eans) or keys != barcode_keys(card['eans'])
                 or (card['manual_eans'] is not None and keys != barcode_keys(card['manual_eans']))):
             continue
+        attributes = [dict(name=p.name, value=p.value) for p in offer.variant_attributes]
+        try:
+            local = product_links.axes(card['attributes'])
+            remote = product_links.axes(attributes)
+        except product_links.LinkError:
+            continue
+        if any(local[key] != remote[key] for key in local.keys() & remote.keys()):
+            continue
         result.append(dict(code=code, name=name, brand=offer.brand, ean=ean, hub_sku=sku,
-                           hub_name=card['name'], product_id=card['product_id'], source_hash=offer.source_hash))
+                           hub_name=card['name'], product_id=card['product_id'], source_hash=offer.source_hash,
+                           run_id=offer.run_id, offer_id=offer.id, parent=offer.group_code,
+                           attributes=attributes, hub_attributes=card['attributes']))
     return result
 
 
@@ -130,7 +164,7 @@ async def prepare(db, entry, payload, list_codes, actor):
     bike_only = payload.source == 'biketrek'
     shop = payload.source in ('xtrek', 'biketrek')
     require(not bike_only or payload.variant_evidence)
-    require((shop and payload.brand) or (not shop and supplier == 'vertone' and not payload.brand))
+    require((shop and payload.brand) or (not shop and not payload.brand))
     rows = [item for (code, brand, source), items in entry[1].items()
             if code == supplier and (not payload.brand or payload.brand == brand)
             and source == payload.source for item in items
@@ -174,7 +208,7 @@ async def prepare(db, entry, payload, list_codes, actor):
                     excluded[item['code']] = 'occupied'
             items = available
     else:
-        items = await _offers(db, page, detail)
+        items = await _offers(db, supplier, page, detail)
     digest = hashlib.sha256(json.dumps([scope, origin, items], sort_keys=True).encode()).hexdigest()
     if not payload.confirmed:
         result = dict(items=items, preview_hash=digest, total=len(rows), checked=len(page))

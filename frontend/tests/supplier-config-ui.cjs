@@ -105,7 +105,7 @@ global.fetch = async (path, init = {}) => {
       {name: '', xtrek: null, biketrek: {total: 1, linked: 1}},
     ];
     data.unassigned_brands[0].biketrek.split = {total:{parents:1,variants:2},linked:{parents:0,variants:2}};
-    if (year === 2023) data.items[0].code='vertone';
+    if (year === 2023) data.items[0].code='gramino';
     if (year === 2022) {
       data.items[0].code = 'tilak';
       data.items[0].brands[0].name = 'Tilak';
@@ -114,11 +114,12 @@ global.fetch = async (path, init = {}) => {
     }
   } else if (url.pathname.startsWith('/api/suppliers/readiness/cards/')) {
     const b = JSON.parse(init.body);
-    assert(['vertone', 'tilak'].includes(b.supplier));
+    assert(['gramino', 'tilak'].includes(b.supplier));
     assert.equal(b.snapshot,'abc');
     if (url.pathname.endsWith('/preview')) {
       assert(!b.confirmed);
       data={items:[{code:'00052',name:'A',hub_sku:'B',hub_name:'Item',brand:'Acme',ean:'4000000000006'}],preview_hash:'abc',total:1,checked:1};
+      if (b.supplier === 'gramino') data.items[0].attributes = [{name:'Veľkosť',value:'XL'}];
       if (b.supplier === 'tilak') {
         assert.equal(b.brand,'Tilak');
         data.total = data.checked = 3;
@@ -132,7 +133,7 @@ global.fetch = async (path, init = {}) => {
     }
   } else if (url.pathname === '/api/suppliers/readiness/gaps') {
     const tilak = url.searchParams.get('supplier') === 'tilak';
-    if (url.searchParams.get('supplier') !== 'vertone') assert.equal(url.searchParams.get('brand'), tilak ? 'Tilak' : 'North Peak');
+    if (url.searchParams.get('supplier') !== 'gramino') assert.equal(url.searchParams.get('brand'), tilak ? 'Tilak' : 'North Peak');
     assert((tilak ? ['xtrek','biketrek'] : ['feed']).includes(url.searchParams.get('source')));
     if (tilak) {
       data = { total:1, items:[{code:'TI-TEST-BLACK-L', name:'Tilak | Test L Black', ean:'', reason:'unresolved'}] };
@@ -540,6 +541,8 @@ async function input(element, value) {
   await click(supplierRows()[0].querySelector('.sr-gap-button'));
   const action = text => [...document.querySelectorAll('.sr-gaps button')].find(el => el.textContent.includes(text));
   await click(action('Skontrolovať väzby'));
+  assert(document.querySelector('.sr-gaps').textContent.includes('Veľkosť XL'));
+  assert(document.querySelector('.sr-gaps').textContent.includes('Parametre variantu neuvedené'));
   assert(action('Prepojiť vybrané').disabled);
   await click(document.querySelector('.sr-gaps input[aria-label="00052"]'));
   await click(action('Prepojiť vybrané'));
