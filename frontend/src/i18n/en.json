@@ -428,6 +428,7 @@
     "previewCounts": "Possible matches {{matches}} · Review {{conflicts}} · No match {{unmatched}}",
     "previewLinks": "Review links by GTIN",
     "indexedMatches": "Possible matches in indexed offers ({{count}})",
+    "shortMatches": "Review ({{count}})",
     "noVariantFields": "Variant attributes not supplied",
     "previewCards": "Review cards from xTrek",
     "verifyLink": "Compare the names and variants. Selected cards receive a supplier code and a link to the offer. SKU, inventory and stores stay unchanged.",

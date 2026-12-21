@@ -105,7 +105,10 @@ global.fetch = async (path, init = {}) => {
       {name: '', xtrek: null, biketrek: {total: 1, linked: 1}},
     ];
     data.unassigned_brands[0].biketrek.split = {total:{parents:1,variants:2},linked:{parents:0,variants:2}};
-    if (year === 2023) data.items[0].code='gramino';
+    if (year === 2023) {
+      data.items[0].code='gramino';
+      coverage.feed = {...coverage.feed, missing:null, source:'catalog_partial'};
+    }
     if (year === 2022) {
       data.items[0].code = 'tilak';
       data.items[0].brands[0].name = 'Tilak';
@@ -538,6 +541,10 @@ async function input(element, value) {
   await input(document.querySelector('.sr-controls select'), 'gaps');
   assert.equal(supplierRows().length, 1);
   assert.equal(supplierRows()[0].querySelector('button').textContent, 'Acme');
+  const partial = supplierRows()[0].querySelector('.sr-partial');
+  assert.equal(partial.textContent, 'Návrhy (1)');
+  assert.equal(partial.title, 'Možné zhody v spracovanej časti (1)');
+  assert.equal(partial.getAttribute('aria-label'), partial.title);
   await click(supplierRows()[0].querySelector('.sr-gap-button'));
   const action = text => [...document.querySelectorAll('.sr-gaps button')].find(el => el.textContent.includes(text));
   await click(action('Skontrolovať väzby'));

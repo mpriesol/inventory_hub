@@ -193,11 +193,12 @@ async def bind_explicit_supplier_source(db, product_id, supplier_id, supplier_sk
                 if brand_key(local_brand) != brand_key(source_brand) and (
                         local_brand_id is None or await registered_brand_id(db, source_brand) != local_brand_id):
                     raise AvailabilityError("sku_brand_conflict", 409)
-        if catalog.get("variant_attributes"):
+        options = product_links.matching_attributes(supplier.code, catalog.get("variant_attributes"), catalog.get("parameters"))
+        if options:
             facts = (await product_links._facts(db, [product_id], exclude_supplier_product_id=source.id))[product_id]
             try:
                 local_axes = product_links.axes(facts["attributes"])
-                source_axes = product_links.axes(catalog["variant_attributes"])
+                source_axes = product_links.axes(options)
             except product_links.LinkError:
                 raise AvailabilityError("variant_axes_ambiguous", 409) from None
             shared_axes = local_axes.keys() & source_axes.keys()

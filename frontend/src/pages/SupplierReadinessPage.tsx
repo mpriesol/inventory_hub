@@ -23,7 +23,10 @@ const filters = ['all', 'gaps', 'unparsed', 'noFeed', 'noB2b', 'noParser', 'unkn
 
 function matches(row: SupplierReadiness, filter: string) {
   switch (filter) {
-    case 'gaps': return sources.some(key => (row.coverage?.[key]?.missing ?? 0) > 0);
+    case 'gaps': return sources.some(key => {
+      const data = row.coverage?.[key];
+      return (data?.missing ?? data?.preview?.candidate ?? 0) > 0;
+    });
     case 'unparsed': return row.invoices && row.invoices.total > row.invoices.parsed;
     case 'noFeed': return row.feed_configured === false;
     case 'noB2b': return row.b2b_configured === false;
@@ -50,9 +53,12 @@ function Counts({ data, open }: { data?: CardCoverage; open: () => void }) {
       event.stopPropagation(); open();
     }}>{formatNumber(data.missing, i18n.language)}</button> :
       <span className="sr-muted">{formatNumber(data.missing, i18n.language)}</span>}
-    {data.missing == null && !!data.preview?.candidate && <button type="button" className="sr-gap-button" onClick={event => {
-      event.stopPropagation(); open();
-    }}>{t('readiness.indexedMatches', {count: data.preview.candidate})}</button>}</>;
+    {data.missing == null && !!data.preview?.candidate && <button type="button" className="sr-gap-button sr-partial"
+      title={t('readiness.indexedMatches', {count: data.preview.candidate})}
+      aria-label={t('readiness.indexedMatches', {count: data.preview.candidate})}
+      onClick={event => { event.stopPropagation(); open(); }}>
+      {t('readiness.shortMatches', {count: data.preview.candidate})}
+    </button>}</>;
 }
 
 function Preview({ data }: { data?: CardCoverage['preview'] }) {

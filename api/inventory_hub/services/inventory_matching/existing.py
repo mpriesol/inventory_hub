@@ -2,7 +2,7 @@
 import re
 
 from inventory_hub.adapters import ticket_to_the_moon_catalog as moon
-from inventory_hub.services.product_links import axes, folded, LinkError
+from inventory_hub.services.product_links import axes, folded, LinkError, offer_attributes
 from .evidence import normalized
 
 
@@ -77,7 +77,7 @@ def _listed_model(card, offer, title, local):
 def matches(card, offer):
     try:
         local = axes(card['attributes'])
-        remote = axes([p.model_dump() for p in offer.variant_attributes])
+        remote = axes(offer_attributes(offer))
     except LinkError:
         return False
     if any(local[k] != remote[k] for k in local.keys() & remote.keys()):

@@ -110,6 +110,9 @@ async def _offers(db, supplier, rows, detail):
     offers = [catalog.public_product(row, display=True) for row in sources.values() if (row.attributes or {}).get('catalog')]
     await catalog_hub_identity.attach(db, offers, sources)
     cards = await _load_cards(db, {o.hub_product_id for o in offers if o.hub_product_id})
+    # Use the same mapped leaf/override fallback as the final source check. Never a parent or sibling.
+    missing = [pid for pid, card in cards.items() if not card['attributes'] and card['is_active']]
+    fallback = await product_links._facts(db, missing) if missing else {}
     occupied = set(await db.scalars(select(ProductSupplySource.product_id).join(
         SupplierProduct, SupplierProduct.id == ProductSupplySource.supplier_product_id).join(Supplier).where(
         Supplier.code == supplier, ProductSupplySource.product_id.in_(cards)))) if cards else set()
@@ -131,9 +134,10 @@ async def _offers(db, supplier, rows, detail):
                 or keys != barcode_keys(offer.eans) or keys != barcode_keys(card['eans'])
                 or (card['manual_eans'] is not None and keys != barcode_keys(card['manual_eans']))):
             continue
-        attributes = [dict(name=p.name, value=p.value) for p in offer.variant_attributes]
+        attributes = product_links.offer_attributes(offer, record)
+        hub_attributes = fallback.get(offer.hub_product_id, card)['attributes']
         try:
-            local = product_links.axes(card['attributes'])
+            local = product_links.axes(hub_attributes)
             remote = product_links.axes(attributes)
         except product_links.LinkError:
             continue
@@ -142,7 +146,7 @@ async def _offers(db, supplier, rows, detail):
         result.append(dict(code=code, name=name, brand=offer.brand, ean=ean, hub_sku=sku,
                            hub_name=card['name'], product_id=card['product_id'], source_hash=offer.source_hash,
                            run_id=offer.run_id, offer_id=offer.id, parent=offer.group_code,
-                           attributes=attributes, hub_attributes=card['attributes']))
+                           attributes=attributes, hub_attributes=hub_attributes))
     return result
 
 

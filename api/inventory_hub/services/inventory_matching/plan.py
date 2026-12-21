@@ -44,10 +44,13 @@ def compatible(name, brand, sku, offer, attrs=()):
     """One exact model/title or product code with corresponding model, plus no variant contradiction."""
     try:
         local = product_links.axes(attrs)
-        remote = product_links.axes([p.model_dump() for p in offer.variant_attributes])
+        remote = product_links.axes(product_links.offer_attributes(offer))
     except product_links.LinkError:
         return False
     if any(local[k] != remote[k] for k in local.keys() & remote.keys()):
+        return False
+    if offer.supplier == 'total-outdoor' and remote.keys() - local.keys():
+        # A shop title or even a matching SKU cannot stand in for a missing leaf option.
         return False
     left, right = normalized(name, brand), normalized(offer.name, offer.brand)
     if not left or not right:

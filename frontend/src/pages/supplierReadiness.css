@@ -117,6 +117,7 @@
 .sr-scroll .help-hint-content { text-align: left; white-space: normal; }
 .sr-scroll thead th:has(.help-hint-button[aria-expanded=true]) { z-index: 4; }
 .sr-scroll .sr-row .sr-gap-button { display: inline; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.sr-scroll .sr-row .sr-partial { display: block; width: 100%; max-width: 100%; white-space: normal; text-align: inherit; font-size: 12px; }
 .sr-gaps { max-height: calc(100dvh - 9rem); overflow-y: auto; overscroll-behavior: contain; }
 .sr-gap-list { margin: 12px 0; }
 .sr-gaps > .sr-actions:last-child { position: sticky; bottom: 0; background: #0f172a; padding-block: 4px; }
