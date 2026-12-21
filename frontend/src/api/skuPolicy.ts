@@ -47,4 +47,12 @@ export interface SkuMigrationItem {
 }
 export interface SkuMigrationPreview { created_at: string; preview_hash: string; can_apply: false; items: SkuMigrationItem[]; required_checks: string[] }
 export interface SkuMigrationRequest { items: { product_id: number; sku_identity: SkuIdentityInput }[]; verify_remote: boolean }
+export interface SkuDependencies {
+  product_id: number; sku: string; aliases: string[]; active_offers: number; impacts: SkuMigrationItem['impacts'];
+  shops: {shop: string; code: string | null; parent: string | null; variant: boolean; shared: boolean; listed: boolean;
+    native_product_id: string | null; native_variant_id: string | null}[];
+}
+export const skuDependencies = (id: number, signal: AbortSignal) =>
+  hubRequest<{items: SkuDependencies[]; can_apply: false; missing: number[]; checked_at: string}>(
+    `/api/sku-policy/dependencies?product_id=${id}`, undefined, signal);
 export const previewSkuMigration = (body: SkuMigrationRequest, signal?: AbortSignal) => hubRequest<SkuMigrationPreview>('/api/sku-policy/migration-preview', body, signal);

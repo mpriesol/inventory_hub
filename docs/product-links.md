@@ -4,6 +4,12 @@ Prepojenie priradí existujúcej karte Hubu konkrétny existujúci produkt alebo
 
 ## Postup obsluhy
 
+Pri ručne vybranej kombinácii kódov kontrola toleruje medzerami oddelenú
+lomku vo farbe (`Jet Black / Blue` a `Jet Black Blue`), ak sa zhoduje
+poradie slov, všetky osi vrátane veľkosti a presný kód variantu prípadne
+s dvojpísmenovou predponou. Pre automatické voľby zostáva pôvodná kontrola.
+Lomky v rozmeroch ani v samotnom SKU sa neupravujú.
+
 Pri sťahovaní z Upgates náhľad aj zápis kontrolujú pri nových kartách
 kódy s predponou a bez nej. Napríklad `FX-HM70R` a `HM70R` bez ďalšieho
 dôkazu vyvolajú `possible_sku_prefix_duplicate`. Kontrolujú sa aj interné

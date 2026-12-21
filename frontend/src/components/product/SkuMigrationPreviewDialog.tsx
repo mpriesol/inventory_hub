@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { accessRevision } from '../../api/access';
 import { ProductEditorRow } from '../../api/productEditor';
 import { SupplierLinkOptions, supplierLinkOptions } from '../../api/supplierCardLinks';
-import { emptySkuIdentity, previewSkuMigration, SkuIdentityInput, SkuMigrationPreview } from '../../api/skuPolicy';
+import { emptySkuIdentity, previewSkuMigration, skuDependencies, SkuDependencies, SkuIdentityInput, SkuMigrationPreview } from '../../api/skuPolicy';
 import { Button } from '../ui/Button.new';
 import { ActionScope } from '../ui/ActionScope';
 import { SkuIdentityForm } from './SkuIdentityForm';
@@ -17,7 +17,8 @@ export function SkuMigrationPreviewDialog({ product, onClose, embedded = false, 
   const { t, i18n } = useTranslation();
   const c = (key: string, vars: Record<string, unknown> = {}) => t(`skuMigration.${key}`, vars);
   const [identity, setIdentity] = useState(() => emptySkuIdentity(product.common.brand || ''));
-  const [result, setResult] = useState<SkuMigrationPreview | null>(null), [busy, setBusy] = useState<'local' | 'remote' | null>(null);
+  const [result, setResult] = useState<SkuMigrationPreview | null>(null), [busy, setBusy] = useState<'local' | 'remote' | 'audit' | null>(null);
+  const [audit, setAudit] = useState<SkuDependencies | null>(null);
   const [error, setError] = useState('');
   const [suppliers, setSuppliers] = useState<SupplierLinkOptions['suppliers']>([]), [supplierError, setSupplierError] = useState(false);
   const panel = useRef<HTMLElement>(null), controller = useRef<AbortController | null>(null), generation = useRef(0);
@@ -51,6 +52,23 @@ export function SkuMigrationPreviewDialog({ product, onClose, embedded = false, 
   function change(value: SkuIdentityInput) {
     generation.current++; controller.current?.abort(); submitted.current = null; setIdentity(value); setResult(null); setError('');
   }
+  async function inspect() {
+    if (sending.current) return;
+    sending.current = true;
+    const requestId = ++generation.current, revision = accessRevision(), abort = new AbortController();
+    controller.current?.abort(); controller.current = abort;
+    setBusy('audit'); setError(''); setAudit(null);
+    const current = () => !abort.signal.aborted && requestId === generation.current && revision === accessRevision();
+    try {
+      const value = await skuDependencies(product.id, abort.signal);
+      const item = value.items.find(i => i.product_id === product.id && i.sku === product.sku);
+      if (current()) {
+        if (item) setAudit(item);
+        else setError('request_failed');
+      }
+    } catch { if (current()) setError('request_failed'); }
+    finally { if (current()) setBusy(null); sending.current = false; }
+  }
   async function preview(remote: boolean) {
     if (sending.current || !ready || (remote && (!result || !submitted.current))) return;
     sending.current = true;
@@ -74,10 +92,31 @@ export function SkuMigrationPreviewDialog({ product, onClose, embedded = false, 
     } catch { setError('download_failed'); }
   }
   const shopName = (code: string) => code === 'biketrek' ? 'BIKETREK' : code === 'xtrek' ? 'xTrek' : code;
+  const impactDetails = (impacts: SkuDependencies['impacts']) => <>
+          <h3>{c('impacts')}</h3><p>{c(`stockStates.${impacts.stock_state}`)}</p><dl className="sku-migration-counts">{Object.entries(impacts.counts).map(([key, count]) => <React.Fragment key={key}><dt>{c(`counts.${key}`, { defaultValue: c('relatedRecords') })}</dt><dd>{count}</dd></React.Fragment>)}</dl>
+          {!!impacts.requires_review.length && <><h4>{c('requiresReview')}</h4><ul>{impacts.requires_review.map(code => <li key={code}>{reason(code)}</li>)}</ul></>}
+          {!!impacts.unverified.length && <><h4>{c('unverified')}</h4><ul>{impacts.unverified.map(code => <li key={code}>{reason(code)}</li>)}</ul></>}
+          {!!impacts.refresh_required.length && <><h4>{c('refreshRequired')}</h4><ul>{impacts.refresh_required.map(code => <li key={code}>{reason(code)}</li>)}</ul></>}
+  </>;
   const content = <div className={embedded ? 'stock-card-embedded' : 'sku-migration-backdrop'}><section ref={panel} className="sku-migration-dialog" role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : true} aria-label={c('title')} data-testid="sku-migration-dialog">
     <header><div><h2>{c('title')}</h2><p>{product.common.name}</p><small>{c('hubId', { id: product.id })} · <code>{product.sku}</code></small></div><Button data-testid="sku-migration-close" variant="ghost" onClick={onClose}>{t('common.close')}</Button></header>
     <div className="sku-migration-body">
       <p className="sku-migration-notice" data-testid="sku-migration-readonly">{c('readOnly')}</p>
+      <div className="sku-migration-actions"><span>
+        <Button data-testid="sku-dependency-check" variant="secondary" disabled={!!busy} onClick={inspect}>{c(busy === 'audit' ? 'loadingLocal' : 'checkDependencies')}</Button>
+        <ActionScope effects={['hub-read']} />
+      </span></div>
+      {audit && audit.product_id === product.id && audit.sku === product.sku && <section data-testid="sku-dependencies" className="sku-migration-result" aria-live="polite">
+        <h3>{c('shopMappings')}</h3>
+        <p>{c('localDependencies', { n: audit.active_offers })}</p>
+        {!audit.shops.length && <p>{c('noMappings')}</p>}
+        {audit.shops.map((entry, index) => <p key={index}><strong>{shopName(entry.shop)}</strong> · <code>{entry.code || '—'}</code>
+          {' · '}{c(entry.variant ? 'variant' : 'product')} · {c('nativeId')} {entry.variant ? entry.native_variant_id || '—' : entry.native_product_id || '—'}
+          {entry.variant && <> · {c('parent')} <code>{entry.parent || '—'}</code> (ID {entry.native_product_id || '—'})</>}
+          {entry.shared && <> · {c('sharedMapping')}</>}{!entry.listed && <> · {c('unlistedMapping')}</>}</p>)}
+        {!!audit.aliases.length && <p>{c('identifiers')} · <code>{audit.aliases.join(', ')}</code></p>}
+        {impactDetails(audit.impacts)}
+      </section>}
       <details className="sku-migration-supplier"><summary>{c('supplierException')}</summary><p>{c('supplierExceptionHelp')}</p><label>{c('supplier')}<select data-testid="sku-migration-supplier" disabled={!!busy} value={identity.supplier_id || ''} onChange={event => change({ ...identity, supplier_id: event.target.value ? Number(event.target.value) : undefined, leaf_confirmed: false })}><option value="">{c('noSupplier')}</option>{suppliers.map(supplier => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>{supplierError && <p role="alert">{c('errors.suppliers_unavailable')}</p>}</details>
       <SkuIdentityForm value={identity} onChange={change} onPreview={() => {}} previewEnabled={false} allowRegistryWrites={false} disabled={!!busy}
         context={{ supplier_id: identity.supplier_id }}
@@ -99,10 +138,7 @@ export function SkuMigrationPreviewDialog({ product, onClose, embedded = false, 
           </tr>)}</tbody></table></div>}
           <h3>{c('identifiers')}</h3><p>{c('barcodeLabel')}: {item.identity.barcodes.join(', ') || '—'}</p>
           {!item.aliases.length ? <p>{c('noAliases')}</p> : <div className="sku-migration-table"><table><thead><tr><th>{c('identifierType')}</th><th>{c('identifierValue')}</th><th>{c('supplierScope')}</th><th>{c('origin')}</th></tr></thead><tbody>{item.aliases.map((alias, index) => <tr key={`${alias.type}:${alias.value}:${index}`}><td>{c(`identifierTypes.${alias.type}`, { defaultValue: alias.type })}</td><td><code>{alias.value}</code></td><td>{alias.supplier_id === null ? '—' : alias.supplier_id}</td><td>{c('savedIdentifier')}</td></tr>)}</tbody></table></div>}
-          <h3>{c('impacts')}</h3><p>{c(`stockStates.${item.impacts.stock_state}`)}</p><dl className="sku-migration-counts">{Object.entries(item.impacts.counts).map(([key, count]) => <React.Fragment key={key}><dt>{c(`counts.${key}`, { defaultValue: c('relatedRecords') })}</dt><dd>{count}</dd></React.Fragment>)}</dl>
-          {!!item.impacts.requires_review.length && <><h4>{c('requiresReview')}</h4><ul>{item.impacts.requires_review.map(code => <li key={code}>{reason(code)}</li>)}</ul></>}
-          {!!item.impacts.unverified.length && <><h4>{c('unverified')}</h4><ul>{item.impacts.unverified.map(code => <li key={code}>{reason(code)}</li>)}</ul></>}
-          {!!item.impacts.refresh_required.length && <><h4>{c('refreshRequired')}</h4><ul>{item.impacts.refresh_required.map(code => <li key={code}>{reason(code)}</li>)}</ul></>}
+          {impactDetails(item.impacts)}
         </article>)}
         {!!result.required_checks.length && <><h3>{c('requiredChecks')}</h3><ul>{result.required_checks.map(code => <li key={code}>{reason(code)}</li>)}</ul></>}
         <p className="sku-migration-notice">{c('noApply')}</p>

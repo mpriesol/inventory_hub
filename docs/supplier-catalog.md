@@ -83,6 +83,9 @@ Chránený `GET /api/suppliers/readiness?year=2026` iba číta uložené údaje.
 Kontrola oboch xTrekov zobrazí prvých 50 rozdielov v GTIN alebo priradení
 karty pri rovnakom kóde. GTIN tu má na účely porovnania 14 miest vrátane
 úvodných núl. Zdrojové hodnoty sa nemenia. Pomlčka označuje chýbajúci dôkaz.
+Pre každý Upgates obchod zobrazuje aj prvých 100 nájdených kariet bez
+potvrdenej natívnej väzby spolu s ID, SKU a cieľovými kódmi. Pred pripojením
+treba overiť aktuálny stav cez [prepojenie kariet](product-links.md).
 
 ### Overenie väzieb a nových kariet
 

@@ -379,6 +379,7 @@
     "withoutOffer": "Karty Hubu bez priamej väzby na ponuku dodávateľa · {{n}}",
     "audit": "Kontrola väzieb obchodov a porovnanie oboch xTrekov",
     "differences": "Kódy na kontrolu (zobrazených {{n}}, najviac 50)",
+    "identifiedCards": "Zhody bez potvrdenej väzby (zobrazených {{n}}, najviac 100)",
     "savedComparison": "Z {{saved}} uložených väzieb nového xTreku má {{same_code}} rovnaký kód v Atomeri. Z {{comparable}} porovnateľných EAN sa líši {{different_gtin}}. Z {{both_resolved}} porovnateľných kariet sa líši {{different_card}}.",
     "verification": "K {{date}} z {{saved}} uložených väzieb súhlasí {{verified}}, nepotvrdených je {{unverified}}. Ďalšie zhody kariet {{identified}} · rozpory {{conflicts}} · bez zhody {{unresolved}}.",
     "comparison": "Atomer a Upgates majú {{same_code}} spoločných kódov. Z {{comparable}} porovnateľných EAN sa líši {{different_gtin}}. Pri {{both_resolved}} kódoch sa našli karty v oboch zdrojoch, z nich {{different_card}} smeruje na odlišnú kartu.",
@@ -6533,6 +6534,10 @@
     "existingIdentityConfirmed": "Overil(a) som pôvod a konkrétny variant tejto existujúcej identity."
   },
   "skuMigration": {
+    "checkDependencies": "Kde sa používa toto SKU?",
+    "localDependencies": "Uložené údaje Hubu bez volania e-shopov. Aktívne dodávateľské väzby {{n}}.",
+    "sharedMapping": "Zdieľaný sklad",
+    "unlistedMapping": "Nezalistované",
     "title": "Náhľad zmeny SKU",
     "hubId": "Karta Hubu č. {{id}}",
     "readOnly": "Tento náhľad nič neprečísluje. Karta, identifikátory, skladové množstvá, rezervácie a história zostanú bez zmeny.",

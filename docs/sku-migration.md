@@ -6,6 +6,11 @@ Pravidlá novej identity sú v [sku-policy.md](sku-policy.md).
 
 ## Náhľad v Hube
 
+V detaile skladovej karty otvorte **Preveriť zmenu SKU** a zvoľte
+**Kde sa používa toto SKU?** Bez vypĺňania nového kódu uvidíte uložené
+kódy e-shopov, rodičov variantov, natívne ID, interné aliasy a počty
+súvisiacich záznamov. Toto čítanie nevolá obchody a nepovoľuje prepis SKU.
+
 Pred výberom nového kódu môže obsluha zavolať čítací
 `GET /api/sku-policy/dependencies?product_id=123&product_id=456`.
 Prijíma 1 až 20 ID. Pre každú nájdenú kartu vracia súčasné SKU, aliasy,

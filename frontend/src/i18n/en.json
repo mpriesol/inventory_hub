@@ -379,6 +379,7 @@
     "withoutOffer": "Hub cards without a direct supplier offer link · {{n}}",
     "audit": "Verify shop links and compare the two xTrek sources",
     "differences": "Codes to review (showing {{n}}, up to 50)",
+    "identifiedCards": "Matches without a verified link (showing {{n}}, up to 100)",
     "savedComparison": "Of {{saved}} saved xTrek links, {{same_code}} have the same code in Atomer. Of {{comparable}} comparable barcodes, {{different_gtin}} differ. Of {{both_resolved}} comparable cards, {{different_card}} differ.",
     "verification": "On {{date}}, {{verified}} out of {{saved}} saved links matched and {{unverified}} remain unverified. Other matching cards {{identified}} · conflicts {{conflicts}} · unmatched {{unresolved}}.",
     "comparison": "Atomer and Upgates share {{same_code}} codes. Of {{comparable}} comparable barcodes, {{different_gtin}} differ. Both sources matched a card for {{both_resolved}} codes, with {{different_card}} resolving to different cards.",
@@ -6532,6 +6533,10 @@
     "existingIdentityConfirmed": "I checked the source and exact sale unit of this existing identity."
   },
   "skuMigration": {
+    "checkDependencies": "Where is this SKU used?",
+    "localDependencies": "Saved Hub data without contacting the shops. Active supplier links {{n}}.",
+    "sharedMapping": "Shared stock",
+    "unlistedMapping": "Not listed",
     "title": "Preview SKU change",
     "hubId": "Hub card #{{id}}",
     "readOnly": "This preview does not rename anything. The card, identifiers, quantities, reservations and history stay unchanged.",
