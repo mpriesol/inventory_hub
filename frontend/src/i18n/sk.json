@@ -428,6 +428,7 @@
     "previewCounts": "Možné zhody {{matches}} · Na kontrolu {{conflicts}} · Bez zhody {{unmatched}}",
     "previewLinks": "Skontrolovať väzby podľa EAN",
     "indexedMatches": "Možné zhody v spracovanej časti ({{count}})",
+    "shortMatches": "Návrhy ({{count}})",
     "noVariantFields": "Parametre variantu neuvedené",
     "previewCards": "Skontrolovať karty podľa xTreku",
     "verifyLink": "Porovnajte názvy a varianty. Vybraným kartám sa pridá dodávateľský kód a väzba na ponuku. SKU, zásoby a e-shopy zostanú bez zmeny.",
