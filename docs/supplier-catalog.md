@@ -80,6 +80,10 @@ V časti **Dodávatelia → Pripravenosť** (`/suppliers/readiness`) je jeden ri
 
 Chránený `GET /api/suppliers/readiness?year=2026` iba číta uložené údaje. S parametrom `cached=true` poskytne posledný úspešný výsledok pre daný rok alebo null. V pamäti procesu zostávajú najviac tri výsledky, po reštarte sa prvý znovu vypočíta. Rozhranie súbežne načíta nový stav. Pri chybe ponechá predošlý. `GET /api/suppliers/readiness/gaps` vyžaduje rovnaký prístup, identifikátor výsledku, kód dodávateľa a zdroj. Voliteľné sú značka a posun. Vypršaný výsledok vyžaduje obnovenie. Tieto operácie nespúšťajú sťahovanie, import, úpravu identít ani skladové pohyby.
 
+Kontrola oboch xTrekov zobrazí prvých 50 rozdielov v GTIN alebo priradení
+karty pri rovnakom kóde. GTIN tu má na účely porovnania 14 miest vrátane
+úvodných núl. Zdrojové hodnoty sa nemenia. Pomlčka označuje chýbajúci dôkaz.
+
 ### Overenie väzieb a nových kariet
 
 Pre všetky dostupné feedy a katalógy B2B sa v rámci položiek bez väzby

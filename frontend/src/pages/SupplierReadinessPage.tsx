@@ -587,6 +587,12 @@ export function SupplierReadinessPage() {
             ? t('readiness.verification', {...audit, date: new Date(audit.as_of).toLocaleDateString(i18n.language)})
             : t('readiness.unknown')}
             {audit?.atomer && <p>{t('readiness.comparison', audit.atomer)}</p>}
+            {!!audit?.atomer?.differences?.length && <details>
+              <summary>{t('readiness.differences', {n: audit.atomer.differences.length})}</summary>
+              {audit.atomer.differences.map((v, i) => <p key={i}><strong>{v.code}</strong> · Atomer
+                {' '}GTIN {v.atomer_gtin.join(', ') || '—'} (Hub ID {v.atomer_card ?? '—'}) · Upgates
+                {' '}GTIN {v.upgates_gtin.join(', ') || '—'} (Hub ID {v.upgates_card ?? '—'})</p>)}
+            </details>}
           </div>;
         })}
       </details>}
