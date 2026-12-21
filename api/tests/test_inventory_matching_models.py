@@ -5,6 +5,31 @@ from inventory_hub.services.inventory_matching.existing import matches
 
 
 class ExistingModelTests(unittest.TestCase):
+    def test_total_leaf_options_do_not_create_a_family_or_override_explicit_axes(self):
+        from inventory_hub.services.inventory_matching.plan import compatible
+        from inventory_hub.services.product_links import offer_attributes
+        size = dict(name='Veľkosť', value='L')
+        offer = product(parameters=[size, dict(name='Materiál', value='Cotton')])
+        self.assertEqual(offer_attributes(offer), [])
+        offer.supplier, offer.name = 'total-outdoor', 'Example'
+        card = dict(sku=offer.code, name='Example', brand=offer.brand, attributes=[])
+        self.assertEqual(offer_attributes(offer), [size])
+        self.assertFalse(matches(card, offer))
+        self.assertFalse(compatible('Example', offer.brand, offer.code, offer))
+        self.assertFalse(matches(dict(card, attributes=[dict(name='Size', value='XL')]), offer))
+        self.assertTrue(matches(dict(card, attributes=[size]), offer))
+        self.assertFalse(offer.variant_attributes)
+        self.assertIsNone(offer.group_code)
+        self.assertEqual(offer.variant_relationship, 'not_provided')
+        offer.variant_attributes = product(variant_attributes=[dict(name='Size', value='M')]).variant_attributes
+        self.assertFalse(matches(dict(card, attributes=[size]), offer))
+        self.assertFalse(compatible('Example', offer.brand, offer.code, offer, [size]))
+        volume = dict(name='Objem', value='2 l')
+        bag = product(parameters=[volume, dict(name='Farba', value='modrá')])
+        bag.supplier, bag.name = 'total-outdoor', 'Example'
+        self.assertFalse(matches(dict(card, attributes=[volume]), bag))
+        self.assertTrue(matches(dict(card, attributes=[volume, dict(name='Color', value='Blue')]), bag))
+
     def test_northfinder_generation_is_never_dropped(self):
         offer = product(variant_relationship='explicit',
                         variant_attributes=[dict(name='Veľkosť', value='S'), dict(name='Farba', value='black')])

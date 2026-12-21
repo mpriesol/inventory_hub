@@ -60,6 +60,30 @@ COLORS = {'modra': 'blue', 'modry': 'blue', 'cierna': 'black', 'cerny': 'black',
           'seda': 'grey', 'gray': 'grey', 'hneda': 'brown', 'hnedy': 'brown'}
 
 
+def matching_attributes(supplier, explicit, parameters):
+    """Total Outdoor keeps leaf options in parameters, without declaring any parent."""
+    result = list(explicit or ())
+    if supplier == 'total-outdoor':
+        for item in parameters or ():
+            if isinstance(item, dict) and isinstance(item.get('name'), str) and isinstance(item.get('value'), str):
+                name = folded(item['name'])
+                if (name in AXIS_NAMES or name in {'objem', 'dlzka', 'rozmer'}) and item['value'].strip():
+                    option = {'name': item['name'], 'value': item['value']}
+                    if option not in result:
+                        result.append(option)
+    return result
+
+
+def offer_attributes(offer, source=None):
+    options = [a.model_dump() for a in offer.variant_attributes]
+    if offer.supplier != 'total-outdoor':
+        return options
+    # Compact listings omit parameters. Only consult the same supplier row, never a sibling.
+    parameters = ((source.attributes or {}).get('catalog') or {}).get('parameters') if source is not None else [
+        a.model_dump() for a in offer.parameters]
+    return matching_attributes(offer.supplier, options, parameters)
+
+
 def axes(values):
     """Compare only named leaf axes; unknown axes remain exact normalized text."""
     result = {}

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from inventory_hub.db_models_ext import ProductSupplySource
 from inventory_hub.services.product_candidates import _load_cards
 from inventory_hub.services.product_identity import RemoteIdentity, barcode_keys, load_identity_index, verified_barcodes
-from inventory_hub.services.product_links import LinkError, axes
+from inventory_hub.services.product_links import LinkError, axes, offer_attributes
 from inventory_hub.services.sku_policy import brand_key
 from inventory_hub.sku_policy_models import SkuBrandAlias
 
@@ -30,7 +30,8 @@ def _contradictions(product, source, card, brands):
             if left != right and (brands.get(left) is None or brands.get(left) != brands.get(right)):
                 errors.append('sku_brand_conflict')
     try:
-        incoming, stored = axes([item.model_dump() for item in product.variant_attributes]), axes(card['attributes'])
+        incoming = axes(offer_attributes(product, source))
+        stored = axes(card['attributes'])
         if any(incoming[key] != stored[key] for key in incoming.keys() & stored.keys()):
             errors.append('variant_axes_conflict')
     except LinkError:

@@ -210,13 +210,18 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
                 Review(snapshot='a'*32, supplier='ariga', source=source, brand='Brand')
         await self.check_offer_review('ariga', 'b2b')
 
+    async def test_total_outdoor_reads_options_and_the_exact_mapped_shop_leaf(self):
+        await self.check_offer_review('total-outdoor', 'feed')
+
     async def check_offer_review(self, supplier, channel):
         from datetime import datetime, timezone
         from catalog_fixtures import product
         from inventory_hub.db_models import SupplierFeed, SupplierFeedRun, FeedRunStatus
         from inventory_hub.services import catalog, readiness_cards
         self.config(supplier, {'name':supplier.title(), 'is_active':True})
-        item = product(variant_attributes=[{'name':'Veľkosť','value':'M'}])
+        opts = [{'name':'Veľkosť','value':'M'}]
+        total = supplier == 'total-outdoor'
+        item = product(parameters=opts) if total else product(variant_attributes=opts)
         item.supplier, item.code, item.brand, item.eans = supplier, '007', 'Brand', ['4000000000006']
         async with self.sessions.begin() as db:
             await db.execute(text("UPDATE suppliers SET code=:code WHERE id=:id"), {'code':supplier, 'id':self.supplier_id})
@@ -242,6 +247,26 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             self.assertEqual(preview['items'][0]['attributes'], [{'name':'Veľkosť','value':'M'}])
             self.assertFalse(await db.scalar(text('SELECT count(*) FROM product_supply_sources')))
             apply = query.model_copy(update={'confirmed':True, 'codes':['007'], 'preview_hash':preview['preview_hash']})
+            if total:
+                self.assertIsNone(preview['items'][0]['parent'])
+                await db.execute(text("""INSERT INTO shop_products(shop_id, product_id, external_code, is_variant,
+                    parent_code,external_product_id,external_variant_id,is_listed)
+                    VALUES (:shop,:pid,'LEAF',true,'FAMILY','7','11',true)"""),
+                    dict(shop=self.shop_id, pid=self.product_id))
+                other = [dict(name='Veľkosť', value='L')]
+                data = dict(product_id=7, parameters=other, variants=[
+                    dict(variant_id=12, code='OTHER', parameters=other),
+                    dict(variant_id=11, code='LEAF', parameters=opts)])
+                await db.execute(text("""INSERT INTO shop_product_content(shop_id, external_code, data, pulled_at)
+                    VALUES (:shop, 'FAMILY', CAST(:data AS jsonb),now())"""), dict(shop=self.shop_id, data=json.dumps(data)))
+                current = await submit(query)
+                self.assertEqual(current['items'][0]['hub_attributes'], opts)
+                with self.assertRaises(readiness_cards.Changed):
+                    await submit(apply)
+                await db.execute(text("""UPDATE shop_product_content SET data=jsonb_set(data,
+                    '{variants,1,parameters,0,value}', '"L"') WHERE shop_id=:shop"""), dict(shop=self.shop_id))
+                self.assertFalse((await submit(query))['items'])
+                await db.execute(text("DELETE FROM shop_product_content WHERE shop_id=:shop"), dict(shop=self.shop_id))
             with self.assertRaises(readiness_cards.Changed):
                 await submit(apply, (None,{key:[(*row[:2],'4000000000013',*row[3:])]}))
             await db.execute(text("UPDATE supplier_feeds SET is_active=false WHERE supplier_id=:id"), {'id':self.supplier_id})
