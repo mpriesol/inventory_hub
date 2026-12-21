@@ -175,10 +175,12 @@ def _statement(owner, request, *, saving, b2b=False):
                        or not request.date_from <= row.invoice_date <= request.date_to):
             raise InvoiceArchiveError("invoice_progress_rows", 422)
         numbers.add(key)
-        # Only structured observations from a declared B2B statement. No ledger writes.
+        # The operator chooses the source after comparison. Keep the preview
+        # intact, but persist payment observations only for B2B statements.
+        keep_payment = not saving or b2b
         entries.append(row.model_copy(update={"issuer": issuer, "raw": None,
-            "settlement": row.settlement if b2b else None,
-            "paid": row.paid if b2b else None, "outstanding": row.outstanding if b2b else None}))
+            "settlement": row.settlement if keep_payment else None,
+            "paid": row.paid if keep_payment else None, "outstanding": row.outstanding if keep_payment else None}))
     return request.model_copy(update={"supplier_code": code, "rows": entries})
 
 

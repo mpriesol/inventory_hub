@@ -75,4 +75,6 @@ Pri zápise úhrady nákupnej faktúry vyber dobropis rovnakého dodávateľa, v
 
 ## Supplier statement reconciliation (HUB-033)
 
+Both the row preview and the comparison show the supplied payment fields before the operator chooses a source. Comparing a list saves nothing. For sources other than B2B, saving the coverage list discards payment fields.
+
 In **Kontrola a doplnenie**, save the supplier list with B2B as its source. Validated payment statuses, paid or outstanding amounts stay in invoice_progress_lists.entries, independently of invoice_payments and the opening balance. Free-form clipboard data is dropped. A uniquely matching active invoice shows the latest observation, original currency, remaining amount, status and verification date. Changed amount, currency or balance triggers a warning. A missing Hub settlement remains unverified. Saving an observation never posts or changes a payment. Refresh by saving the next supplier statement. No new scheduled checks run.

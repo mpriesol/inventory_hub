@@ -237,7 +237,8 @@ global.fetch = async (path, init = {}) => {
     return reply({matched:2,linked:2,skipped:1,codes:1,replayed:false});
   }
   if (url.pathname === '/api/invoices/progress/names') return reply({count:body.names.length});
-  if (url.pathname === '/api/invoices/completeness/preview') return reply({rows:[{row:1,issuer:'fixture-vendor',invoice_date:'2024-02-01',number:'NEW'}]});
+  if (url.pathname === '/api/invoices/completeness/preview') return reply({rows:[{row:1,issuer:'fixture-vendor',invoice_date:'2024-02-01',number:'NEW',
+    currency:'EUR',amount:'80.00',settlement:'paid',outstanding:'0.00'}]});
   if (url.pathname === '/api/invoices/progress/compare') return reply({found:[],missing:body.checklist.rows,review:[]});
   if (url.pathname === '/api/invoices/progress/lists') return reply({revision:1});
   if (url.pathname === '/api/invoices') {
@@ -875,7 +876,11 @@ global.fetch = async (path, init = {}) => {
   await click(detail.querySelector('summary'));
   await input(detail.querySelector('textarea'), 'number,invoice_date\nNEW,2024-02-01');
   await click(detail.querySelector('.actions button'));
+  const paymentCell = () => required(detail.querySelector('textarea').closest('section').querySelector('tbody tr td:nth-child(8)')).textContent;
+  const paymentPreview = paymentCell();
+  assert(paymentPreview.includes('0') && !paymentPreview.includes('—'));
   await click(detail.querySelector('.actions button.primary'));
+  assert.equal(paymentCell(), paymentPreview);
   assert(!calls.some(c => c.path.endsWith('/progress/lists')));
   await click('save-invoice-statement');
   const saved = calls.find(c => c.path.endsWith('/progress/lists')).body;

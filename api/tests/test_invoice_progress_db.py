@@ -157,6 +157,22 @@ class InvoiceProgressTests(InvoiceDatabaseCase):
                 await progress.save_list(db, self.configs, bad, 'test')
         self.assertEqual(await self.scalar("SELECT count(*) FROM invoice_progress_lists"), 0)
 
+    async def test_comparison_retains_payment_before_source_selection_without_persisting_owner_claims(self):
+        statement = self.statement(['FA-8'])
+        row = statement.checklist.rows[0]
+        row.currency, row.amount, row.paid = 'EUR', '80.00', '30.00'
+        row.outstanding, row.settlement = '50.00', 'partial'
+        async with self.sessions.begin() as db:
+            compared, = (await progress.compare(db, self.configs, statement))['missing']
+            self.assertEqual((compared['paid'], compared['outstanding'], compared['settlement']),
+                             ('30.00', '50.00', 'partial'))
+            self.assertIsNone(compared['raw'])
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM invoice_progress_lists')), 0)
+            await progress.save_list(db, self.configs, statement, 'operator')
+            entry, = await db.scalar(text('SELECT entries FROM invoice_progress_lists'))
+            self.assertFalse({'paid', 'outstanding', 'settlement', 'raw'}.intersection(entry))
+        self.assertEqual(await self.scalar('SELECT count(*) FROM invoice_payments'), 0)
+
     async def test_b2b_claim_separate_from_local_finance(self):
         statement = self.statement(['FA-7'], source='b2b')
         row = statement.checklist.rows[0]
