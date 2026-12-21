@@ -156,6 +156,7 @@ global.fetch = async (path, init = {}) => {
   if (url.pathname === '/api/suppliers') return reply([{ code: 'fixture-vendor', name: 'Fixture vendor' },
     { code: 'northfinder', name: 'Northfinder', download_strategy: 'northfinder-web', is_active: true }]);
   if (url.pathname === '/api/invoices/supplier-options') return reply([{ code: 'retired-vendor', name: 'Archived inactive vendor' }]);
+  if (url.pathname === '/api/invoices/documents/overview') return reply({files: [], payments: {}});
   if (url.pathname === '/api/invoices/archive-status') return reply({ items: [{ supplier_code: 'fixture-vendor', status: 'attention', scanned: 100, conflicts: [{ source_key: 'BAD-1', code: 'invoice_index_ambiguous' }], uploads: [] }] });
   if (url.pathname === '/api/invoices/calendar') return reply({
     range_from: url.searchParams.get('range_from'), range_to: url.searchParams.get('range_to'),
@@ -165,6 +166,11 @@ global.fetch = async (path, init = {}) => {
     assert(body instanceof FormData);
     if (uploadNumberRequired && !body.get('invoice_number')) return failure(422,'invoice_number_required_for_receiving');
     const file = body.get('file'), supplier = body.get('supplier_code');
+    if (file.name === 'duplicate.pdf' && !body.get('duplicate_approval')) return failure(409, 'invoice_source_changed', true, {
+      comparison: { existing: [{id:10, number:'FA-10', issued:'2026-01-03', due:'2026-02-01', total:'12.20', currency:'EUR', original:true}],
+        incoming: {number:'fa-10', issued:'2026-01-04', due:'2026-02-02', total:'14.30', currency:'EUR'}, token:'decision', proposal:'fa-10B', exact:false }
+    });
+    if (file.name === 'duplicate.pdf') { assert.equal(body.get('duplicate_approval'), 'decision'); return reply({ id: 33, invoice_number: 'fa-10B', supplier_code: 'fixture-vendor' }); }
     if (!supplier && file.name === 'two.pdf') return failure(422, 'invoice_supplier_required');
     uploadedFiles.push({ file, supplier, invoice_number:body.get('invoice_number'), historical:body.get('historical_import') });
     if (file.name === 'alternate.pdf') return reply({ id: 96, invoice_number: 'FA-96', supplier_code: 'fixture-vendor',
@@ -420,6 +426,14 @@ global.fetch = async (path, init = {}) => {
   assert.equal(overdueUrl.searchParams.get('is_overdue'), 'true'); assert.equal(overdueUrl.searchParams.has('payment_status'), false, 'Overdue includes partial payments too');
   assert(required('invoice-batch-download').disabled, 'Filter changes clear export selection');
   downloadFail = true; await click('invoice-download-10'); assert(required('invoice-error').textContent.includes('invoice_export_original_missing')); assert.equal(downloads.length, 1); downloadFail = false;
+  await click('invoice-upload-open');
+  await dropFiles([new File(['test'], 'duplicate.pdf', { type:'application/pdf' })]);
+  await click('invoice-upload-save');
+  assert(required('invoice-duplicate').textContent.includes('fa-10B'));
+  assert(required('invoice-upload-save').disabled);
+  await click('invoice-confirm-new');
+  assert(element('invoice-upload-result'));
+  await click('invoice-upload-close');
   const uploadsBefore = calls.filter(call => call.path === '/api/invoices/upload').length;
   await click('invoice-upload-open');
   await dropFiles([new File(['synthetic scan'], 'invoice-scan.png', { type: 'image/png' })]);

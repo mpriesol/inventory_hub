@@ -72,3 +72,7 @@ Spôsob úhrady sa ukladá ku konkrétnemu záznamu v histórii. Podporuje Hotov
 ## Zápočet dobropisu
 
 Pri zápise úhrady nákupnej faktúry vyber dobropis rovnakého dodávateľa, vystaviteľa a meny. Zadaj dátum a sumu celého alebo čiastočného zápočtu. Hub uzamkne oba doklady, overí revízie a disponibilné zostatky a zapíše obidve strany v jednej transakcii. História obsahuje odkaz na druhý doklad. Oprava ktorejkoľvek strany vráti obe cez prepojené opravné zápisy. Pôvodný identifikátor operácie umožňuje načítať výsledok po strate odpovede.
+
+## Supplier statement reconciliation (HUB-033)
+
+In **Kontrola a doplnenie**, save the supplier list with B2B as its source. Validated payment statuses, paid or outstanding amounts stay in invoice_progress_lists.entries, independently of invoice_payments and the opening balance. Free-form clipboard data is dropped. A uniquely matching active invoice shows the latest observation, original currency, remaining amount, status and verification date. Changed amount, currency or balance triggers a warning. A missing Hub settlement remains unverified. Saving an observation never posts or changes a payment. Refresh by saving the next supplier statement. No new scheduled checks run.

@@ -141,6 +141,7 @@ class ReceivingSourceTests(TestCase):
         db = AsyncMock()
         db.scalar.return_value = None
         db.execute.return_value = Mock()
+        db.execute.return_value.mappings.return_value.all.return_value = []
         db.execute.return_value.mappings.return_value.first.return_value = {
             'archived_at': None, 'processing_status': 'unprocessed'}
         token = 'receiving-source-fixture-' + 'x' * 32

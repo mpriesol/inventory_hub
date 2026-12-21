@@ -233,7 +233,7 @@ export const getCreditCandidates = (id: number, signal?: AbortSignal) =>
   hubRequest<CreditCandidate[]>(`${base}/${id}/offset-candidates?include_unverified=true`, undefined, signal);
 
 export interface InvoiceChecklistRow {
-  due_date?: string | null; document_type?: 'invoice' | 'credit_note'; paid?: string | null; outstanding?: string | null;
+  due_date?: string | null; document_type?: 'invoice' | 'credit_note'; paid?: string | null; outstanding?: string | null; settlement?: 'paid' | 'unpaid' | 'partial' | null;
   row: number; issuer: string; number: string; invoice_date: string | null; amount: string | null; currency: string | null;
   issue: string | null; raw?: string; invoice_id?: number | null;
 }
@@ -315,13 +315,15 @@ export const getInvoiceProcessingOperation = async (id: number, requestId: strin
 
 /** Download through the same credential/session boundary as JSON calls. */
 export async function downloadInvoiceFile(invoice: number, file: { id: number; filename: string }) {
-  const path = `${base}/${invoice}/files/${file.id}`;
+  return downloadFileAt(`${base}/${invoice}/files/${file.id}`, file.filename);
+}
+async function downloadFileAt(path: string, filename: string) {
   const response = await fetch(path, hubFetchInit(path, { method: 'GET' }, hubAccessToken()));
   if (!response.ok) throw new Error('Invoice attachment unavailable');
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url;
-  link.download = file.filename;
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -406,3 +408,31 @@ export const compareOutdoorDetails = (year: number, detail: string) =>
   hubRequest<TotalOutdoorPreview>(`${base}/progress/total-outdoor/preview`, {year, detail});
 export const saveOutdoorDetails = (year: number, detail: string, preview_hash: string, codes: string[]) =>
   hubRequest<TotalOutdoorReceipt>(`${base}/progress/total-outdoor/apply`, {year, detail, preview_hash, codes, confirmed: true});
+
+export type DuplicateFacts = {
+  id: number | null; number: string | null; issued: string; due: string; total: string | null;
+  currency: string | null; original: boolean;
+};
+export type DuplicateReview = {
+  incoming: DuplicateFacts; existing: DuplicateFacts[]; proposal: string | null; exact: boolean; token?: string;
+};
+export interface RelatedDocument {
+  id: number; kind: string; supplier_code: string | null; supplier_name: string | null;
+  filename: string; reference_number: string | null; invoice_id: number | null;
+}
+export interface SupplierBalance {
+  status: InvoicePaymentStatus; currency: string; outstanding: string | null; checked: string; source: 'b2b';
+  comparison: 'match' | 'mismatch' | 'unknown';
+}
+export type DocumentOverview = { files: RelatedDocument[]; payments: Record<number, SupplierBalance> };
+export function getDocumentOverview(ids: string, supplier: string, invoiceId?: number, signal?: AbortSignal) {
+  const params = new URLSearchParams();
+  if (invoiceId) params.set('invoice_id', String(invoiceId));
+  if (supplier) params.set('supplier_code', supplier);
+  if (ids) ids.split(',').forEach(id => params.append('ids', id));
+  return hubRequest<DocumentOverview>(`${base}/documents/overview?${params}`, undefined, signal);
+}
+export const addRelatedDocument = (body: FormData) => hubUpload<{ id: number; replayed?: boolean }>(`${base}/documents/related`, body);
+export const linkRelatedDocument = (file: number, invoice: number) =>
+  hubRequest<{ id: number }>(`${base}/documents/related/${file}/link/${invoice}`, {});
+export const downloadRelatedDocument = (file: RelatedDocument) => downloadFileAt(`${base}/documents/related/${file.id}`, file.filename);

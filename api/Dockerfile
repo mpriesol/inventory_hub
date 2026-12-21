@@ -103,6 +103,7 @@ COPY infra/db-init/080_preparation.sql /app/inventory_hub/migrations/080_prepara
 COPY infra/db-init/081_stocktake_sections.sql /app/inventory_hub/migrations/081_stocktake_sections.sql
 COPY infra/db-init/082_stocktake_findings.sql /app/inventory_hub/migrations/082_stocktake_findings.sql
 COPY infra/db-init/083_stocktake_batches.sql /app/inventory_hub/migrations/083_stocktake_batches.sql
+COPY infra/db-init/084_invoice_related_files.sql /app/inventory_hub/migrations/084_invoice_related_files.sql
 COPY api/pl_pdf_invoice_extractor.py /app/pl_pdf_invoice_extractor.py
 
 EXPOSE 8000

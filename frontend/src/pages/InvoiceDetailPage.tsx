@@ -1,3 +1,4 @@
+import { DetailDocuments } from '../components/InvoiceDocuments';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -414,6 +415,8 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
         {invoice && edit && !editing && <button disabled={locked} data-testid="invoice-edit-open" onClick={() => { setEdit(editValues(invoice)); setEditing(true); }}><Edit size={15} />{t('common.edit')}</button>}
         <button data-testid="invoice-detail-refresh" disabled={busy || dirty || processingLocked} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} />{t('common.refresh')}</button>
       {invoice && !!invoice.original_filename && <button disabled={busy} data-testid="invoice-original-download" onClick={download}><Download size={16} />{t('invoiceArchive.downloadOriginal')}</button>}</div></header>
+    {invoice?.direction === 'purchase' && invoice.document_type === 'invoice' && !invoice.archived_at &&
+      <DetailDocuments key={access + ':' + invoice.id} id={invoice.id} refresh={refresh} access={access} />}
     {!!otherOriginals.length && <div className="stack">{otherOriginals.map(file =>
       <div key={file.id} className={file.comparison?.status === 'due_date_conflict' ? 'notice warning' : 'actions'}>
         <button type="button" disabled={busy} onClick={() => {

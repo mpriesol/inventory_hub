@@ -7252,7 +7252,8 @@
         "restore": "Return the document to active lists and totals. Its previous processing and payment facts remain intact; a linked receiving session is restored separately."
       },
       "errors": {
-      "invoice_service_fields_required": "Fill in the missing issuer, number, dates, total or currency.",
+      "invoice_related_exists": "File already on record. No extra copy was created.",
+      "invoice_service_fields_required": "Enter the issuer, dates, gross total and currency.",
       "invoice_service_already_exists": "An invoice with this issuer and number already exists.",
       "invoice_vavrys_pdf_required": "Upload the matching Vavrys PDF invoice first.",
       "invoice_lasting_original_invalid": "Lasting: upload the original EUR invoice as ISDOC or a PDF containing ISDOC.",
@@ -8182,6 +8183,46 @@
       "attention_not_found": "The notification is no longer available."
     }
   },
+  "invoiceDocs": {
+    "duplicate": "Duplicate invoice. No new record was created.",
+    "sameNumber": "A document with this number already exists. Compare the details.",
+    "similar": "Similar document found by issuer, date and amount.",
+    "document": "Document",
+    "gross": "Gross total",
+    "original": "Original",
+    "existing": "In Hub",
+    "incoming": "New file",
+    "download": "Download",
+    "failed": "Unable to process documents. Refresh and check the result.",
+    "question": "Create a separate invoice despite the match?",
+    "keep": "Keep existing",
+    "create": "Create new",
+    "skipped": "Kept the original invoice.",
+    "b2b": "B2B payment",
+    "balance": "Remaining",
+    "match": "Match",
+    "mismatch": "Payment mismatch",
+    "unknown": "Unverified in Hub",
+    "related": "Related documents",
+    "waiting": "Awaiting final invoice",
+    "add": "Add document or attachment",
+    "excluded": "Excluded from totals and stock",
+    "already": "File already on record. No extra copy was created.",
+    "saved": "Document saved.",
+    "finalRef": "Final invoice number",
+    "hint": "Optional. A unique match shows the attachment on the invoice. Do not enter a pro forma number here.",
+    "confirmLink": "Confirm link to this invoice",
+    "link": "Link",
+    "unlinked": "Unlinked supplier documents",
+    "kind": {
+      "proforma": "Pro forma",
+      "delivery": "Delivery note",
+      "packing": "Packing slip",
+      "attachment": "Other attachment",
+      "pdf": "Original PDF",
+      "isdoc": "Original ISDOC"
+    }
+  },
   "invoiceUpload": {
     "help": "Choose one or more documents. Hub can identify the supplier automatically for supported PDFs.",
     "autoSupplier": "Detect from PDF",
@@ -8210,6 +8251,7 @@
       "saved": "The invoice was saved. Processing is not confirmed."
     },
     "issues": {
+      "invoice_number_review": "Number adjusted. Check the original and the printed number before receiving.",
       "invoice_parser_unavailable": "No parser is available for this supplier format. The original is saved.",
       "invoice_parse_failed": "The invoice could not be fully parsed. The original is saved; review the source and log.",
       "invoice_not_available_for_receiving": "The invoice is archived or already processed. Review its state in invoices.",

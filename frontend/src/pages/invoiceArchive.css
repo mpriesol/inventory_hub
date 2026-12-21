@@ -138,3 +138,12 @@
   .invoice-list .fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
   .invoice-list > .panel > header .actions:has([data-testid="invoice-batch-download"]:disabled) { display: none; }
 }
+
+.invoice-evidence { margin-block: .4rem; font-size: .85rem; }
+.invoice-evidence-row { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; padding: .2rem 0; }
+.invoice-evidence-row button { min-height: 1.8rem; padding: .2rem .55rem; overflow-wrap: anywhere; max-width: 100%; }
+.invoice-evidence-row small { color: var(--muted, #64748b); }
+.invoice-evidence summary { cursor: pointer; }
+.invoice-evidence .badge.overdue { white-space: normal; }
+.invoice-upload-file-entry .table-scroll { overflow-x: auto; max-width: 100%; }
+.invoice-upload-file-entry .table-scroll :is(td, th) { white-space: nowrap; padding: .35rem .55rem; }

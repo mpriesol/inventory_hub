@@ -72,6 +72,9 @@ export async function hubUpload<T>(path: string, body: FormData, signal?: AbortS
   let data: any;
   try { data = await response.json(); } catch { throw new CatalogApiError('request_failed', String(response.status)); }
   if (response.status === 401 && currentUser && started === revision) setHubUser(null);
-  if (!response.ok) throw new CatalogApiError(data?.detail?.code || 'request_failed', typeof data?.detail?.message === 'string' ? data.detail.message : JSON.stringify(data?.detail || response.status));
+  if (!response.ok) {
+    const error = new CatalogApiError(data?.detail?.code || 'request_failed', typeof data?.detail?.message === 'string' ? data.detail.message : JSON.stringify(data?.detail || response.status));
+    throw Object.assign(error, { status: response.status, detail: data?.detail });
+  }
   return data;
 }

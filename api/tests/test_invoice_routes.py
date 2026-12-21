@@ -61,6 +61,9 @@ class InvoiceRouteTests(unittest.TestCase):
         requests = [
             ("GET", "/invoices", None), ("GET", "/invoices/suppliers", None),
             ("GET", "/invoices/supplier-options", None),
+            ("GET", "/invoices/documents/overview?ids=1", None),
+            ("GET", "/invoices/documents/related/1", None),
+            ("POST", "/invoices/documents/related/1/link/2", {}),
             ("GET", "/invoices/progress?year=2025", None),
             ("POST", "/invoices/progress/names", {"kind": "goods", "names": [{"name": "Sample"}]}),
             ("POST", "/invoices/progress/compare", {}),
@@ -266,6 +269,7 @@ class InvoiceRouteTests(unittest.TestCase):
     def test_upload_uses_source_lines_and_rejects_conflicting_manual_invoice_number(self):
         self.db.scalar.return_value = None
         self.db.execute.return_value = Mock()
+        self.db.execute.return_value.mappings.return_value.all.return_value = []
         self.db.execute.return_value.mappings.return_value.first.return_value = {
             'archived_at': None, 'processing_status': 'unprocessed'}
         self.enterContext(patch.object(archive, 'resolve_supplier',

@@ -125,7 +125,7 @@ def _detect_pdf_supplier(filename, content):
 async def upload(db, *, supplier_code, filename, content, invoice_number=None,
                  invoice_date=None, due_date=None, vat_included=True, expected_id=None, actor='operator',
                  service_issuer=None, service_total=None, service_currency=None, historical_import=False,
-                 gross_total=None, gross_currency=None):
+                 gross_total=None, gross_currency=None, duplicate_approval=None):
     if not filename or Path(filename).suffix.lower() not in ALLOWED_EXTENSIONS:
         raise archive.InvoiceArchiveError('invoice_file_type_unsupported', 422)
     if not content or len(content) > archive.MAX_FILE:
@@ -136,7 +136,7 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
     if service_issuer is not None:
         return await invoice_extra_upload.save_service_invoice(db, filename=filename, content=content,
             issuer=service_issuer, invoice_number=invoice_number, invoice_date=invoice_date, due_date=due_date,
-            total=service_total, currency=service_currency, actor=actor)
+            total=service_total, currency=service_currency, actor=actor, duplicate_approval=duplicate_approval)
     automatic = not supplier_code
     if suffix == '.isdoc':
         if automatic or supplier_code == 'lasting':
@@ -196,20 +196,56 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
             raise archive.InvoiceArchiveError('invoice_source_metadata_conflict', 422)
         if value is not None:
             metadata[key] = value
-    metadata.setdefault('invoice_number', _number_from_filename(filename))
+    # A filename can help identify a spreadsheet, but is not a printed scan number.
+    if not (metadata.get('invoice_date') and metadata.get('total_with_vat') is not None
+            and suffix in ('.pdf', '.jpg', '.jpeg', '.png')):
+        metadata.setdefault('invoice_number', _number_from_filename(filename))
     if parsed_csv is not None and not metadata.get('invoice_number'):
         raise archive.InvoiceArchiveError('invoice_number_required_for_receiving', 422)
     await lock_supplier(db, supplier_id)
     if await archive.source_is_archived(db, supplier_id, issuer_document_key or metadata.get('invoice_number')):
         raise archive.InvoiceArchiveError('invoice_source_archived')
-    alternate = None
-    if verified_pdf and code != 'lasting' and metadata.get('document_facts') and expected_id is None:
-        from inventory_hub.services.invoice_print_versions import attach_print
-        alternate = await attach_print(db, supplier_id, code, filename, content, metadata, lines, actor=actor)
+    alternate, printed = None, None
+    evidence = {'kind': 'manual-upload'}
+    if expected_id is None:
+        from inventory_hub.services.invoice_duplicates import preflight
+        try:
+            number, printed = await preflight(db, supplier=supplier_id, issuer=issuer, metadata=metadata,
+                                              content=content, approval=duplicate_approval)
+        except ValidationError:
+            raise archive.InvoiceArchiveError('invoice_source_invalid', 422) from None
+        except archive.InvoiceArchiveError as conflict:
+            review = getattr(conflict, 'comparison', {})
+            # A proven second print is a file of the same invoice, never a new invoice.
+            if not (review.get('exact') and verified_original and len(review['existing']) == 1
+                    and review['existing'][0]['number'] == metadata.get('invoice_number')
+                    and review['existing'][0]['original']):
+                raise
+            if verified_pdf and code != 'lasting' and metadata.get('document_facts'):
+                from inventory_hub.services.invoice_print_versions import attach_print
+                try:
+                    alternate = await attach_print(db, supplier_id, code, filename, content, metadata, lines, actor=actor)
+                except archive.InvoiceArchiveError as error:
+                    if error.code == 'invoice_source_changed':
+                        raise conflict from None
+                    raise
+            if not alternate and code != 'lasting':
+                raise
+            # Lasting's PDF and ISDOC pass the archive's full cross-format fingerprint check.
+        else:
+            if printed:
+                metadata['invoice_number'] = number
+                evidence['printed_number'] = printed
+                issuer_document_key = None
+    else:
+        printed = await db.scalar(text("SELECT source_data->>'printed_number' FROM uploaded_invoices WHERE id=:id"),
+                                  {'id': expected_id})
+        if printed:
+            raise archive.InvoiceArchiveError('invoice_reparse_conflict')
     result = alternate or await archive.ingest_invoice(db, direction='purchase', source_kind='upload',
         source_key=issuer_document_key or 'sha256:' + hashlib.sha256(content).hexdigest(), supplier_id=supplier_id, issuer_name=issuer,
         metadata=metadata, lines=lines, files=[{'filename': filename, 'content': content}],
-        source_data={'kind': 'manual-upload'}, actor=actor, expected_id=expected_id,
+        source_data=evidence, actor=actor, expected_id=expected_id,
         complete_unparsed_pdf=verified_pdf and code in invoice_pdf.COMPLETABLE_PDFS,
         assume_unpaid=not historical_import and expected_id is None)
     if not result['replayed']:
@@ -228,6 +264,8 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         issues.append(metadata['parse_error'])
     elif not lines:
         issues.append('invoice_parser_unavailable')
+    elif printed:
+        issues.append('invoice_number_review')
     elif (not alternate and not identity_review and metadata.get('document_type') != 'credit_note'
           and (code != 'vertone' or any(line.ean for line in lines))):
         try:

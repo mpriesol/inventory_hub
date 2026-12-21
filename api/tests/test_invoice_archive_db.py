@@ -305,6 +305,15 @@ class InvoiceArchiveDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual(await self.scalar("SELECT count(*) FROM uploaded_invoice_lines"), 1)
         await self.assert_no_inventory_effects()
 
+    async def test_supplier_index_cannot_duplicate_a_case_variant(self):
+        await self.ingest(self.source())
+        changed = self.source(source_key='second-entry')
+        changed['metadata']['invoice_number'] = 'sup/2026/001'
+        changed['files'][0]['content'] += b'other edition'
+        with self.assertRaisesRegex(archive.InvoiceArchiveError, 'invoice_archive_existing_ambiguous'):
+            await self.ingest(changed)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM uploaded_invoices"), 1)
+
     async def test_source_keys_are_scoped_to_supplier_or_shop(self):
         first = await self.ingest(self.source())
         second = await self.ingest(self.source(supplier_id=self.other_supplier_id))
@@ -664,6 +673,77 @@ class InvoiceUploadDatabaseTests(InvoiceDatabaseCase):
             return await self.client.post(f'/suppliers/{supplier}/upload-invoice', files=files, params=fields)
         data = {'supplier_code': supplier, **fields} if supplier is not None else fields
         return await self.client.post('/invoices/upload', files=files, data=data)
+
+    async def test_duplicate_decision_bound_to_facts_and_contents(self):
+        fields = dict(filename='scan.png', invoice_number='FA-123', invoice_date='2026-03-01',
+                      due_date='2026-03-31', gross_currency='EUR', gross_total='30.40')
+        before = await self.upload(content=b'first', **fields)
+        self.assertEqual(before.status_code, 200, before.text)
+        fields['invoice_number'] = 'fa-123'
+        blocked = await self.upload(content=b'new scan', **fields)
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        duplicate = blocked.json()['detail']['comparison']
+        self.assertTrue(duplicate['exact'])
+        self.assertNotIn('token', duplicate)
+        self.assertEqual(duplicate['existing'][0]['due'], '2026-03-31')
+        fields.update(gross_total='40.00', due_date='2026-04-04')
+        compare = await self.upload(content=b'second', **fields)
+        review = compare.json()['detail']['comparison']
+        self.assertEqual(review['proposal'], 'fa-123B')
+        self.assertEqual(review['incoming']['total'], '40.00')
+        self.assertEqual(review['existing'][0]['total'], '30.40')
+        self.assertEqual((await self.upload(content=b'third', duplicate_approval=review['token'], **fields)).status_code, 409)
+        for _ in range(2):
+            new = await self.upload(content=b'second', duplicate_approval=review['token'], **fields)
+            self.assertEqual(new.status_code, 200, new.text)
+            self.assertEqual(new.json()['invoice_number'], 'fa-123B')
+        self.assertTrue((await self.upload(content=b'other', **fields)).json()['detail']['comparison']['exact'])
+        fields.update(gross_total='60.00')
+        stale = await self.upload(content=b'third', duplicate_approval=review['token'], **fields)
+        self.assertEqual(stale.json()['detail']['comparison']['proposal'], 'fa-123C')
+        self.assertEqual(await self.scalar("SELECT count(*) FROM uploaded_invoices"), 2)
+        self.assertEqual(await self.scalar("SELECT count(*) FROM invoice_files"), 2)
+        await self.assert_no_inventory_effects()
+
+    async def test_unnumbered_scans_and_duplicate_services(self):
+        for service in (False, True):
+            with self.subTest(service=service):
+                fields = dict(filename='2026123467.png', invoice_date='2026-05-01', due_date='2026-05-30')
+                if service:
+                    fields.update(service_issuer='Fixture service', service_total='15.00', service_currency='EUR')
+                else:
+                    fields.update(gross_total='15.00', gross_currency='EUR')
+                original = await self.upload(content=b'original' + bytes([service]), **fields)
+                self.assertEqual(original.status_code, 200, original.text)
+                compare = await self.upload(content=b'scan' + bytes([service]), **fields)
+                review = compare.json()['detail']['comparison']
+                self.assertIsNone(review['incoming']['number'])
+                self.assertFalse(review['exact'])
+                self.assertIn('token', review)
+                fields.update(invoice_number='SV-2')
+                created = await self.upload(content=b'numbered' + bytes([service]), **fields)
+                self.assertEqual(created.status_code, 200, created.text)
+                fields.update(invoice_number='sv-2')
+                conflict = await self.upload(content=b'another' + bytes([service]), **fields)
+                self.assertTrue(conflict.json()['detail']['comparison']['exact'])
+        await self.assert_no_inventory_effects()
+
+    async def test_provisional_documents_do_not_post_or_count(self):
+        from inventory_hub.services import invoice_related
+        fields = dict(code='sk-profi-bike', invoice_id=None, filename='delivery.pdf', kind='delivery',
+                      content=b'%PDF-fixture', actor='operator', reference='Final-1')
+        async with self.sessions.begin() as db:
+            saved = await invoice_related.add(db, **fields)
+            self.assertTrue((await invoice_related.add(db, **fields))['replayed'])
+            self.assertEqual([r['id'] for r in await invoice_related.listing(db)], [saved['id']])
+        self.assertEqual(await self.scalar('SELECT count(*) FROM uploaded_invoices'), 0)
+        final = await self.upload(filename='final.png', content=b'invoice', invoice_number='final-1')
+        self.assertEqual(final.status_code, 200, final.text)
+        async with self.sessions.begin() as db:
+            self.assertFalse(await invoice_related.listing(db))
+            self.assertEqual((await invoice_related.listing(db, final.json()['id']))[0]['id'], saved['id'])
+        self.assertEqual(await self.scalar('SELECT count(*) FROM uploaded_invoices'), 1)
+        await self.assert_no_inventory_effects()
 
     def index_path(self, supplier='sk-profi-bike'):
         return self.data_root / 'suppliers' / supplier / 'invoices/index.latest.json'
