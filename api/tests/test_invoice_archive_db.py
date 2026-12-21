@@ -752,6 +752,35 @@ class InvoiceUploadDatabaseTests(InvoiceDatabaseCase):
         await self.assert_original(registered['id'], fields['content'])
         await self.assert_no_inventory_effects()
 
+    async def test_first_scan_sets_unpaid_once_only_for_nonhistorical_registration_without_payment(self):
+        for number, historical in (('SCAN-1', False), ('SCAN-2', True)):
+            with self.subTest(historical=historical):
+                async with self.sessions.begin() as db:
+                    registered = await archive.ingest_invoice(db, direction='purchase', supplier_id=self.supplier_id,
+                        source_kind='upload', source_key=f'register:{number.lower()}', actor='operator',
+                        metadata={'invoice_number': number, 'invoice_date': '2026-03-01', 'currency': 'EUR',
+                                  'total_with_vat': '18.45'}, source_data={'register_only': True})
+                identifier = registered['id']
+                before = (await self.client.get(f'/invoices/{identifier}')).json()['finance']
+                self.assertEqual(before['status'], 'unknown')
+                content = f'Synthetic scan {number}'.encode()
+                fields = dict(filename='scan.png', content=content, invoice_number=number,
+                              invoice_date='2026-03-01', gross_total='18.45', gross_currency='EUR')
+                for attempt in range(2):
+                    # The second upload is always ordinary, even after a historical import.
+                    options = {'historical_import': 'true'} if historical and attempt == 0 else {}
+                    reply = await self.upload(**fields, **options)
+                    self.assertEqual(reply.status_code, 200, reply.text)
+                    self.assertEqual(reply.json()['id'], identifier)
+                    state = (await self.client.get(f'/invoices/{identifier}')).json()['finance']
+                    self.assertEqual((state['status'], state['paid_amount'], state['outstanding_amount']),
+                                     ('unknown', None, None) if historical else ('unpaid', '0.00', '18.45'))
+                    self.assertEqual(state['payment_revision'], before['payment_revision'] + (0 if historical else 1))
+                    self.assertEqual(state['payments'], [])
+                await self.assert_original(identifier, content)
+        self.assertEqual(await self.scalar('SELECT count(*) FROM uploaded_invoices'), 2)
+        await self.assert_no_inventory_effects()
+
     async def test_historical_upload_preserves_unknown_settlement_and_explicit_payments_on_replay(self):
         response = await self.upload(historical_import='true')
         self.assertEqual(response.status_code, 200, response.text)

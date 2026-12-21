@@ -59,6 +59,25 @@ class InvoiceCalendarDatabaseTests(InvoiceDatabaseCase):
         self.assertEqual(result["items"][-1]["due_date"], "2024-02-29")
         await self.assert_no_inventory_effects()
 
+    async def test_plan_carries_unverified_purchase_once_per_period_and_keeps_real_balance_separate(self):
+        await self.invoice(total_with_vat="100")
+        unknown = await self.invoice(total_with_vat="100", source_paid_amount=None)
+        await self.invoice(total_with_vat="100", source_paid_amount="30")
+        await self.invoice(total_with_vat="100", document_type="credit_note")
+        await self.invoice(source_payment_status="paid", source_paid_amount=None)
+        await self.invoice(due_date=None, source_paid_amount=None)
+        result = await self.read()
+        item = next(row for row in result["items"] if row["id"] == unknown)
+        self.assertTrue(item["estimated"])
+        self.assertEqual((item["outstanding_amount"], item["planned_outstanding_amount"]), (None, "100.00"))
+        week = next(row for row in result["weeks"] if unknown in row["invoice_ids"])
+        for totals in (result["days"]["2024-02-29"], week["totals"], result["months"][0]["totals"], result["totals"]):
+            group, = totals
+            self.assertEqual((group["outstanding_amount"], group["estimated_amount"], group["estimated_count"],
+                              group["unknown_count"]), ("270.00", "100.00", 1, 1))
+        self.assertEqual((await self.read(payment_status="unpaid"))["totals"][0]["outstanding_amount"], "100.00")
+        await self.assert_no_inventory_effects()
+
     async def test_due_date_edits_between_reads_do_not_crash_or_leak_outside_the_selected_period(self):
         removed = await self.invoice()
         moved = await self.invoice()

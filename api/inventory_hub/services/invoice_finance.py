@@ -125,6 +125,13 @@ def gross_amount(row):
     return -abs(amount) if amount is not None and row.get("document_type") == "credit_note" else amount
 
 
+def no_payment_indication(row):
+    """Dates or a paid/partial flag without an amount still need reconciliation."""
+    return (row.get("source_payment_status") in (None, "", "unknown")
+            and row.get("payment_status") in (None, "unpaid")
+            and not any(row.get(key) for key in ("paid_at", "source_paid_at", "source_paid_date")))
+
+
 def source_paid_amount(row):
     if row.get("source_paid_amount") is not None:
         amount = Decimal(row["source_paid_amount"])
@@ -134,7 +141,7 @@ def source_paid_amount(row):
     # column's default 'unpaid' alone is not evidence about a historical file.
     elif row.get("source_payment_status") == "unpaid":
         amount = Decimal(0)
-    elif row.get("payment_assumed_unpaid") and not row.get("source_payment_status"):
+    elif row.get("payment_assumed_unpaid") and no_payment_indication(row):
         amount = Decimal(0)
     else:
         return None
@@ -176,11 +183,19 @@ def snapshot(row, payments=(), *, today=None):
         status = "paid" if settled == gross else "unpaid" if settled == 0 else "partial"
     due = row.get("due_date")
     overdue = bool(due and due < today and outstanding is not None and outstanding != 0 and status != "unknown")
+    # Forecast only. Never feed an estimate into opening balances or payment eligibility.
+    planned = outstanding if status != "unknown" else None
+    if (status == "unknown" and not issues and gross is not None and gross >= 0
+            and row.get("direction") == "purchase" and row.get("document_type") == "invoice"
+            and (settled is not None or no_payment_indication(row))):
+        planned = gross - (settled if settled is not None else Decimal(0))
+    estimated = status == "unknown" and planned is not None and planned > 0
     reversed_by = {item["reverses_payment_id"]: item["id"] for item in payments if item.get("reverses_payment_id")}
     return {
         "payment_revision": row.get("payment_revision", 0), "currency": currency, "needs_review": needs_review,
         "gross_amount": money(gross), "paid_amount": money(settled),
         "outstanding_amount": money(outstanding), "status": status, "is_overdue": overdue,
+        "planned_outstanding_amount": money(planned), "estimated": estimated,
         "opening_required": not payments and not row.get("ledger_count", 0) and settled is None,
         "issues": issues,
         "payments": [{"id": item["id"], "kind": item["kind"], "amount": money(item["amount"]),
@@ -391,7 +406,8 @@ def sorted_invoice_ids(rows, finances, *, sort_by, descending=False):
     field = {"total_amount": "gross_amount", "outstanding_amount": "outstanding_amount",
              "payment_status": "status"}[sort_by]
     def value(row):
-        found = finances[row["id"]][field]
+        state = finances[row["id"]]
+        found = state["planned_outstanding_amount"] if field == "outstanding_amount" and state.get("estimated") else state[field]
         if field == "status":
             return {"unpaid": 0, "partial": 1, "paid": 2}.get(found)
         return Decimal(found) if found is not None else None
@@ -406,6 +422,7 @@ async def financial_rows(db, *, conditions="1=1", params=None):
     result = await db.execute(text(f"""SELECT ui.id,ui.supplier_id,ui.shop_id,ui.direction,ui.document_type,
         ui.invoice_date,ui.due_date,ui.currency,ui.total_amount,ui.total_with_vat,ui.vat_rate,ui.vat_included,
         ui.source_paid_amount,ui.source_payment_status,ui.paid_amount,ui.payment_revision,
+        ui.payment_status,ui.paid_at,ui.source_paid_at,ui.source_paid_date,
         ui.payment_assumed_unpaid,ui.payment_needs_review,
         s.code AS supplier_code,COALESCE(ui.issuer_name,s.name) AS supplier_name,
         sh.code AS shop_code,sh.name AS shop_name,ledger.ledger_count,ledger.ledger_paid_amount,ledger.ledger_currency
@@ -418,9 +435,39 @@ async def financial_rows(db, *, conditions="1=1", params=None):
     return [dict(row) for row in result.mappings().all()]
 
 
+def _add_aging(groups, currency, due, amount, today):
+    days = (today - due).days if due else None
+    bucket = "unknown_due" if days is None else "not_due" if days <= 0 else "1_30" if days <= 30 else "31_60" if days <= 60 else "61_90" if days <= 90 else "over_90"
+    aging = groups.setdefault((bucket, currency), {"bucket": bucket, "currency": currency,
+        "outstanding_amount": Decimal(0), "invoice_count": 0})
+    aging["outstanding_amount"] += amount
+    aging["invoice_count"] += 1
+
+
+def _add_purchase_plan(group, aging, finance, due, today):
+    plan = group.setdefault("plan", {"outstanding_amount": Decimal(0), "overdue_amount": Decimal(0),
+        "unpaid_count": 0, "overdue_count": 0, "estimated_count": 0, "estimated_amount": Decimal(0),
+        "excluded_count": 0})
+    if finance["planned_outstanding_amount"] is None:
+        plan["excluded_count"] += 1
+        return
+    amount = Decimal(finance["planned_outstanding_amount"])
+    if amount <= 0:  # A credit reduces cash due only once an offset is actually recorded.
+        return
+    plan["outstanding_amount"] += amount
+    plan["unpaid_count"] += 1
+    if finance["estimated"]:
+        plan["estimated_count"] += 1
+        plan["estimated_amount"] += amount
+    if due and due < today:
+        plan["overdue_count"] += 1
+        plan["overdue_amount"] += amount
+    _add_aging(aging, finance["currency"], due, amount, today)
+
+
 def summarize(rows, *, today=None):
     today = today or date.today()
-    by_currency, by_month, by_age = {}, {}, {}
+    by_currency, by_month, by_age, plan_age = {}, {}, {}, {}
     for row in rows:
         finance = snapshot(row, today=today)
         currency = finance["currency"]
@@ -429,6 +476,8 @@ def summarize(rows, *, today=None):
             "unpaid_count": 0, "overdue_count": 0, "unknown_amount_count": 0,
             "unknown_outstanding_count": 0, "unknown_overdue_count": 0})
         group["invoice_count"] += 1
+        if row.get("direction") == "purchase":
+            _add_purchase_plan(group, plan_age, finance, row.get("due_date"), today)
         gross, outstanding = finance["gross_amount"], finance["outstanding_amount"]
         if gross is None:
             group["unknown_amount_count"] += 1
@@ -445,12 +494,7 @@ def summarize(rows, *, today=None):
                 group["overdue_count"] += 1
                 group["overdue_amount"] += Decimal(outstanding)
             if Decimal(outstanding) != 0:
-                days = (today - row["due_date"]).days if row.get("due_date") else None
-                bucket = "unknown_due" if days is None else "not_due" if days <= 0 else "1_30" if days <= 30 else "31_60" if days <= 60 else "61_90" if days <= 90 else "over_90"
-                aging = by_age.setdefault((bucket, currency), {"bucket": bucket, "currency": currency,
-                    "outstanding_amount": Decimal(0), "invoice_count": 0})
-                aging["outstanding_amount"] += Decimal(outstanding)
-                aging["invoice_count"] += 1
+                _add_aging(by_age, currency, row.get("due_date"), Decimal(outstanding), today)
         if row.get("invoice_date"):
             key = (row["invoice_date"].strftime("%Y-%m"), currency)
             month = by_month.setdefault(key, {"month": key[0], "currency": currency, "invoice_count": 0,
@@ -463,6 +507,10 @@ def summarize(rows, *, today=None):
     groups = []
     for currency in sorted(by_currency, key=lambda value: value or ""):
         group = by_currency[currency]
+        if plan := group.get("plan"):
+            empty = plan["excluded_count"] == group["invoice_count"]
+            for key in ("outstanding_amount", "overdue_amount", "estimated_amount"):
+                plan[key] = None if empty else money(plan[key])
         group["total_amount"] = None if group["unknown_amount_count"] else money(group["total_amount"])
         group["outstanding_amount"] = None if group["unknown_outstanding_count"] else money(group["outstanding_amount"])
         group["unpaid_amount"] = group["outstanding_amount"]
@@ -470,7 +518,7 @@ def summarize(rows, *, today=None):
         groups.append(group)
     for month in by_month.values():
         month["total_amount"] = None if month["unknown_amount_count"] else money(month["total_amount"])
-    for aging in by_age.values():
+    for aging in (*by_age.values(), *plan_age.values()):
         aging["outstanding_amount"] = money(aging["outstanding_amount"])
     single = groups[0] if len(groups) == 1 and groups[0]["currency"] else None
     return {"total_invoices": len(rows), "filtered_count": len(rows),
@@ -484,6 +532,7 @@ def summarize(rows, *, today=None):
         "overdue_amount": single["overdue_amount"] if single else None,
         "totals_by_currency": groups,
         "monthly": sorted(by_month.values(), key=lambda item: (item["month"], item["currency"] or "")),
+        "planned_aging": sorted(plan_age.values(), key=lambda item: (item["bucket"], item["currency"] or "")),
         "aging": sorted(by_age.values(), key=lambda item: (item["bucket"], item["currency"] or ""))}
 
 async def offset_candidates(db, invoice_id, *, include_unverified=False):

@@ -17,6 +17,7 @@ export interface InvoicePayment {
 }
 export interface InvoiceFinance {
   needs_review?: boolean;
+  planned_outstanding_amount?: string | null; estimated?: boolean;
   payment_revision: number; currency: string | null; gross_amount: string | null;
   paid_amount: string | null; outstanding_amount: string | null; status: InvoicePaymentStatus;
   is_overdue: boolean; opening_required: boolean; payments: InvoicePayment[];
@@ -87,11 +88,16 @@ export interface InvoiceArchivePage {
   items: ArchivedInvoice[]; total: number; page: number; page_size: number; total_pages: number;
 }
 export interface InvoiceCurrencyTotals {
+  plan?: {
+    outstanding_amount: string | null; overdue_amount: string | null; estimated_amount: string | null;
+    unpaid_count: number; overdue_count: number; estimated_count: number; excluded_count: number;
+  };
   currency: string | null; invoice_count: number; total_amount: string | null;
   outstanding_amount: string | null; unpaid_amount: string | null; overdue_amount: string | null;
   unpaid_count: number; overdue_count: number; unknown_amount_count: number; unknown_outstanding_count?: number;
 }
 export interface InvoiceArchiveStats {
+  planned_aging?: InvoiceArchiveStats['aging'];
   direction: InvoiceDirection; total_invoices: number; unpaid_count: number; overdue_count: number;
   totals_by_currency: InvoiceCurrencyTotals[];
   monthly: { month: string; currency: string | null; total_amount: string | null; invoice_count: number; unknown_amount_count: number }[];

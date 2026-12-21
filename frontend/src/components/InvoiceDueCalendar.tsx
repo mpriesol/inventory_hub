@@ -96,7 +96,9 @@ export function InvoiceDueCalendar({ filters, refresh = 0 }: { filters: InvoiceA
     to={`/invoices/${item.id}`} className={`calendar-invoice-link ${item.is_overdue ? 'overdue' : item.payment_status}${compact ? ' compact' : ''}`}
     title={`${item.invoice_number || item.original_filename} · ${item.supplier_name || item.shop_name || '—'} · ${fullDate(item.due_date)}`}>
     <strong>{item.invoice_number || item.original_filename}</strong>
-    {!compact && <><span>{item.supplier_name || item.shop_name || '—'}</span><span className="calendar-invoice-amount">{t('invoiceCalendar.remaining')}: {invoiceMoney(item.outstanding_amount, item.currency, language)}<small>{t('invoiceArchive.total_amount')}: {invoiceMoney(item.gross_amount, item.currency, language)}</small></span>{status(item)}</>}
+    {!compact && <><span>{item.supplier_name || item.shop_name || '—'}</span><span className="calendar-invoice-amount">
+      {t(item.estimated ? 'invoiceArchive.estimatedBalance' : 'invoiceCalendar.remaining')} {invoiceMoney(item.estimated ? item.planned_outstanding_amount : item.outstanding_amount, item.currency, language)}
+      <small>{t('invoiceArchive.total_amount')}: {invoiceMoney(item.gross_amount, item.currency, language)}</small></span>{status(item)}</>}
   </Link>;
   const monthDays = (month: Date) => Array.from({ length: 42 }, (_, index) => dayOffset(monday(monthStart(month)), index));
   const dayCell = (date: Date, month: number | null) => {
@@ -120,6 +122,9 @@ export function InvoiceDueCalendar({ filters, refresh = 0 }: { filters: InvoiceA
       return <React.Fragment key={kind}>
         <strong><span>{t(`invoiceCalendar.sumLabel.${kind}`)}</span> {amount == null ? `${t('invoiceCalendar.unknownAmount')}${value.currency ? ` · ${value.currency}` : ''}` : invoiceMoney(amount, value.currency, language)}</strong>
         {count > 0 && <small className="calendar-unknown-total">{t('invoiceCalendar.unknownTotal', { count })}</small>}
+        {kind === 'remaining' && !!value.estimated_count && <small className="calendar-unknown-total">
+          {t('invoiceCalendar.estimatedPart', { amount: invoiceMoney(value.estimated_amount, value.currency, language), count: value.estimated_count })}
+        </small>}
       </React.Fragment>;
     })}
     {!value.currency && <small>{t('invoiceArchive.unknownCurrency')}</small>}

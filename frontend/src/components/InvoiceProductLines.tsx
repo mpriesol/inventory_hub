@@ -28,7 +28,7 @@ export function InvoiceProductLines({ invoice, disabled, onPrepare, onAtomerCard
     && preview.items.every(item => selected.some(line => line.id === item.line_id && line.ean === item.sku)) ? preview : null;
   const allSelected = eligible.length > 0 && selected.length === eligible.length;
   const money = (value: string | number | null) => invoiceMoney(value, invoice.currency, i18n.language);
-  const columns = ['line', 'ean', 'code', 'description', 'quantity', 'unitPrice', 'total_amount', 'linkedProduct'];
+  const columns = ['line', 'description', 'quantity', 'unitPrice', 'total_amount', 'ean', 'code', 'linkedProduct'];
   const isAmount = (key: string) => ['quantity', 'unitPrice', 'total_amount'].includes(key);
   function toggle(id: number) {
     setPreview(null);
@@ -39,9 +39,9 @@ export function InvoiceProductLines({ invoice, disabled, onPrepare, onAtomerCard
     });
   }
 
-  if (!invoice.lines.length) return <p className="muted">{t('invoiceArchive.noLines')}</p>;
+  if (!invoice.lines.length) return <p className="muted">{t(invoice.original_filename ? 'invoiceArchive.noLines' : 'invoiceArchive.noOriginal')}</p>;
   return <>
-    {eligible.length > 0 && <div className="actions" style={{ marginBottom: '.7rem' }}>
+    {eligible.length > 0 && <div className="actions">
       <label className="check"><input type="checkbox" checked={allSelected}
         ref={node => { if (node) node.indeterminate = selected.length > 0 && !allSelected; }}
         disabled={disabled} data-testid="invoice-select-products" onChange={() => { setPreview(null); setSelection(new Set(allSelected ? [] : eligible.map(line => line.id))); }} />
@@ -62,17 +62,18 @@ export function InvoiceProductLines({ invoice, disabled, onPrepare, onAtomerCard
       }}>{t('invoiceArchive.saveAtomer', { count: reviewed.items.length })}</button>
     </section>}
     <div className="table-scroll"><table><thead><tr>
-      {eligible.length > 0 && <th scope="col">{t('receiving.products.select')}</th>}
+      {eligible.length > 0 && <th scope="col" aria-label={t('receiving.products.select')} title={t('receiving.products.select')}>✓</th>}
       {columns.map(key => <th scope="col" key={key} className={isAmount(key) ? 'amount' : ''}>{t(`invoiceArchive.${key}`)}</th>)}
     </tr></thead><tbody>{invoice.lines.map(line => <tr key={line.id}>
       {eligible.length > 0 && <td>{line.can_prepare && !line.draft_id && <input type="checkbox"
         aria-label={t('receiving.products.selectLine', { name: line.product_name || line.supplier_sku || line.line_number })}
         data-testid={`invoice-select-product-${line.id}`} disabled={disabled} checked={selection.has(line.id)} onChange={() => toggle(line.id)} />}</td>}
-      <td>{line.line_number}</td><td>{line.b2b_ean ? <>{line.b2b_ean} <small>B2B</small></> : line.display_ean || line.ean || '—'}</td><td>{line.supplier_sku || '—'}</td>
-      <td title={line.product_name || undefined}>{line.matched_product_id ? <StockCardLink productId={line.matched_product_id} sku={line.product_sku}>{line.short_product_name || line.product_name || line.product_sku}</StockCardLink> : line.short_product_name || line.product_name || '—'}</td>
+      <td>{line.line_number}</td>
+      <td className="invoice-product-name" title={line.product_name || undefined}>{line.matched_product_id ? <StockCardLink productId={line.matched_product_id} sku={line.product_sku}>{line.short_product_name || line.product_name || line.product_sku}</StockCardLink> : line.short_product_name || line.product_name || '—'}</td>
       <td className="amount">{line.quantity ?? '—'} {line.unit || '—'}</td>
       <td className="amount">{money(invoice.vat_included ? line.unit_price_with_vat ?? line.unit_price : line.unit_price)}</td>
       <td className="amount">{money(invoice.vat_included ? line.total_price_with_vat ?? line.total_price : line.total_price)}</td>
+      <td>{line.b2b_ean ? <>{line.b2b_ean} <small>B2B</small></> : line.display_ean || line.ean || '—'}</td><td>{line.supplier_sku || '—'}</td>
       <td>{line.matched_product_id
         ? <StockCardLink productId={line.matched_product_id} sku={line.product_sku}>{line.product_sku || line.product_name}</StockCardLink>
         : line.card_status ? <span title={line.card_status === 'ambiguous' ? t('receiving.products.ambiguousHelp') : undefined}>
@@ -84,6 +85,5 @@ export function InvoiceProductLines({ invoice, disabled, onPrepare, onAtomerCard
             {t(line.card_status === 'basic_card' ? 'receiving.products.completeCard' : 'receiving.products.createCard')}</button></span>}
       </td>
     </tr>)}</tbody></table></div>
-    <p className="muted small">{t(invoice.vat_included ? 'invoiceArchive.pricesGross' : 'invoiceArchive.pricesNet')}</p>
   </>;
 }

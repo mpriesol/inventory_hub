@@ -51,7 +51,17 @@ Ani odpoveď HTTP 200 sama nepotvrdzuje správny výsledok. Klient kontroluje ID
 
 ## Nové nahratia, kontrola a hromadná úhrada
 
-Ručne nahratý dodávateľský doklad bez údaja o platbe má predvolene neuhradený celý známy zostatok. Staršie doklady si ponechajú svoju evidenciu. Vo Faktúrach je stav **Potrebné overenie** aj ako ručná voľba v detaile. Do kalendára započíta celkovú sumu dokladu, zostatok však označí ako neoverený. Zápis overenej úhrady stav prepočíta.
+Bežné nahratie dodávateľskej faktúry bez údajov o úhrade predvolí **Neuhradené**. Platí to aj pri prvom priradení originálu k zhodnej hlavičke bez údajov o úhrade. Pri nahrávaní starých dokladov označte **Historické doklady dodávateľa**. Chýbajúca úhrada zostane na overenie. Opakované nahratie toho istého originálu voľbu nemení.
+
+Pri pridávaní samotných hlavičiek zo zoznamu sa posudzuje každý riadok osobitne. Faktúra bez údajov o úhrade dostane stav **Neuhradené**, ak je v deň pridania v Bratislave už vystavená a ešte neprekročila splatnosť. Vrátane oboch hraničných dní. Pri chýbajúcej splatnosti alebo mimo tohto obdobia ostáva úhrada na overenie. Doložená čiastočná alebo úplná úhrada má prednosť. Staršie záznamy sa hromadne nemenia.
+
+### Plán úhrad dodávateľom
+
+Prehľad a kalendár rátajú kladné zostatky v každej mene samostatne. Pri faktúre so známou sumou s DPH a menou bez dokladu o úhrade plán počíta s celou sumou. Stav **Potrebné overenie** ostáva viditeľný a suma je označená ako odhad. Ak je na ručnú kontrolu označená faktúra na 100 EUR s evidovanou úhradou 30 EUR, odhad je 70 EUR. Pred zaplatením overte skutočný zostatok. Plán nevytvára úhrady, nemení účtovný export ani neoprávňuje hromadnú úhradu neoverenej položky.
+
+Pri nezistenej sume alebo mene, rozpore v úhradách či údaji o zaplatení bez sumy sa odhad nepoužije. Prehľad uvedie počet nezapočítaných dokladov. Ak chýbajú všetky zostatky, zobrazí pomlčku. Bez splatnosti sa faktúra započíta len do prehľadu. Dobropis zníži platbu za konkrétnu faktúru až po zápočte. Filtre stavu úhrady a oneskorenia zachovávajú evidovaný stav.
+
+API oddeľuje plán položky (`planned_outstanding_amount`, `estimated`) od potvrdeného `outstanding_amount`. Prehľad pridáva k nákupom `totals_by_currency[].plan` a `planned_aging`. Kalendár zahŕňa odhady v súčtoch za deň, týždeň, mesiac a vybrané obdobie. Ich výšku a počet uvádza v `estimated_amount` a `estimated_count`. Sumy bez možnosti odhadu počíta osobitne v `unknown_count`.
 
 Spôsob úhrady sa ukladá ku konkrétnemu záznamu v histórii. Podporuje Hotovosť, Karta SLSP, Karta TB, Prevod SLSP a Prevod TB. Pri označených dokladoch operátor potvrdí jeden dátum a prípadne spôsob úhrady. Každá platba má vlastný neuhradený zostatok a menu. Uhradené, neoverené, archivované doklady a dobropisy sú v prehľade preskočených položiek. Dávka je transakčná a opakovanie pôvodnej požiadavky obnoví jej výsledok.
 

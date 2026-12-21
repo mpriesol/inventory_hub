@@ -1,6 +1,6 @@
 """Settlement ledger replay, concurrent edits and signed documents in PostgreSQL."""
 import asyncio
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal as D
 from pathlib import Path
 import unittest
@@ -119,6 +119,39 @@ class InvoiceFinanceDatabaseTests(InvoiceDatabaseCase):
             self.assertEqual((promoted["id"],promoted["lines_count"],promoted["files_count"]), (iid,1,1))
             self.assertEqual(await db.scalar(text("SELECT original_filename FROM uploaded_invoices WHERE id=:id"),{"id":iid}),"fixture.pdf")
         self.assertEqual((await self.current(iid))["outstanding_amount"],"70.00")
+        await self.assert_no_inventory_effects()
+
+    async def test_checklist_assumes_unpaid_only_for_current_invoices_without_payment(self):
+        # Already 2 January in Bratislava. Both ends of the date range are inclusive.
+        instant = datetime(2026, 1, 1, 23, 30, tzinfo=timezone.utc)
+        rows = invoice_completeness.parse("table.csv", (
+            "Number;Issue date;Due date;Amount;Currency;Paid\n"
+            "NEW;2026-01-02;2026-01-16;100.00;EUR;\n"
+            "DUE;2025-12-20;2026-01-02;100.00;EUR;\n"
+            "OLD;2025-12-20;2026-01-01;100.00;EUR;\n"
+            "FUTURE;2026-01-03;2026-01-17;100.00;EUR;\n"
+            "PARTIAL;2026-01-01;2026-01-15;100.00;EUR;20.00"
+        ).encode(), "archive-fixture")
+        request = invoice_completeness.ChecklistRequest(date_from=date(2025, 12, 1), date_to=date(2026, 1, 31),
+                                                       supplier_code="archive-fixture", rows=rows["rows"])
+        with patch.object(invoice_completeness, "datetime", wraps=datetime) as clock:
+            clock.now.side_effect = lambda tz: instant.astimezone(tz)
+            async with self.sessions.begin() as db:
+                report = await invoice_completeness.register_missing(db, request, "fixture")
+                replay = await invoice_completeness.register_missing(db, request, "fixture")
+        ids = {row["number"]: row["invoice_id"] for row in report["created"]}
+        self.assertEqual(ids.keys(), {"NEW", "DUE", "OLD", "FUTURE", "PARTIAL"})
+        self.assertEqual(replay["created"], [])
+        self.assertEqual({row["number"]: row["invoice_id"] for row in replay["found"]}, ids)
+        for number, expected in {
+            "NEW": ("unpaid", "0.00", "100.00"), "DUE": ("unpaid", "0.00", "100.00"),
+            "OLD": ("unknown", None, None), "FUTURE": ("unknown", None, None),
+            "PARTIAL": ("partial", "20.00", "80.00"),
+        }.items():
+            with self.subTest(number=number):
+                state = await self.current(ids[number])
+                self.assertEqual((state["status"], state["paid_amount"], state["outstanding_amount"]), expected)
+                self.assertEqual(state["payments"], [])
         await self.assert_no_inventory_effects()
 
     async def test_date_only_register_preserves_unknowns_and_adopts_original(self):
