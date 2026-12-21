@@ -9,10 +9,10 @@ from sqlalchemy import select, text
 from inventory_hub import config_io
 from inventory_hub.adapters.sk_profi_bike_invoice import skp_service_kind
 from inventory_hub.db_models import Shop
-from inventory_hub.services import supplier_shop_coverage as shops
+from inventory_hub.services import atomer_source_state, supplier_shop_coverage as shops
 from inventory_hub.services.atomer_card_evidence import Evidence, complete_export
 from inventory_hub.services.identifiers import ProductIdentifierService
-from inventory_hub.services.product_identity import verified_barcodes
+from inventory_hub.services.product_identity import possible_base_code, verified_barcodes
 from inventory_hub.services.product_links import folded
 from inventory_hub.services.sku_policy import brand_key
 from inventory_hub.services.supplier_readiness import Breakdown, connections
@@ -55,6 +55,7 @@ class Leaf:
 def _physical(snapshot, shop, registry, proof):
     if not snapshot:
         return
+    refs = atomer_source_state._admin_refs(proof.admin) if shop == 'xtrek' and proof else {}
     for identity, manufacturer, labels, conflict, name in snapshot[2]:
         sku, parent = identity.code, identity.parent_code or ''
         brand = registry.brand(manufacturer)
@@ -76,10 +77,13 @@ def _physical(snapshot, shop, registry, proof):
             if valid:
                 row = proof.admin[sku]
                 native = row['internal_id']
-                valid = (row['name'] == name and (row['parent'] or '') == parent
-                         and registry.brand(row['brand']) == brand
-                         and (not parent or (proof.unique(parent) and not proof.admin[parent]['parent']
-                              and registry.brand(proof.admin[parent]['brand']) == brand)))
+                parent = refs.get(parent, parent)
+                raw = row['parent'] or ''
+                owner = proof.admin.get(parent, {})
+                valid = (parent is not None and row['name'] == name and refs.get(raw, raw) == parent
+                         and registry.brand(row['brand'] or owner.get('brand')) == brand
+                         and (not parent or (proof.unique(parent) and not owner['parent']
+                              and registry.brand(owner['brand']) == brand)))
         yield Leaf(shop, sku, name, ean, brand, next(iter(owners), '') or '', str(native or ''), parent,
                    bool(valid and native and brand and len(brand) <= 100 and goods(name)
                         and 0 < len(sku) <= 100 and sku.strip() == sku and sku.isprintable()
@@ -87,27 +91,29 @@ def _physical(snapshot, shop, registry, proof):
 
 
 async def shop_evidence(db, registry):
-    shop_id = await db.scalar(select(Shop.id).where(Shop.code == 'biketrek'))
+    stores = dict((await db.execute(select(Shop.code, Shop.id).where(Shop.code.in_(('xtrek','biketrek'))))).all())
+    shop_id = stores.get('biketrek')
     bike = await asyncio.to_thread(shops._biketrek, shop_id, strict=True) if shop_id else None
+    new = await asyncio.to_thread(shops._xtrek_upgates, stores.get('xtrek'), strict=True)
     source = await complete_export(db)
     proof = await asyncio.to_thread(Evidence, source.content) if source else None
     trek = await shops._xtrek(db)
     by_key, by_sku, unmarked = defaultdict(list), defaultdict(set), defaultdict(list)
     # A previous shop association, even a retired one, is evidence against a new owner.
     claimed = set()
-    if shop_id:
-        for parent, native in await db.execute(text("""
-                SELECT external_product_id, external_variant_id FROM shop_products WHERE shop_id=:sid
-        """), {'sid':shop_id}):
-            if native or parent:
-                claimed.add((bool(native), str(native or parent)))
-    for shop, snapshot in (('xtrek', trek), ('biketrek', bike)):
+    for sid, parent, native in await db.execute(text("""
+            SELECT shop_id, external_product_id, external_variant_id FROM shop_products
+    """)):
+        if native or parent:
+            claimed.add((sid, bool(native), str(native or parent)))
+    for shop, snapshot, sid in (('xtrek', trek, None), ('xtrek_upgates', new, stores.get('xtrek')),
+                                ('biketrek', bike, shop_id)):
         for row in _physical(snapshot, shop, registry, proof):
             key = gtin(row.ean)
             by_sku[row.sku.casefold()].add(key)
             if row.parent:
                 by_sku[row.parent.casefold()].add(None)
-            if shop == 'biketrek' and (bool(row.parent), row.native) in claimed:
+            if sid and (sid, bool(row.parent), row.native) in claimed:
                 by_sku[row.sku.casefold()].add('claimed')
             if key:
                 by_key[key].append(row)
@@ -189,6 +195,7 @@ class Index:
             SELECT lower(external_code) FROM shop_products WHERE external_code IS NOT NULL
             UNION SELECT source_code_fold FROM product_sku_identities
         """)))
+        self.bases = {base for value in self.taken | self.by_sku.keys() if (base := possible_base_code(value))}
         self.occupied = set()
         self.linked = set()
         for pid, sid, oid, active in await db.execute(text("""
@@ -205,9 +212,14 @@ class Index:
                 or len({x.supplier for x in leaves if x.supplier}) > 1
                 or self.by_sku[leaves[0].sku.casefold()] != {key}):
             return None
-        return max(leaves, key=lambda x: bool(x.supplier))
+        return max(leaves, key=lambda x: (bool(x.supplier), x.shop != 'xtrek'))
 
     def free(self, key, sku, name, brand):
+        # A shop may have added its prefix to a SKU already used by the
+        # other shop. This is a reason to hold the proposal, never a match.
+        base = possible_base_code(sku)
+        if sku.casefold() in self.bases or base and (base in self.taken or base in self.by_sku):
+            return False
         return (not self.owners.get(key) and sku.casefold() not in self.taken
                 and (brand, normalized(name, brand)) not in self.names
                 and self.by_sku.get(sku.casefold(), {key}) == {key})

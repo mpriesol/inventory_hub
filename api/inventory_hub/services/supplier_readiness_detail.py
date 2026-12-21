@@ -153,14 +153,55 @@ class Breakdown:
                 self.labels[code].add(label)
                 self.documents[code, label].add(document)
 
-    async def preview_feed(self, db, code, coverage):
+    async def preview_catalogs(self, db, catalogs):
+        """Only hydrate possible owners and blocked rows, never all catalogue descriptions."""
+        from inventory_hub.services.product_identity import barcode_keys
+
+        ids = {oid for key, items in self.gaps.items() if key[2] in ("feed", "b2b") for oid in items}
+        if not ids:
+            return
+        # Mirror the three paths in catalog_hub_identity.attach. The prefilter
+        # can exclude only rows without any identifier or supply owner.
+        existing = set()
+        for value in await db.scalars(text(
+                "SELECT value FROM product_identifiers WHERE identifier_type IN ('ean','upc')")):
+            existing.update(barcode_keys((value,)))
+        possible = set()
+        query = text("""
+            SELECT o.id, o.ean, o.attributes->'catalog'->'eans' AS eans,
+                   o.attributes->'catalog'->'import_blockers' AS blockers,
+                   o.is_active AND NOT o.is_discontinued AND o.attributes ? 'catalog' AS current_row,
+                   a.supplier_id IS NOT NULL OR l.supplier_product_id IS NOT NULL AS claimed
+              FROM supplier_products o
+              LEFT JOIN (SELECT DISTINCT supplier_id,value FROM product_identifiers
+                         WHERE identifier_type='supplier_sku') a
+                ON a.supplier_id=o.supplier_id AND a.value=btrim(o.supplier_sku)
+              LEFT JOIN product_supply_sources l ON l.supplier_product_id=o.id
+             WHERE o.id=ANY(CAST(:ids AS bigint[]))
+        """)
+        for row in await db.execute(query, {"ids": list(ids)}):
+            ids.discard(row.id)
+            if (not row.current_row or row.claimed or row.blockers
+                    or existing.intersection(barcode_keys((row.ean, *(row.eans or ()))))):
+                possible.add(row.id)
+        possible.update(ids)
+        for code, coverage in catalogs.items():
+            for source in ("feed", "b2b"):
+                # The established review workflows consume the complete item
+                # tuples. Other catalogues retain just IDs for negative lookups.
+                scan = None if code in ("activent-365", "vertone") else possible
+                await self.preview_feed(db, code, coverage, source=source, possible=scan)
+
+    async def preview_feed(self, db, code, coverage, *, source="feed", possible=None):
         """Reuse the catalog projection. A suggestion never counts as an active supply link."""
         from inventory_hub.services import catalog, catalog_hub_identity
 
-        keys = [key for key in self.gaps if key[0] == code and key[2] == "feed"]
+        keys = [key for key in self.gaps if key[0] == code and key[2] == source]
         ids = [offer for key in keys for offer in self.gaps[key]]
         if not ids:
             return
+        if possible is not None:
+            ids = [oid for oid in ids if oid in possible]
         candidates, counts = {}, Counter()
         for start in range(0, len(ids), 500):
             rows = await db.scalars(select(SupplierProduct).join(Supplier).where(
@@ -184,6 +225,10 @@ class Breakdown:
         for key in keys:
             items = []
             for item in self.gaps[key]:
+                if possible is not None and item not in possible:
+                    summary["unresolved"] += 1
+                    items.append(item)
+                    continue
                 offer, reason = candidates.get(item, (None, "changed"))
                 if offer is None:
                     items.append(("—", "", "", reason, None))
@@ -193,8 +238,9 @@ class Breakdown:
                     items.append((offer.code, offer.name, next(iter(offer.eans), ""), reason,
                                   offer.hub_sku if reason == "candidate" else None))
                 summary[reason] += 1
-            self.gaps[key] = sorted(items, key=lambda row: (row[3] != "conflict", row[1], row[0]))
-        coverage["feed"]["preview"] = dict(summary)
+            self.gaps[key] = sorted(items, key=lambda row:
+                (2, "", row) if isinstance(row, int) else (int(row[3] != "conflict"), row[1], row[0]))
+        coverage[source]["preview"] = dict(summary)
 
     def _split(self, code, labels, coverage):
         def count(*path):
@@ -246,10 +292,12 @@ class Breakdown:
                 result[source] = dict(data, total=None if unknown and not total else total,
                                       linked=linked if total or not unknown else None,
                                       missing=None if unknown else total - linked)
-            if "preview" in coverage["feed"]:
-                result["feed"]["preview"] = dict(Counter(
-                    item[3] for item in self.gaps.get((code, label, "feed"), ())))
-                result["feed"].pop("excluded", None)
+            for source in ("feed", "b2b"):
+                if "preview" in coverage.get(source, {}):
+                    result[source]["preview"] = dict(Counter(
+                        "unresolved" if isinstance(item, int) else item[3]
+                        for item in self.gaps.get((code, label, source), ())))
+                    result[source].pop("excluded", None)
             self._split(code, [label], result)
             rows.append(dict(name=label, coverage=result, invoices=len(self.documents[code, label]) or None))
         return rows
@@ -266,15 +314,15 @@ async def gap_page(db, gaps, supplier, source, brand, offset):
         offset = max(0, offset - len(group))
         if len(page) == 50:
             break
-    if source == "feed" and page and isinstance(page[0], tuple):
-        return {"total": total, "items": [dict(code=sku, name=name, ean=ean, reason=reason, hub_sku=hub_sku)
-                                          for sku, name, ean, reason, hub_sku in page]}
     if source in ("feed", "b2b") and page:
+        ids = [item for item in page if isinstance(item, int)]
         fields = await db.execute(select(SupplierProduct.id, SupplierProduct.supplier_sku,
                                          SupplierProduct.name, SupplierProduct.ean)
                                   .join(Supplier, Supplier.id == SupplierProduct.supplier_id)
-                                  .where(Supplier.code == supplier, SupplierProduct.id.in_(page)))
-        offers = {item.id: (item.supplier_sku, item.name, item.ean, "unlinked") for item in fields}
-        page = [offers.get(key, ("—", "", "", "changed")) for key in page]
+                                  .where(Supplier.code == supplier, SupplierProduct.id.in_(ids)))
+        offers = {item.id: (item.supplier_sku, item.name, item.ean, "unresolved", None) for item in fields}
+        page = [offers.get(key, ("—", "", "", "changed", None)) if isinstance(key, int) else key for key in page]
+        return {"total": total, "items": [dict(code=sku, name=name, ean=ean, reason=reason, hub_sku=hub_sku)
+                                          for sku, name, ean, reason, hub_sku in page]}
     return {"total": total, "items": [dict(code=sku, name=name, ean=ean, reason=reason)
                                       for sku, name, ean, reason in page]}

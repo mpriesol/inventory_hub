@@ -132,6 +132,32 @@ async def _impacts(db, ids):
     return results
 
 
+async def dependencies(db, ids):
+    """Local dependency check before an operator has verified a proposed new code."""
+    impacts = await _impacts(db, ids)
+    cards = {}
+    for pid, sku in await db.execute(select(Product.id, Product.sku).where(Product.id.in_(ids))):
+        cards[pid] = dict(product_id=pid, sku=sku, impacts=impacts[pid], shops=[], aliases=[],
+                          active_offers=0)
+    for row in await db.execute(select(ShopProduct.product_id, Shop.code, ShopProduct.external_code,
+            ShopProduct.parent_code, ShopProduct.is_variant, ShopProduct.shared_stock, ShopProduct.is_listed,
+            ShopProduct.external_product_id, ShopProduct.external_variant_id).join(Shop, Shop.id == ShopProduct.shop_id)
+            .where(ShopProduct.product_id.in_(ids), ShopProduct.retired_at.is_(None)).order_by(ShopProduct.id)):
+        cards[row.product_id]["shops"].append(dict(shop=row.code, code=row.external_code, parent=row.parent_code,
+            variant=row.is_variant, shared=row.shared_stock, listed=row.is_listed,
+            native_product_id=row.external_product_id, native_variant_id=row.external_variant_id))
+    for pid, alias in await db.execute(select(ProductIdentifier.product_id, ProductIdentifier.value).where(
+            ProductIdentifier.product_id.in_(ids), ProductIdentifier.identifier_type == "internal_sku")):
+        cards[pid]["aliases"].append(alias)
+    for pid, count in await db.execute(text("""
+        SELECT product_id, count(*) FROM product_supply_sources
+        WHERE product_id=ANY(CAST(:ids AS bigint[])) AND is_active GROUP BY product_id
+    """), {"ids": ids}):
+        cards[pid]["active_offers"] = count
+    return dict(can_apply=False, checked_at=datetime.now(timezone.utc), items=[cards[i] for i in ids if i in cards],
+                missing=[i for i in ids if i not in cards], required_checks=REQUIRED_CHECKS)
+
+
 def _remote_identity(leaf):
     return {key: leaf[key] for key in ("code", "is_variant", "external_id", "parent_code", "parent_id", "eans", "attributes")}
 

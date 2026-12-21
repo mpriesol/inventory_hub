@@ -85,6 +85,18 @@ class SkuMigrationDatabaseTests(unittest.IsolatedAsyncioTestCase):
             "brand": "Topeak", "source_code": "LEAF-01", "code_kind": "manufacturer", "source_ref": "Fixture manufacturer specification",
             "leaf_confirmed": True}}], verify_remote=remote)
 
+    async def test_dependencies_without_proposing_a_new_identity_are_read_only(self):
+        async with self.sessions() as db:
+            await db.execute(text("SET TRANSACTION READ ONLY"))
+            audit = await service.dependencies(db, [self.product.id, 1000000])
+            self.assertFalse(audit["can_apply"])
+            self.assertEqual(audit["missing"], [1000000])
+            row, = audit["items"]
+            self.assertEqual((row["sku"], row["aliases"]), ("OLD-01", ["LEGACY-01"]))
+            self.assertEqual(row["shops"][0]["native_product_id"], "101")
+            self.assertEqual(row["impacts"]["counts"]["active_reservations"], 0)
+            self.assertEqual(row["active_offers"], 0)
+
     async def preview(self, **kwargs):
         async with self.sessions() as db:
             # PostgreSQL itself rejects any accidental business write, including

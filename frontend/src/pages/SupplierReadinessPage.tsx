@@ -131,6 +131,7 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
       duplicate: excluded.duplicate || 0, incomplete: excluded.incomplete || 0,
     })}</p>}
     <Preview data={coverage?.feed.preview}/>
+    {coverage?.b2b.preview && !coverage.feed.preview && <Preview data={coverage.b2b.preview}/>}
   </div>;
 }
 
@@ -345,7 +346,7 @@ function ReadinessTable({ rows, year, snapshot, revision, saved }: {
       <td data-label={columns[9][1]}>{formatNumber(coverage?.linked_cards, i18n.language)}</td>
       {sources.map(key => <td key={key} data-label={t('readiness.' + key)}>
         <Counts data={coverage?.[key]} open={() => setGap({
-          snapshot, supplier: row.code, source: key, brand: brand?.name, items: coverage[key], preview: coverage?.[key].preview,
+          snapshot, supplier: row.code, source: key, brand: brand?.name, items: coverage[key], preview: coverage?.[key]?.preview,
           title: [row.name, brand && (brand.name || t('readiness.noBrand')), t('readiness.' + key), t('readiness.missing')].filter(Boolean).join(' · ')
         })}/></td>)}
     </>;

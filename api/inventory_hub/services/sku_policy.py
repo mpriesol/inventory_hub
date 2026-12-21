@@ -298,6 +298,10 @@ async def preview_sku(db, item: SkuIdentityInput | None, *, barcodes=(), supplie
         codes = await db.scalars(select(SkuBrandReservedCode.code).where(
             SkuBrandReservedCode.brand_id == brand.id, SkuBrandReservedCode.code != brand.code))
         retired = [RemoteIdentity(0, f"{code}-{item.source_code}") for code in codes]
+        if brand.kind == "brand" and item.code_kind == "manufacturer":
+            # A legacy SKU may be the manufacturer's exact article with no
+            # prefix at all. Like a retired prefix, it can block but never prove a match.
+            retired.append(RemoteIdentity(0, item.source_code))
     index = await load_identity_index(db, 0, [identity, *retired], local=True)
     resolution = index.resolve(identity)
     # A legacy card with a formerly used prefix might have no immutable proof

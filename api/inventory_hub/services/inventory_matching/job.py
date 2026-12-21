@@ -95,6 +95,7 @@ def files_stamp():
     from pathlib import Path
     directory = Path(cache) / 'shops' / 'biketrek' / 'cache'
     files = [*root.glob('*/config.json'), directory / 'upgates_products.json',
+             Path(cache) / 'shops' / 'xtrek' / 'cache' / 'upgates_products.json',
              *(directory / 'atomer-card-catalog-v1').glob('*.sqlite3*')]
     return [(str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in sorted(files)
             if p.is_file() and not p.name.endswith('-shm')]
@@ -121,7 +122,7 @@ async def stamp(db, *, include_cards=True):
         fields += """, (SELECT max(id) FROM product_identifiers), (SELECT max(updated_at) FROM products),
                         (SELECT max(updated_at) FROM product_supply_sources)"""
     values = (await db.execute(text('SELECT '+fields))).one()
-    return digest(['existing-offer-v3', [str(x) for x in values], await asyncio.to_thread(files_stamp)])
+    return digest(['shop-evidence-v4', [str(x) for x in values], await asyncio.to_thread(files_stamp)])
 
 
 async def due(db, row):

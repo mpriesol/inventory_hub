@@ -6,6 +6,12 @@ kódy `00042` pod značkami Topeak a Shimano vytvoria `TP-00042` a `SH-00042`.
 Register výrobcu zaručuje jedinečnosť dvojpísmenovej predpony. Hub nepoužíva
 číselný rad, náhodnú príponu ani dlhší prefix pri kolízii.
 
+Pri návrhu SKU z článku výrobcu kontrolujeme aj starú kartu, ktorá môže
+mať ako SKU presne tento článok bez prefixu. Samotná zhoda zastaví
+založenie. Vlastníka musí potvrdiť nezávislý údaj, napríklad jednoznačný
+EAN bez konfliktu s ostatnými identitami. Existujúca karta si zachová SKU.
+Pred úvahou o zmene možno [skontrolovať závislosti](sku-migration.md).
+
 Jedna konkrétna predajná jednotka má jednu kartu Hubu s interným `products.id`.
 Cudzie kľúče spájajú sklad, ponuky dodávateľov, e-shopy a doklady. Existujúca
 karta si ponechá SKU. Aj produkt, ktorý už existuje v e-shope a až teraz sa

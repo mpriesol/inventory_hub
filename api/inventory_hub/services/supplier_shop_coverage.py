@@ -28,9 +28,13 @@ def _xtrek_upgates(shop_id, *, strict=False):
     from inventory_hub.routers import upgates_sync as pull
 
     cache = pull._cache_load("xtrek")
-    if not shop_id or not isinstance(cache, dict):
+    if (not shop_id or not isinstance(cache, dict) or not isinstance(cache.get('pulled_at'), str)
+            or not isinstance(cache.get('products'), list)):
         return None
-    observed = datetime.fromisoformat(cache["pulled_at"])
+    try:
+        observed = datetime.fromisoformat(cache["pulled_at"])
+    except ValueError:
+        return None
     if observed.tzinfo is None:
         observed = observed.replace(tzinfo=timezone.utc)
     return _bike_leaves(shop_id, cache["products"], observed, strict=strict)
