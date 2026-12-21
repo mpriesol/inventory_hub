@@ -12,7 +12,7 @@ MAX_CALENDAR_INVOICES = 5000
 
 
 def payment_summary(items):
-    """Cash still to pay, never netted against credits or unknown settlements."""
+    """Cash to budget, including labelled estimates, without implicit credit offsets."""
     groups = {}
     for item in items:
         currency = item['currency']
@@ -25,12 +25,18 @@ def payment_summary(items):
             group['unknown_gross_count'] += 1
         else:
             group['gross_amount'] += Decimal(gross)
-        outstanding = item['outstanding_amount']
-        if outstanding is None or item.get('payment_status') == 'unknown':
+        confirmed = None if item.get('payment_status') == 'unknown' else item['outstanding_amount']
+        outstanding = item.get('planned_outstanding_amount', confirmed)
+        if item.get('estimated'):
+            group['estimated_count'] = group.get('estimated_count', 0) + 1
+            group['estimated_amount'] = group.get('estimated_amount', Decimal(0)) + Decimal(outstanding)
+        if outstanding is None:
             group['unknown_count'] += 1
         else:
             group['outstanding_amount'] += max(Decimal(outstanding), Decimal('0.00'))
     for group in groups.values():
+        if 'estimated_amount' in group:
+            group['estimated_amount'] = finance.money(group['estimated_amount'])
         for amount, unknown in (('gross_amount', 'unknown_gross_count'), ('outstanding_amount', 'unknown_count')):
             group[amount] = None if group[unknown] == group['invoice_count'] else format(group[amount], '.2f')
     return [groups[key] for key in sorted(groups, key=lambda value: value or '')]
@@ -136,6 +142,7 @@ async def calendar(db, query, *, today=None):
             "shop_code": row["shop_code"], "shop_name": row["shop_name"],
             "due_date": row["due_date"].isoformat(), "currency": current["currency"],
             "gross_amount": current["gross_amount"], "outstanding_amount": current["outstanding_amount"],
+            "planned_outstanding_amount": current["planned_outstanding_amount"], "estimated": current["estimated"],
             "payment_status": current["status"], "is_overdue": current["is_overdue"]})
     by_day = {}
     for item in items:

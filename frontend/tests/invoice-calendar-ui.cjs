@@ -42,7 +42,7 @@ let mode = 'ok', release;
 const documents = [
   { id: 101, invoice_number: 'CAL-UNKNOWN', original_filename: 'unknown.pdf', supplier_name: 'Fixture supplier',
     supplier_code: 'exact-vendor', direction: 'purchase', due_date: '2024-02-29', currency: 'EUR', gross_amount: '100.00', outstanding_amount: null,
-    payment_status: 'unknown', is_overdue: false },
+    payment_status: 'unknown', is_overdue: false, estimated: true, planned_outstanding_amount: '100.00' },
   { id: 102, invoice_number: 'CAL-PAID', original_filename: 'paid.pdf', supplier_name: 'Fixture supplier',
     supplier_code: 'exact-vendor', direction: 'purchase', due_date: '2024-02-29', currency: 'CZK', gross_amount: '200.00', outstanding_amount: '0.00',
     payment_status: 'paid', is_overdue: false },
@@ -59,7 +59,7 @@ global.fetch = async (path, options = {}) => {
   if (mode === 'failed' || mode === 'limit') return { ok: false, status: mode === 'limit' ? 409 : 502,
     json: async () => ({ detail: { code: mode === 'limit' ? 'invoice_calendar_range_too_large' : 'request_failed' } }) };
   if (mode === 'deferred') return new Promise(resolve => { release = () => resolve(reply({ items: [{ ...documents[0], invoice_number: 'STALE-RESULT' }], total: 1 })); });
-  const totals = [{currency:'EUR',gross_amount:'150.00',unknown_gross_count:0,outstanding_amount:'125.37',unknown_count:1,invoice_count:2}, {currency:'CZK',gross_amount:'200.00',unknown_gross_count:0,outstanding_amount:'0.00',unknown_count:0,invoice_count:1}, {currency:'USD',gross_amount:null,unknown_gross_count:2,outstanding_amount:null,unknown_count:2,invoice_count:2}];
+  const totals = [{currency:'EUR',gross_amount:'150.00',unknown_gross_count:0,outstanding_amount:'125.37',estimated_count:1,estimated_amount:'100.00',unknown_count:1,invoice_count:3}, {currency:'CZK',gross_amount:'200.00',unknown_gross_count:0,outstanding_amount:'0.00',unknown_count:0,invoice_count:1}, {currency:'USD',gross_amount:null,unknown_gross_count:2,outstanding_amount:null,unknown_count:2,invoice_count:2}];
   return reply({ range_from: url.searchParams.get('range_from'), range_to: url.searchParams.get('range_to'), items, total: items.length, limit: 5000,
     totals, days:{'2024-02-29':totals}, weeks:[{week_number:9,from:'2024-02-26',to:'2024-02-29',totals,invoice_ids:items.map(item=>item.id)}],
     months:[{from:'2024-02-01',to:'2024-02-29',totals,invoice_ids:items.map(item=>item.id)}] });
@@ -78,6 +78,7 @@ global.fetch = async (path, options = {}) => {
   assert.equal(calls.at(-1).url.searchParams.get('range_to'), '2024-02-29');
   assert.equal(required('calendar-main-grid').querySelectorAll('.calendar-day').length, 35);
   assert(required('calendar-payment-summary').textContent.includes('125.37 EUR'));
+  assert(required('calendar-payment-summary').textContent.includes(i18n.t('invoiceCalendar.estimatedPart', { amount: '100.00 EUR', count: 1 })));
   assert(required('calendar-payment-summary').textContent.includes('0.00 CZK'));
   assert(required('calendar-payment-summary').textContent.includes(i18n.t('invoiceCalendar.unknownAmount') + ' · USD'));
   assert(!required('calendar-payment-summary').textContent.includes('0.00 USD'), 'All-unverified amounts must not look like zero payments due');
@@ -99,6 +100,7 @@ global.fetch = async (path, options = {}) => {
   await click('calendar-day-2024-02-29');
   assert(required('calendar-selected-invoices').textContent.includes('CZK'));
   assert(required('calendar-selected-invoices').textContent.includes(i18n.t('invoiceArchive.status.unknown')));
+  assert(required('calendar-selected-invoices').textContent.includes(i18n.t('invoiceArchive.estimatedBalance')));
   await click('calendar-view-week');
   assert.equal(calls.at(-1).url.searchParams.get('range_from'), '2024-02-26');
   assert.equal(calls.at(-1).url.searchParams.get('range_to'), '2024-03-03');

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from zipfile import ZipFile
 from typing import Literal
+from zoneinfo import ZoneInfo
 import subprocess
 import tempfile
 
@@ -395,6 +396,7 @@ async def register_missing(db, request, actor):
     report = await compare(db, request)
     report["created"] = []
     pending = report["missing"]
+    today = datetime.now(ZoneInfo("Europe/Bratislava")).date()
     report["missing"] = []
     for raw in pending:
         row = ChecklistRow.model_validate({k:v for k,v in raw.items() if k != "invoice_id"})
@@ -414,6 +416,8 @@ async def register_missing(db, request, actor):
                       document_type=row.document_type, currency=row.currency, total_with_vat=total, source_paid_amount=paid)
         saved = await ingest_invoice(db, direction="purchase", supplier_id=supplier.id, source_kind="upload",
             source_key="register:" + invoice_number_key(row.number), metadata=header, actor=actor,
-            source_data={"register_only":True, "entered_by":actor})
+            source_data={"register_only":True, "entered_by":actor},
+            assume_unpaid=bool(row.document_type == "invoice" and paid is None and row.due_date
+                               and row.invoice_date <= today <= row.due_date))
         report["created"].append({**raw, "invoice_id": saved["id"]})
     return report

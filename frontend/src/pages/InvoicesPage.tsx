@@ -49,7 +49,9 @@ function ArchiveDashboard({ stats }: { stats: InvoiceArchiveStats }) {
   const group = stats.totals_by_currency.find(row => (row.currency || '') === chosen) || stats.totals_by_currency[0];
   const currency = group?.currency ?? null;
   const monthly = stats.monthly.filter(row => row.currency === currency).slice(-6);
-  const aging = stats.aging.filter(row => row.currency === currency);
+  const plan = group?.plan;
+  const balances = plan || group;
+  const aging = (plan && stats.planned_aging ? stats.planned_aging : stats.aging).filter(row => row.currency === currency);
   const bars = (rows: { label: string; value: string | null }[], overdue = false) => {
     const maximum = Math.max(0, ...rows.map(row => Math.abs(Number(row.value || 0))));
     return rows.length ? rows.map((row, index) => <div className="chart-row" key={index}>
@@ -65,13 +67,14 @@ function ArchiveDashboard({ stats }: { stats: InvoiceArchiveStats }) {
     </header>
     {group ? <><div className="metric-grid" style={{ marginTop: '.9rem' }}>
       <div className="metric"><span className="muted">{t('invoiceArchive.invoiceValue')}</span><strong>{invoiceMoney(group.total_amount, currency, i18n.language)}</strong><small>{t('invoiceArchive.documentsCount', { count: group.invoice_count })}</small></div>
-      <div className="metric"><span className="muted">{t('invoiceArchive.outstanding')}</span><strong>{invoiceMoney(group.outstanding_amount, currency, i18n.language)}</strong><small>{t('invoiceArchive.documentsCount', { count: group.unpaid_count })}</small></div>
-      <div className="metric"><span className="muted">{t('invoiceArchive.status.overdue')}</span><strong style={{ color: 'var(--color-error)' }}>{invoiceMoney(group.overdue_amount, currency, i18n.language)}</strong><small>{t('invoiceArchive.documentsCount', { count: group.overdue_count })}</small></div>
+      <div className="metric"><span className="muted">{t(plan ? 'invoiceArchive.paymentPlan' : 'invoiceArchive.outstanding')}</span><strong>{invoiceMoney(balances.outstanding_amount, currency, i18n.language)}</strong><small>{t('invoiceArchive.documentsCount', { count: balances.unpaid_count })}</small></div>
+      <div className="metric"><span className="muted">{t(plan ? 'invoiceArchive.planOverdue' : 'invoiceArchive.status.overdue')}</span><strong style={{ color: 'var(--color-error)' }}>{invoiceMoney(balances.overdue_amount, currency, i18n.language)}</strong><small>{t('invoiceArchive.documentsCount', { count: balances.overdue_count })}</small></div>
     </div>
     {group.unknown_amount_count > 0 && <p className="notice warning small">{t('invoiceArchive.unknownAmounts', { count: group.unknown_amount_count })}</p>}
-    {!!group.unknown_outstanding_count && <p className="notice warning small" data-testid="invoice-unknown-payments">{t('invoiceArchive.unknownPayments', { count: group.unknown_outstanding_count })}</p>}
+    {!!plan?.estimated_count && <p className="notice warning small" data-testid="invoice-plan-estimates">{t('invoiceArchive.planEstimates', { amount: invoiceMoney(plan.estimated_amount, currency, i18n.language), count: plan.estimated_count })}</p>}
+    {!!(plan ? plan.excluded_count : group.unknown_outstanding_count) && <p className="notice warning small" data-testid="invoice-unknown-payments">{t(plan ? 'invoiceArchive.excludedPayments' : 'invoiceArchive.unknownPayments', { count: plan ? plan.excluded_count : group.unknown_outstanding_count })}</p>}
     <div className="charts"><div><h2>{t('invoiceArchive.monthly')}</h2>{bars(monthly.map(row => ({ label: row.month, value: row.total_amount })))}</div>
-      <div><h2>{t('invoiceArchive.agingTitle')}</h2>{bars(aging.map(row => ({ label: t(`invoiceArchive.aging.${row.bucket}`), value: row.outstanding_amount })), true)}</div></div>
+      <div><h2>{t(plan ? 'invoiceArchive.planAging' : 'invoiceArchive.agingTitle')}</h2>{bars(aging.map(row => ({ label: t(`invoiceArchive.aging.${row.bucket}`), value: row.outstanding_amount })), true)}</div></div>
     </> : <p className="muted">{t('invoiceArchive.empty')}</p>}
   </section>;
 }
@@ -347,7 +350,9 @@ export function InvoicesPage() {
           <td className="invoice-party">{invoice.supplier_name || invoice.shop_name || invoice.shop_code || '—'}{invoice.customer_name && <span className="secondary">{invoice.customer_name}</span>}</td>
           <td className="invoice-date">{invoiceDate(invoice.invoice_date, i18n.language)}</td><td className="invoice-date">{invoiceDate(invoice.due_date, i18n.language)}</td>
           <td className="amount">{invoiceMoney(invoice.finance ? invoice.finance.gross_amount : invoice.total_with_vat ?? invoice.total_amount, invoice.currency, i18n.language)}</td>
-          <td className="amount">{invoiceMoney(invoice.finance?.outstanding_amount, invoice.currency, i18n.language)}</td>
+          <td className="amount">{invoice.finance?.estimated
+            ? <>{invoiceMoney(invoice.finance.planned_outstanding_amount, invoice.currency, i18n.language)}<span className="secondary">{t('invoiceArchive.estimatedBalance')}</span></>
+            : invoiceMoney(invoice.finance?.outstanding_amount, invoice.currency, i18n.language)}</td>
           <td><button className="row-action" aria-haspopup="dialog" data-testid={`invoice-payment-action-${invoice.id}`} onClick={() => setQuick({id: invoice.id, mode: 'payment'})}><InvoicePaymentBadge invoice={invoice} /></button></td>{applied.direction === 'purchase' && <td><button className="row-action receiving-action" aria-haspopup="dialog" data-testid={`invoice-receiving-action-${invoice.id}`} onClick={() => setQuick({id: invoice.id, mode: 'receiving'})}><span className="badge">{t(`invoiceArchive.receivingStatus.${invoice.processing_status === 'processed_without_stock' ? 'processed_without_stock' : invoice.receiving_status}`, { defaultValue: invoice.receiving_status })}</span></button></td>}
           <td>{invoice.direction === 'purchase' && <span className={`badge ${!invoice.original_filename ? 'header-only' : ''}`}>{t(`invoiceArchive.completeness.${!invoice.original_filename ? 'headerOnly' : invoice.is_parsed && invoice.items_count > 0 ? 'withLines' : 'originalOnly'}`)}</span>}
           <button className="quiet file-download" disabled={working || !invoice.original_filename} data-testid={`invoice-download-${invoice.id}`} aria-label={t('invoiceArchive.downloadInvoice', { number: invoiceTitle(invoice) })} onClick={() => download(invoice.id)}><Download size={15} /></button></td>

@@ -2,6 +2,7 @@ import { hubRequest } from './access';
 import { InvoiceArchiveFilters, InvoiceDirection, InvoicePaymentStatus } from './invoiceArchive';
 
 export interface InvoiceCalendarItem {
+  planned_outstanding_amount?: string | null; estimated?: boolean;
   id: number; invoice_number: string | null; original_filename: string; direction: InvoiceDirection;
   supplier_code: string | null; supplier_name: string | null; shop_code: string | null; shop_name: string | null;
   due_date: string; currency: string | null; gross_amount: string | null; outstanding_amount: string | null;
@@ -11,7 +12,10 @@ export interface InvoiceCalendarResult {
   range_from: string; range_to: string; items: InvoiceCalendarItem[]; total: number; limit: number;
   days: Record<string, InvoiceCalendarTotal[]>; totals: InvoiceCalendarTotal[]; weeks: InvoiceCalendarPeriod[]; months: InvoiceCalendarPeriod[];
 }
-export interface InvoiceCalendarTotal { currency: string | null; outstanding_amount: string | null; gross_amount: string | null; unknown_gross_count: number; unknown_count: number; invoice_count: number }
+export interface InvoiceCalendarTotal {
+  currency: string | null; outstanding_amount: string | null; gross_amount: string | null;
+  estimated_count?: number; estimated_amount?: string; unknown_gross_count: number; unknown_count: number; invoice_count: number;
+}
 export interface InvoiceCalendarPeriod { week_number: number | null; from: string; to: string; totals: InvoiceCalendarTotal[]; invoice_ids: number[] }
 
 export function invoiceCalendarQuery(filters: InvoiceArchiveFilters, from: string, to: string) {

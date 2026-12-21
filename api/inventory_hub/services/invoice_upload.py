@@ -210,12 +210,12 @@ async def upload(db, *, supplier_code, filename, content, invoice_number=None,
         source_key=issuer_document_key or 'sha256:' + hashlib.sha256(content).hexdigest(), supplier_id=supplier_id, issuer_name=issuer,
         metadata=metadata, lines=lines, files=[{'filename': filename, 'content': content}],
         source_data={'kind': 'manual-upload'}, actor=actor, expected_id=expected_id,
-        complete_unparsed_pdf=verified_pdf and code in invoice_pdf.COMPLETABLE_PDFS)
+        complete_unparsed_pdf=verified_pdf and code in invoice_pdf.COMPLETABLE_PDFS,
+        assume_unpaid=not historical_import and expected_id is None)
     if not result['replayed']:
         proven_net = verified_original or parsed_csv is not None
-        await db.execute(text('UPDATE uploaded_invoices SET vat_included=:included, payment_assumed_unpaid=:assume_unpaid WHERE id=:id'),
-                         {'id': result['id'], 'included': False if proven_net else vat_included,
-                          'assume_unpaid': not historical_import})
+        await db.execute(text('UPDATE uploaded_invoices SET vat_included=:included WHERE id=:id'),
+                         {'id': result['id'], 'included': False if proven_net else vat_included})
     identity_review = code == 'vertone' and await db.scalar(text("""
         SELECT EXISTS(SELECT FROM uploaded_invoice_lines WHERE invoice_id=:id
                       AND raw_data->>'vertone_review'='true')

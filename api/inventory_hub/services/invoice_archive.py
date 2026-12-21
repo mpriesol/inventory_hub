@@ -390,7 +390,8 @@ async def lock_archive_owner(db, direction, owner_id):
 
 async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, lines=(), files=(),
                          supplier_id=None, shop_id=None, source_data=None, source_fingerprint=None, actor='operator',
-                         complete_unparsed_pdf=False, expected_id=None, issuer_name=None, service_invoice=False):
+                         complete_unparsed_pdf=False, expected_id=None, issuer_name=None, service_invoice=False,
+                         assume_unpaid=False):
     """Caller commits. Replays never replace commercial facts or manual payments."""
     try:
         header = metadata if isinstance(metadata, ArchiveMetadata) else ArchiveMetadata.model_validate(metadata)
@@ -475,6 +476,7 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
         values = {**header.model_dump(exclude={'parse_error'}), 'supplier': supplier_id, 'shop': shop_id,
             'direction': direction, 'kind': source_kind, 'key': source_key, 'hash': fingerprint,
             'issuer_name': issuer_name, 'issuer_key': issuer, 'service_invoice': service_invoice,
+            'assume_unpaid': assume_unpaid,
             'processing_status': 'processed_without_stock' if service_invoice or
                 direction == 'purchase' and header.document_type == 'credit_note' else 'unprocessed',
             'details': _json(header.document_facts),
@@ -486,11 +488,11 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
         identifier = await db.scalar(text('''INSERT INTO uploaded_invoices
           (supplier_id,shop_id,direction,source_kind,source_key,source_hash,source_data,source_seen_at,document_facts,
            document_type,invoice_number,invoice_date,due_date,currency,total_amount,total_without_vat,vat_amount,total_with_vat,
-           issuer_name,issuer_key,is_service_invoice,processing_status,source_payment_status,source_paid_amount,source_paid_at,source_paid_date,original_filename,stored_filename,file_path,
+           issuer_name,issuer_key,is_service_invoice,payment_assumed_unpaid,processing_status,source_payment_status,source_paid_amount,source_paid_at,source_paid_date,original_filename,stored_filename,file_path,
            file_type,file_size_bytes,uploaded_by,is_parsed,parse_error,items_count,vat_rate,vat_included)
           VALUES (:supplier,:shop,:direction,:kind,:key,:hash,CAST(:data AS jsonb),NOW(),CAST(:details AS jsonb),
            :document_type,:invoice_number,:invoice_date,:due_date,:currency,:total_amount,:total_without_vat,:vat_amount,:total_with_vat,
-           :issuer_name,:issuer_key,:service_invoice,:processing_status,:source_payment_status,:source_paid_amount,:source_paid_at,:source_paid_date,:filename,:stored_name,:path,
+           :issuer_name,:issuer_key,:service_invoice,:assume_unpaid,:processing_status,:source_payment_status,:source_paid_amount,:source_paid_at,:source_paid_date,:filename,:stored_name,:path,
            :file_type,:size,:actor,:parsed,:parse_error,:count,NULL,NULL) RETURNING id'''), values)
     else:
         identifier = identity['id']
@@ -504,6 +506,16 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
             if from_register:
                 data['register_evidence'] = {key: adopted[key] for key in ('source_data','source_paid_amount','source_payment_status','source_key')}
                 primary = stored[0]
+                # The first original may complete an otherwise empty checklist header.
+                # Never turn a replay, reviewed balance or prior settlement into an opening zero.
+                if (assume_unpaid and header.document_type == 'invoice' and header.source_paid_amount is None
+                        and not header.source_payment_status and not header.source_paid_at and not header.source_paid_date):
+                    await db.execute(text("""UPDATE uploaded_invoices SET payment_assumed_unpaid=TRUE,
+                        payment_revision=payment_revision+1 WHERE id=:id AND NOT payment_assumed_unpaid
+                        AND NOT payment_needs_review AND payment_status='unpaid' AND paid_at IS NULL
+                        AND paid_amount IS NULL AND source_paid_amount IS NULL AND source_payment_status IS NULL
+                        AND source_paid_at IS NULL AND source_paid_date IS NULL
+                        AND NOT EXISTS (SELECT 1 FROM invoice_payments WHERE invoice_id=:id)"""), {'id':identifier})
                 await db.execute(text("""UPDATE uploaded_invoices SET original_filename=:filename,
                     file_path=:file_path,file_type=:file_type,file_size_bytes=:size_bytes,issuer_name=:issuer_name,
                     issuer_key=:issuer_key,updated_at=NOW()
@@ -530,6 +542,11 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
         paid_observation = header.source_paid_amount
         status_observation = header.source_payment_status
         evidence = (identity['source_data'] or {}).get('register_evidence') if identity else None
+        paid_at, paid_date = header.source_paid_at, header.source_paid_date
+        if (from_register or evidence) and source_kind == 'upload':
+            status_observation = identity['source_payment_status'] or status_observation
+            paid_at = identity['source_paid_at'] or paid_at
+            paid_date = identity['source_paid_date'] or paid_date
         if (from_register or evidence) and identity['source_paid_amount'] is not None and (
                 source_kind == 'upload' or paid_observation is None):
             paid_observation = identity['source_paid_amount']
@@ -542,7 +559,7 @@ async def ingest_invoice(db, *, direction, source_kind, source_key, metadata, li
           THEN 1 ELSE 0 END,
         source_payment_status=:status,source_paid_amount=:amount,source_paid_at=:paid_at,source_paid_date=:paid_date WHERE id=:id'''),
         {'id': identifier, 'status': status_observation, 'amount': paid_observation,
-         'paid_at': header.source_paid_at, 'paid_date': header.source_paid_date})
+         'paid_at': paid_at, 'paid_date': paid_date})
     for file in stored:
         await db.execute(text('''INSERT INTO invoice_files(invoice_id,role,filename,file_path,file_type,sha256,size_bytes)
             VALUES(:invoice,:role,:filename,:file_path,:file_type,:sha256,:size_bytes)

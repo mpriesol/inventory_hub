@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { accessRevision, hubUser } from '../api/access';
@@ -26,6 +27,7 @@ export function InvoiceProcessingPanel({ invoice, disabled, onChange, onLockChan
   const { t, i18n } = useTranslation();
   const state = invoice.processing;
   const allowed = (state?.allowed_actions || []).filter(value => !receivingOnly || value === 'process_without_stock' || value === 'reopen');
+  const [expanded, setExpanded] = useState(receivingOnly);
   const [action, setAction] = useState<InvoiceProcessingAction>(() => allowed[0] || 'archive');
   const [note, setNote] = useState('');
   const [preview, setPreview] = useState<InvoiceProcessingPreview | null>(null);
@@ -109,12 +111,15 @@ export function InvoiceProcessingPanel({ invoice, disabled, onChange, onLockChan
   const locked = disabled || busy || !!pending;
   const status = (value: string) => t(`invoiceArchive.processing.statuses.${value}`, { defaultValue: value });
   const visibility = (archived: boolean) => t(`invoiceArchive.processing.${archived ? 'archived' : 'active'}`);
-  return <section className="panel" data-testid="invoice-processing-panel">
-    <header><h2>{t('invoiceArchive.processing.title')}</h2><div className="badge-stack">
+  const ToggleIcon = expanded ? ChevronDown : ChevronRight;
+  return <section className={receivingOnly ? 'panel' : 'invoice-process'} data-testid="invoice-processing-panel">
+    <header><h2>{receivingOnly ? t('invoiceArchive.processing.title') :
+      <button type="button" className="quiet" aria-expanded={expanded} data-testid="invoice-processing-toggle" onClick={() => setExpanded(!expanded)}>
+        <ToggleIcon size={16} />{t('invoiceArchive.processing.title')}
+      </button>}</h2><div className="badge-stack">
       {invoice.direction === 'purchase' && <span className="badge" data-testid="invoice-processing-status">{status(state.status)}</span>}
       {state.archived && <span className="badge" data-testid="invoice-archived-badge">{visibility(true)}</span>}
     </div></header>
-    <p className="muted small">{t('invoiceArchive.processing.scope')}</p>
     {state.archived && <p className="notice warning">{t('invoiceArchive.processing.archivedHelp')}</p>}
     {state.receipts.some(receipt => receipt.archived) && <div className="notice" data-testid="invoice-archived-receipts">
       <p>{t('invoiceArchive.processing.archivedReceiptHelp')}</p>
@@ -131,6 +136,8 @@ export function InvoiceProcessingPanel({ invoice, disabled, onChange, onLockChan
         <button disabled={busy || disabled} data-testid="invoice-processing-recover" onClick={recover}>{t('invoiceArchive.processing.recover')}</button>
         <button disabled={busy || disabled} data-testid="invoice-processing-retry" onClick={() => send(pending)}>{t('invoiceArchive.processing.retry')}</button>
       </div></div>}
+    <div hidden={!expanded}>
+    <p className="muted small">{t('invoiceArchive.processing.scope')}</p>
     {allowed.length > 0 && <form onSubmit={loadPreview}>
       <fieldset disabled={locked}><div className="fields">
         <label>{t('invoiceArchive.processing.action')}<select data-testid="invoice-processing-action" value={action}
@@ -166,5 +173,6 @@ export function InvoiceProcessingPanel({ invoice, disabled, onChange, onLockChan
           <td>{t(`invoiceArchive.processing.actions.${item.action}`)}</td><td>{item.note}</td><td>{item.actor}</td></tr>)}</tbody>
       </table></div>
     </details>}
+    </div>
   </section>;
 }

@@ -17,6 +17,49 @@ def invoice(**changes):
 
 
 class InvoiceFinanceTests(unittest.TestCase):
+    def test_purchase_plan_includes_estimates_without_changing_settlement(self):
+        def purchase(**values):
+            return invoice(direction="purchase", document_type="invoice", **values)
+        today = date(2026, 10, 1)
+        unknown = purchase(id=2, source_paid_amount=None)
+        state = finance.snapshot(unknown, today=today)
+        self.assertEqual((state["status"], state["outstanding_amount"], state["planned_outstanding_amount"],
+                          state["estimated"], state["opening_required"]), ("unknown", None, "100.00", True, True))
+        rows = [purchase(), unknown, purchase(id=3, source_paid_amount=Decimal("30"))]
+        result = finance.summarize(rows, today=today)
+        totals = result["totals_by_currency"][0]
+        self.assertIsNone(totals["outstanding_amount"])
+        self.assertEqual(totals["plan"], {"outstanding_amount": "270.00", "overdue_amount": "270.00",
+            "estimated_amount": "100.00", "estimated_count": 1, "excluded_count": 0,
+            "overdue_count": 3, "unpaid_count": 3})
+        self.assertEqual(result["planned_aging"][0]["outstanding_amount"], "270.00")
+        self.assertEqual(result["aging"][0]["outstanding_amount"], "170.00")
+        reviewed = purchase(source_paid_amount=Decimal("30.01"), payment_needs_review=True, due_date=None)
+        result = finance.summarize([reviewed, purchase(total_with_vat=None, total_amount=None)], today=today)
+        plan = result["totals_by_currency"][0]["plan"]
+        self.assertEqual((plan["outstanding_amount"], plan["estimated_amount"], plan["overdue_amount"],
+                          plan["excluded_count"]), ("69.99", "69.99", "0.00", 1))
+        self.assertEqual(result["planned_aging"][0]["bucket"], "unknown_due")
+        full = finance.snapshot(purchase(source_paid_amount=Decimal("100"), payment_needs_review=True))
+        self.assertEqual((full["planned_outstanding_amount"], full["estimated"], full["status"]),
+                         ("0.00", False, "unknown"))
+
+    def test_no_assumption_for_conflicting_payment_signals_sales_or_missing_facts(self):
+        row = invoice(direction="purchase", document_type="invoice", source_paid_amount=None)
+        for change in ({"currency": None}, {"total_amount": None, "total_with_vat": None},
+                       {"document_type": "credit_note"}, {"direction": "sale"}, {"payment_status": "partial"},
+                       {"source_payment_status": "paid"}, {"source_paid_date": date(2026, 9, 2)},
+                       {"paid_at": datetime(2026, 9, 2)}, {"source_paid_amount": Decimal("101")}):
+            with self.subTest(change=change):
+                result = finance.snapshot({**row, **change})
+                self.assertFalse(result["estimated"])
+                self.assertIsNone(result["planned_outstanding_amount"])
+        result = finance.snapshot({**row, "payment_assumed_unpaid": True, "source_payment_status": "unknown"})
+        self.assertEqual(result["status"], "unpaid")
+        self.assertFalse(result["estimated"])
+        self.assertIsNone(finance.snapshot({**row, "payment_assumed_unpaid": True,
+            "source_paid_date": date(2026, 9, 2)})["paid_amount"])
+
     def test_invoice_header_sort_uses_displayed_decimal_snapshots_and_unknowns_last(self):
         rows = [{"id": key} for key in (7, 3, 5, 1)]
         finances = {
