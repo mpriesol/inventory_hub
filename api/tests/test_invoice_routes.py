@@ -269,6 +269,7 @@ class InvoiceRouteTests(unittest.TestCase):
     def test_upload_uses_source_lines_and_rejects_conflicting_manual_invoice_number(self):
         self.db.scalar.return_value = None
         self.db.execute.return_value = Mock()
+        self.db.execute.return_value.mappings.return_value.all.return_value = []
         self.db.execute.return_value.mappings.return_value.first.return_value = {
             'archived_at': None, 'processing_status': 'unprocessed'}
         self.enterContext(patch.object(archive, 'resolve_supplier',

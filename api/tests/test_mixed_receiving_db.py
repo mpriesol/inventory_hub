@@ -77,7 +77,8 @@ class MixedReceivingDatabaseTests(unittest.IsolatedAsyncioTestCase):
             root = Path(__file__).resolve().parents[2] / "infra" / "db-init"
             for filename in ("015_stock_sync.sql", "025_stock_native.sql", "026_stock_delta.sql",
                              "046_shared_stock_sales.sql", "036_stock_sync_dirty.sql", "054_mixed_receiving.sql",
-                             "056_receiving_manual.sql", "063_stock_sync_supplier_scope.sql"):
+                             "056_receiving_manual.sql", "063_stock_sync_supplier_scope.sql",
+                             "084_invoice_related_files.sql"):
                 await connection.execute((root / filename).read_text())
         finally:
             await connection.close()

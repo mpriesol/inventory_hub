@@ -63,13 +63,13 @@ async def preflight(db, *, supplier, issuer, content, metadata, approval, servic
             u.total_with_vat,u.total_amount,u.vat_rate,u.vat_included,u.currency,
             u.source_data->>'printed_number' AS printed,u.source_data->>'register_only' AS registered,
             EXISTS (SELECT 1 FROM invoice_files f WHERE f.invoice_id=u.id AND f.sha256=:digest
-                    AND f.role='original') AS identical
+                    AND f.role='original' AND f.file_path=u.file_path) AS identical
         FROM uploaded_invoices u WHERE u.direction='purchase' AND u.archived_at IS NULL
           AND ((u.supplier_id=:supplier AND (CAST(:issuer AS text) IS NULL OR u.issuer_key IS NULL OR u.issuer_key=:issuer))
                OR (:service AND u.is_service_invoice AND u.issuer_key=:issuer))
         ORDER BY u.id
     """), dict(supplier=supplier, issuer=scope, digest=digest, service=service))).mappings().all()
-    # Identical bytes must still pass all legacy replay and changed-fact checks.
+    # Primary bytes follow legacy replay checks. Secondary PDFs must pass print verification again.
     for row in rows:
         if row['identical']:
             if row['printed'] and key(row['printed']) == key(header.invoice_number):
