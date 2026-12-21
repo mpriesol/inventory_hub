@@ -97,6 +97,8 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
         fields.extend([
             func.count(SupplierProduct.id).filter(variant).label("variants"),
             func.count(links.c.card_id).filter(variant).label("linked_variants"),
+            func.array_agg(links.c.card_id).filter(variant, links.c.card_id.is_not(None)).label("variant_ids"),
+            func.array_agg(SupplierProduct.supplier_group_code.distinct()).filter(variant).label("families"),
             func.bool_or(included & evidence).label("has_stock"),
             func.array_agg(SupplierProduct.id).filter(
                 included, SupplierProduct.id.is_not(None), links.c.card_id.is_(None)).label("missing_ids"),
@@ -122,6 +124,7 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
         totals[2] += row.extra
         totals[3] += row.linked
         if detail is not None and row.indexed > row.extra:
+            detail.variant_cards.update(row.variant_ids or ())
             if row.has_stock and row.parser not in ("husky", "ariga", "sloger"):
                 detail.availability.add(row.code)
             targets = ["b2b"] if row.parser == "ariga" else ["feed"]
@@ -130,7 +133,8 @@ async def catalog_coverage(db, supplier_codes: set[str], *, detail=None) -> dict
             for target in targets:
                 detail.record(row.code, row.brand, target, row.indexed - row.extra,
                               row.linked, row.missing_ids, variants=row.variants,
-                              linked_variants=row.linked_variants)
+                              linked_variants=row.linked_variants,
+                              families=((row.feed_id, group) for group in row.families or ()))
     for row, indexed, extra, linked in runs.values():
         supplier = result[row.code]
         observed = row.last_run_at.isoformat()

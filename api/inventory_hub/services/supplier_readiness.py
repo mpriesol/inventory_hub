@@ -167,6 +167,7 @@ async def report(db, configs, year, *, detail=None, archive=None):
             "availability": _availability(code, connection, availability.get(code), detail),
         })
     return {"year": year, "portal_revision": revision, "items": items, "unassigned": unassigned,
+            "shop_audit": detail.shop_audit,
             "unassigned_brands": detail.unassigned_brands(), "brand_assignments": detail.assignments}
 
 

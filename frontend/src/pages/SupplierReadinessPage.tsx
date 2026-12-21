@@ -18,17 +18,17 @@ import { SupplierBrandRules } from './SupplierBrandRules';
 import { InventoryMatching } from './InventoryMatching';
 import './supplierReadiness.css';
 
-const sources: CoverageSource[] = ['feed', 'b2b', 'xtrek', 'biketrek'];
+const sources: CoverageSource[] = ['feed', 'b2b', 'xtrek', 'xtrek_upgates', 'biketrek'];
 const filters = ['all', 'gaps', 'unparsed', 'noFeed', 'noB2b', 'noParser', 'unknown'];
 
 function matches(row: SupplierReadiness, filter: string) {
   switch (filter) {
-    case 'gaps': return sources.some(key => row.coverage?.[key].missing > 0);
+    case 'gaps': return sources.some(key => (row.coverage?.[key]?.missing ?? 0) > 0);
     case 'unparsed': return row.invoices && row.invoices.total > row.invoices.parsed;
     case 'noFeed': return row.feed_configured === false;
     case 'noB2b': return row.b2b_configured === false;
     case 'noParser': return row.formats?.length === 0;
-    case 'unknown': return sources.some(key => row.coverage?.[key].missing == null);
+    case 'unknown': return sources.some(key => row.coverage?.[key]?.missing == null);
     default: return true;
   }
 }
@@ -74,12 +74,14 @@ function InvoiceCheck({row, detail = false}: {row: SupplierReadiness; detail?: b
 }
 
 function CoverageCounts({ coverage, name }: { coverage: Coverage; name: string }) {
-  const { t } = useTranslation();
-  return <ItemCounts label={name} columns={[
+  const { t, i18n } = useTranslation();
+  return <><ItemCounts label={name} columns={[
     { label: 'Hub', total: coverage.cards, split: { total: coverage.card_split?.total } },
     { label: t('readiness.linkedCards'), total: coverage.linked_cards, split: { total: coverage.card_split?.linked } },
     ...sources.map(key => ({ label: t('readiness.' + key), ...coverage[key] })),
-  ]}/>;
+  ]}/>
+  <p className="sr-muted">{t('readiness.withoutOffer', {
+    n: formatNumber(coverage.cards - coverage.linked_cards, i18n.language, 0) })}</p></>;
 }
 
 function Details({ row, year }: { row: SupplierReadiness; year: number }) {
@@ -102,6 +104,7 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
         <InvoiceCheck row={row} detail/>
         {coverage && <dl className="sr-sources">{sources.map(key => {
           const data = coverage[key];
+          if (!data) return null;
           return <div key={key}>
             <dt>{t('readiness.' + key)}</dt><dd>{t('readiness.sources.' + data.source)}</dd>
             <dd>{data.as_of && <time dateTime={data.as_of}>{dates.format(new Date(data.as_of))}</time>}</dd>
@@ -428,22 +431,26 @@ function UnassignedBrands({ report, saved, loading }: { report: SupplierReadines
   const [search, setSearch] = useState('');
   const [opened, setOpened] = useState<string>();
   const rows = report.unassigned_brands;
-  if (!rows || (report.unassigned.xtrek == null && report.unassigned.biketrek == null)) {
+  const shops = (['xtrek', 'xtrek_upgates', 'biketrek'] as const).filter(key =>
+    key !== 'xtrek_upgates' || report.unassigned[key] != null);
+  if (!rows || shops.every(key => report.unassigned[key] == null)) {
     return <p>{t('readiness.unknown')}</p>;
   }
   const number = (value: number | null) => formatNumber(value, i18n.language);
-  const headers = [t('readiness.brand'), 'xTrek', 'BIKETREK', t('readiness.shopTotal'), t('readiness.ofLinked')];
+  const headers = [t('readiness.brand'), ...shops.map(key => t('readiness.' + key)), t('readiness.shopTotal'), t('readiness.ofLinked')];
   const query = search.trim().toLowerCase();
-  const listing = rows.map(({ name, xtrek, biketrek }) => {
-    const total = (xtrek?.total ?? 0) + (biketrek?.total ?? 0);
-    const linked = (xtrek?.linked ?? 0) + (biketrek?.linked ?? 0);
+  const listing = rows.map(row => {
+    const name = row.name;
+    const parts = shops.map(key => row[key] ?? null);
+    const total = parts.reduce((sum, p) => sum + (p?.total ?? 0), 0);
+    const linked = parts.reduce((sum, p) => sum + (p?.linked ?? 0), 0);
     return {
       name, label: name || t('readiness.noBrand'),
-      values: [xtrek?.total ?? null, biketrek?.total ?? null, total, linked],
-      linked: [xtrek?.linked, biketrek?.linked],
-      columns: [{ label: 'xTrek', total: null, ...xtrek }, { label: 'BIKETREK', total: null, ...biketrek },
-        { label: headers[3], total, linked, split: {
-          total: shopSum([xtrek, biketrek], 'total'), linked: shopSum([xtrek, biketrek], 'linked'),
+      values: [...parts.map(p => p?.total ?? null), total, linked],
+      linked: parts.map(p => p?.linked),
+      columns: [...parts.map((p, i) => ({ label: headers[i + 1], total: null, ...p })),
+        { label: headers[shops.length + 1], total, linked, split: {
+          total: shopSum(parts, 'total'), linked: shopSum(parts, 'linked'),
         } }],
     };
   });
@@ -451,7 +458,7 @@ function UnassignedBrands({ report, saved, loading }: { report: SupplierReadines
   function download() {
     const linked = t('readiness.linked');
     downloadCategoryCsv('znacky-bez-dodavatela.csv', spreadsheetCsv([
-      [...headers, 'xTrek · ' + linked, 'BIKETREK · ' + linked, t('invoiceProgress.supplier')],
+      [...headers, ...shops.map(key => t('readiness.' + key) + ' · ' + linked), t('invoiceProgress.supplier')],
       ...listing.map(row => [row.name, ...row.values, ...row.linked, '']),
     ]));
   }
@@ -466,9 +473,8 @@ function UnassignedBrands({ report, saved, loading }: { report: SupplierReadines
     {!loading && (!hubUser() || hubUser()?.role === 'admin') && <SupplierBrandRules report={report} saved={saved}/>}
     <div className="sr-summary">
       <span>{t('readiness.namedBrands')} <strong>{rows.filter(row => row.name).length}</strong></span>
-      <span>xTrek <strong>{number(report.unassigned.xtrek)}</strong></span>
-      <span>BIKETREK <strong>{number(report.unassigned.biketrek)}</strong></span>
-      <span>{t('readiness.ofLinked')} <strong>{number(listing.reduce((n, row) => n + row.values[3], 0))}</strong></span>
+      {shops.map(key => <span key={key}>{t('readiness.' + key)} <strong>{number(report.unassigned[key])}</strong></span>)}
+      <span>{t('readiness.ofLinked')} <strong>{number(listing.reduce((n, row) => n + (row.values[shops.length + 1] ?? 0), 0))}</strong></span>
     </div>
     <p className="sr-muted">{t('readiness.unassignedHelp')}</p>
     <div className="sr-scroll sr-unassigned">
@@ -481,7 +487,7 @@ function UnassignedBrands({ report, saved, loading }: { report: SupplierReadines
               {opened === row.name ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}{row.label}
             </button></th>
             {row.values.map((value, i) => <td key={headers[i + 1]} data-label={headers[i + 1]}>
-              {i === 2 ? <strong>{number(value)}</strong> : number(value)}
+              {i === shops.length ? <strong>{number(value)}</strong> : number(value)}
             </td>)}
           </tr>
           {opened === row.name && <tr className="sr-expanded"><td colSpan={headers.length}>
@@ -571,11 +577,24 @@ export function SupplierReadinessPage() {
           {' / '}{visible.reduce((n, r) => n + (r.invoices?.total || 0), 0)}</strong></span>
       </div>
       <p className="sr-muted">{t('readiness.scope')}</p>
+      {report.shop_audit && <details className="sr-muted">
+        <summary>{t('readiness.audit')}</summary>
+        {report.shop_audit.atomer_vs_saved && <p>{t('readiness.savedComparison', report.shop_audit.atomer_vs_saved)}</p>}
+        {(['xtrek_upgates', 'biketrek'] as const).map(key => {
+          const audit = report.shop_audit[key];
+          return <div key={key}><strong>{t('readiness.' + key)}</strong> · {audit
+            ? t('readiness.verification', {...audit, date: new Date(audit.as_of).toLocaleDateString(i18n.language)})
+            : t('readiness.unknown')}
+            {audit?.atomer && <p>{t('readiness.comparison', audit.atomer)}</p>}
+          </div>;
+        })}
+      </details>}
       <ReadinessTable key={access + ':' + report.snapshot} rows={visible} year={year} snapshot={report.snapshot}
         revision={!loading && (!hubUser() || hubUser()?.role === 'admin') ? report.portal_revision : undefined}
         saved={() => setRefresh(n => n + 1)}/>
       <p className="sr-muted">{t('readiness.attribution', {
         xtrek: formatNumber(report.unassigned.xtrek, i18n.language),
+        upgates: formatNumber(report.unassigned.xtrek_upgates, i18n.language),
         biketrek: formatNumber(report.unassigned.biketrek, i18n.language) })}</p>
     </>)}
   </section>;

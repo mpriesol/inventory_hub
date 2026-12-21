@@ -10,6 +10,8 @@ export type CountColumn = {
   linked?: number | null;
   missing?: number | null;
   split?: ItemSplit;
+  families?: number | null;
+  mapped?: number;
 };
 
 /** The first split is visible as soon as the enclosing report is opened. */
@@ -40,6 +42,16 @@ export function ItemCounts({ columns, label }: { columns: CountColumn[]; label: 
             <span role="rowheader">{t('itemCounts.' + kind)}</span>
             {columns.map(col => <span key={col.label} role="cell">{number(col.split?.[key]?.[kind])}</span>)}
           </div>)}
+        {key === 'total' && columns.some(col => col.families != null) &&
+          <div role="row" className="item-families">
+            <span role="rowheader">{t('itemCounts.families')}</span>
+            {columns.map(col => <span key={col.label} role="cell">{number(col.families)}</span>)}
+          </div>}
+        {key === 'linked' && columns.some(col => col.mapped != null) &&
+          <div role="row" className="item-mapped">
+            <span role="rowheader">{t('itemCounts.mapped')}</span>
+            {columns.map(col => <span key={col.label} role="cell">{number(col.mapped)}</span>)}
+          </div>}
       </React.Fragment>;
     })}
   </div>;
