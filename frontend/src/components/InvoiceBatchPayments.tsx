@@ -76,7 +76,7 @@ export function InvoiceBatchPayments({ selected, disabled, onApplied }: {
     }}><p>{t('invoiceArchive.batchPayment.help', { count: scope.length })}</p>
       <div className="fields">
         <label>{t('invoiceArchive.paymentDate')}<input required={!dateUnknown} disabled={dateUnknown} type="date" value={dateUnknown ? '' : paidDate} onChange={event => setPaidDate(event.target.value)} /></label>
-        <label><input type="checkbox" checked={dateUnknown} onChange={event => setDateUnknown(event.target.checked)} />{t('invoiceArchive.unknownPaymentDate')}</label>
+        <label className="check"><input type="checkbox" checked={dateUnknown} onChange={event => setDateUnknown(event.target.checked)} />{t('invoiceArchive.unknownPaymentDate')}</label>
         <label>{t('invoiceArchive.paymentMethod')}<select value={method} onChange={event => setMethod(event.target.value as InvoicePaymentMethod | '')}>
           <option value="">—</option>{invoicePaymentMethods.map(value => <option key={value} value={value}>{t(`invoiceArchive.paymentMethods.${value}`)}</option>)}</select></label>
       </div>

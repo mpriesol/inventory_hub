@@ -6882,6 +6882,15 @@
     }
   },
   "invoiceArchive": {
+    "detailGross": "Total incl. VAT",
+    "estimatedBalance": "Planned (estimate)",
+    "estimatedBalanceHelp": "The plan deducts recorded payments. Check the actual balance before paying.",
+    "noOriginal": "No original file or line items are available for this document yet.",
+    "paymentPlan": "Payment plan",
+    "planOverdue": "Overdue in plan",
+    "planAging": "Planned payments by due date",
+    "planEstimates": "The plan includes an estimated {{amount}}. Verify these documents ({{count}}) before paying.",
+    "excludedPayments": "The plan excludes documents with missing or conflicting data ({{count}}).",
     "serviceDocument": "Service invoice",
     "issuer": "Issuer",
     "isdocHelp": "Upload a Lasting ISDOC on its own. The Vavrys ISDOC is linked to its PDF after matching the lines and totals.",
@@ -6983,8 +6992,8 @@
       "over_90": "Over 90 days",
       "unknown_due": "No due date"
     },
-    "unknownAmounts": "{{count}} documents have incomplete amounts or payment information. Incomplete totals appear as —.",
-    "unknownPayments": "Payment information is incomplete for {{count}} documents. Outstanding totals appear as —; the aging chart includes only verified amounts.",
+    "unknownAmounts": "Some documents have no amount ({{count}}). The billed total is unknown.",
+    "unknownPayments": "Some payments are unverified ({{count}}). The aging chart includes only verified balances.",
     "unknownCurrency": "Unknown currency",
     "noChartData": "No data for this overview yet.",
     "status": {
@@ -7292,6 +7301,7 @@
     }
   },
   "invoiceCalendar": {
+    "estimatedPart": "Estimate {{amount}} ({{count}})",
     "sumMode": "Show amounts",
     "sumModes": {
       "both": "Total / Outstanding",
@@ -7321,16 +7331,16 @@
     "more": "+ {{count}}",
     "selectedDay": "Invoices on the selected day",
     "emptyDay": "No invoices matching the applied filters are due on this day.",
-    "noDueDate": "Invoices without a due date remain in the table and cannot be placed on the calendar. An unverified payment does not mean an unpaid invoice.",
+    "noDueDate": "Invoices without a due date appear in the list and overview only.",
     "retry": "Try again",
     "openMonth": "Open this month",
     "show": "Calendar and payment plan",
     "hide": "Hide calendar and payment plan",
     "periodTotal": "Remaining payments in the selected period",
     "remaining": "Remaining",
-    "unknownTotal": "Documents with unverified payments: {{count}}",
+    "unknownTotal": "Amount unavailable ({{count}})",
     "noPayments": "No documents in this period",
-    "summaryHelp": "Known remaining amounts grouped by due date. Unverified payments are excluded; credits do not reduce other invoice payments. Currencies are kept separate.",
+    "summaryHelp": "The plan includes estimates. Verify them before paying. Credits reduce a payment only after an offset. Each currency is shown separately.",
     "weekPlanning": "Weekly payment plan",
     "weekScope": "Monday to Sunday, restricted to the selected month in month view. Select a row to show invoices.",
     "unknownAmount": "Payment amount unverified"
@@ -8185,7 +8195,7 @@
     "lineCount": "Parsed lines: {{parsed}}. Stored lines: {{stored}}.",
     "ready": "Invoice lines are ready for receiving.",
     "printedGross": "Gross total printed on the original",
-    "historicalImport": "Historical supplier documents – leave payment status for review",
+    "historicalImport": "Historical supplier documents – keep missing payment data for review. Regular uploads default to unpaid.",
     "alternateSaved": "This PDF was saved as an alternate copy of the existing invoice.",
     "reviewDueDate": "The due dates differ. Open the invoice details to compare them and choose the recorded date.",
     "existingDocument": "This document is already in the archive. No duplicate record was created.",

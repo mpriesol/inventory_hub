@@ -28,6 +28,15 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 const element = id => document.querySelector(`[data-testid="${id}"]`);
 const required = id => { const result = typeof id === 'string' ? element(id) : id; assert(result, `${id} exists`); return result; };
 async function click(id) { await act(async () => { required(id).click(); await tick(); }); }
+async function checkUnknownPaymentDate(form) {
+  const date = required(form.querySelector('input[type=date]')), initial = date.value;
+  const label = required(form.querySelector('label.check input[type=checkbox]')).labels[0];
+  assert.equal(label.textContent, i18n.t('invoiceArchive.unknownPaymentDate'));
+  await click(label);
+  assert(date.disabled && !date.value);
+  await click(label);
+  assert(!date.disabled && date.value === initial);
+}
 async function input(id, value) { await act(async () => {
   const target = required(id), prototype = target.tagName === 'SELECT' ? dom.window.HTMLSelectElement.prototype : target.tagName === 'TEXTAREA' ? dom.window.HTMLTextAreaElement.prototype : dom.window.HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(prototype, 'value').set.call(target, value);
@@ -71,7 +80,9 @@ const invoices = new Map([[10, makeInvoice(10, { processing: { revision: 0, stat
   [12, makeInvoice(12, { total_amount: '0.00', total_with_vat: '0.00', finance: finance({ gross_amount: '0.00', paid_amount: '0.00', outstanding_amount: '0.00', status: 'paid', is_overdue: false }) })],
   [13, makeInvoice(13, { direction: 'sale', source_kind: 'shop', supplier_id: null, supplier_name: null, shop_code: 'biketrek', shop_name: 'BIKETREK' })]]);
 const stats = direction => ({ direction, total_invoices: 4, unpaid_count: 2, overdue_count: 2,
-  totals_by_currency: [{ currency: 'EUR', invoice_count: 3, total_amount: '200.00', outstanding_amount: null, unpaid_amount: null, overdue_amount: null, unpaid_count: 1, overdue_count: 1, unknown_amount_count: 0, unknown_outstanding_count: 1 },
+  totals_by_currency: [{ currency: 'EUR', invoice_count: 3, total_amount: '200.00', outstanding_amount: null, unpaid_amount: null, overdue_amount: null, unpaid_count: 1, overdue_count: 1, unknown_amount_count: 0, unknown_outstanding_count: 2,
+    plan: direction === 'purchase' ? { outstanding_amount: '170.00', overdue_amount: '70.00', estimated_amount: '100.00',
+      estimated_count: 1, excluded_count: 1, unpaid_count: 2, overdue_count: 1 } : undefined },
     { currency: 'USD', invoice_count: 1, total_amount: '20.00', outstanding_amount: '5.00', unpaid_amount: '5.00', overdue_amount: '0.00', unpaid_count: 1, overdue_count: 0, unknown_amount_count: 0 }],
   monthly: [{ month: '2026-10', currency: 'EUR', total_amount: '200.00', invoice_count: 3, unknown_amount_count: 0 }, { month: '2026-10', currency: 'USD', total_amount: '20.00', invoice_count: 1, unknown_amount_count: 0 }],
   aging: [{ bucket: '1_30', currency: 'EUR', outstanding_amount: '100.00', invoice_count: 1 }],
@@ -360,6 +371,7 @@ global.fetch = async (path, init = {}) => {
   await click('invoice-prev'); assert(element('invoice-row-10'));
   await click('invoice-payment-action-10');
   assert(required('invoice-payment-form').closest('dialog'));
+  await checkUnknownPaymentDate(required('invoice-payment-form'));
   assert.equal(router.state.location.pathname, '/invoices');
   await click(document.querySelector('dialog header button'));
   await click('invoice-receiving-action-10');
@@ -393,11 +405,16 @@ global.fetch = async (path, init = {}) => {
   await click('invoice-summary-toggle');
   assert(!required('invoice-dashboard').textContent.includes('220.00'), 'Currencies are never added together');
   assert(element('invoice-unknown-payments'), 'Unknown payment amounts are explained even when invoice totals are complete');
+  assert(required('invoice-dashboard').textContent.includes('170.00 EUR'), 'Plan includes the estimate once');
+  assert(required('invoice-plan-estimates').textContent.includes('100.00 EUR'), 'The estimated portion is labelled separately');
   await input('dashboard-currency', 'USD'); assert(required('invoice-dashboard').textContent.includes('20.00 USD'));
   assert(!required('invoice-dashboard').textContent.includes('200.00 EUR'));
   await click('invoice-select-page'); await click('invoice-batch-download');
   assert.deepEqual(calls.find(call => call.path === '/api/invoices/export').body, { invoice_ids: [10, 11, 12] });
   assert.equal(downloads.length, 1); assert.equal(downloads[0].filename, 'originals.zip');
+  await click('invoice-batch-payment-open');
+  await checkUnknownPaymentDate(required(document.querySelector('.invoice-batch-payments form')));
+  await click(document.querySelector('.invoice-batch-payments footer button[type=button]'));
   await click('invoice-status-overdue');
   const overdueUrl = new URL(calls.filter(call => call.path.startsWith('/api/invoices?')).at(-1).path, dom.window.location.href);
   assert.equal(overdueUrl.searchParams.get('is_overdue'), 'true'); assert.equal(overdueUrl.searchParams.has('payment_status'), false, 'Overdue includes partial payments too');
@@ -507,6 +524,18 @@ global.fetch = async (path, init = {}) => {
   assert(!required('invoice-error').textContent.includes('private'), 'Unexpected operation/status values are not rendered');
   assert(!required('invoice-error').textContent.includes('HTTP 400'));
   shopSyncMode = 'success'; await act(async () => { await i18n.changeLanguage('en'); });
+  invoices.set(81, makeInvoice(81, { original_filename: '', file_type: '', lines: [], items_count: 0,
+    finance: finance({ paid_amount: null, status: 'unknown', outstanding_amount: null, planned_outstanding_amount: '70.00', estimated: true, opening_required: true }) }));
+  await render('/invoices/81');
+  const provisional = required(document.querySelector('.invoice-balance'));
+  assert(provisional.textContent.includes(i18n.t('invoiceArchive.estimatedBalance')) && provisional.textContent.includes('70.00 EUR'));
+  assert(!element('invoice-original-download') && !document.body.textContent.includes(i18n.t('invoiceArchive.noLines')));
+  const hint = required(provisional.querySelector('button'));
+  await click(hint);
+  assert(!required(provisional.querySelector('[role=tooltip]')).hidden);
+  await act(async () => hint.dispatchEvent(new dom.window.KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })));
+  assert(required(provisional.querySelector('[role=tooltip]')).hidden);
+  invoices.delete(81);
   await render('/invoices/10');
   assert(calls.some(call => call.path === '/api/invoices/10'));
   const receipt = new URL(required('invoice-receiving-link').href);
@@ -554,6 +583,9 @@ global.fetch = async (path, init = {}) => {
   paymentMode = 'conflict'; await click('invoice-payment-open'); await input('invoice-payment-amount', '2.00'); await input('invoice-payment-date', '2026-10-22'); await click('invoice-payment-save');
   assert(element('invoice-conflict-reload')); assert(!element('invoice-payment-pending')); assert(required('invoice-edit-open').disabled);
   paymentMode = 'success'; await click('invoice-conflict-reload');
+  const historyDisclosure = required('invoice-reverse-101').closest('details');
+  assert(!historyDisclosure.open);
+  await click(historyDisclosure.querySelector('summary')); assert(historyDisclosure.open);
   await click('invoice-reverse-101'); await input('invoice-reverse-note', 'Duplicate bank statement entry'); await click('invoice-reverse-confirm');
   assert(required('invoice-payment-row-101').textContent.includes('Corrected by a subsequent entry')); assert(!element('invoice-reverse-101'));
   assert(calls.some(call => call.path === '/api/invoices/10/payments/101/reverse' && call.body.note === 'Duplicate bank statement entry'));
@@ -582,6 +614,9 @@ global.fetch = async (path, init = {}) => {
   await render('/invoices/14');
   assert.match(required('invoice-archived-receipts').textContent, /original receipt retained/i, 'Archived stock history remains visible without owning current handling');
   assert.equal(required('invoice-archived-receipt-link').getAttribute('href'), '/receiving/OLD-TEST-RECEIPT?supplier=fixture-vendor&session=88');
+  assert(required('invoice-processing-note').closest('[hidden]'));
+  await click('invoice-processing-toggle');
+  assert(!required('invoice-processing-note').closest('[hidden]'));
   assert(required('invoice-processing-preview').disabled, 'A reason is mandatory even for a preview');
   assert(!element('invoice-processing-confirm'));
   await input('invoice-processing-note', '  Paperwork reviewed; no goods received  ');
