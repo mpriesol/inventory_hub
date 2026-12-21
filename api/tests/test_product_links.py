@@ -133,6 +133,26 @@ class ProductLinksIdentityTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service, "load_identity_index", AsyncMock(return_value=index)):
             return await service._rows(SimpleNamespace(), SimpleNamespace(id=2), facts, choices, replacements)
 
+    async def test_colour_separator_only_for_manual_same_article_size_and_colour_order(self):
+        def attrs(color, size):
+            return [dict(name="Farba", value=color), dict(name="Veľkosť", value=size)]
+
+        local = dict(self.facts, sku="AB123-S", attributes=attrs("Jet Black Blue", "S"))
+        for color, size, code, mode, accepted in (
+                ("Jet Black / Blue", "S", "XY-AB123-S", "manual", True),
+                ("Jet Black / Blue", "S", "XY-AB123-S", "validated_barcode", False),
+                ("Jet Black / Blue", "M", "XY-AB123-S", "manual", False),
+                ("Jet Black / Blue", "", "XY-AB123-S", "manual", False),
+                ("Jet Black / Grey", "S", "XY-AB123-S", "manual", False),
+                ("Blue / Jet Black", "S", "XY-AB123-S", "manual", False),
+                ("Jet Black / Blue", "S", "XY-OTHER-AB123-S", "manual", False),
+                ("Jet Black / Blue", "S", "XY-ABC123-S", "manual", False)):
+            remote = dict(self.remote, code=code, is_variant=True, parent_code="PARENT",
+                          parent_id="901", attributes=attrs(color, size))
+            row, = await self.rows({1: local}, {1: (remote, mode, 1)})
+            self.assertEqual(row['status'], 'ready' if accepted else 'conflict', row)
+            self.assertEqual('variant_axes_conflict' in row['errors'], not accepted)
+
     async def test_replacement_requires_exact_nonempty_valid_barcode_sets(self):
         remote = {**self.remote, 'is_variant': True, 'parent_code': 'NEW-PARENT', 'parent_id': '800'}
         for is_variant in (False, True):

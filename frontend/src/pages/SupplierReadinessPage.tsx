@@ -586,6 +586,11 @@ export function SupplierReadinessPage() {
           return <div key={key}><strong>{t('readiness.' + key)}</strong> · {audit
             ? t('readiness.verification', {...audit, date: new Date(audit.as_of).toLocaleDateString(i18n.language)})
             : t('readiness.unknown')}
+            {!!audit?.identified_cards?.length && <details>
+              <summary>{t('readiness.identifiedCards', {n: audit.identified_cards.length})}</summary>
+              {audit.identified_cards.map((v, i) => <p key={i}>Hub #{v.product_id} · <code>{v.sku}</code> → {t('readiness.' + key)}
+                {' '}{v.parent && <><code>{v.parent}</code> / </>}<code>{v.code}</code></p>)}
+            </details>}
             {audit?.atomer && <p>{t('readiness.comparison', audit.atomer)}</p>}
             {!!audit?.atomer?.differences?.length && <details>
               <summary>{t('readiness.differences', {n: audit.atomer.differences.length})}</summary>

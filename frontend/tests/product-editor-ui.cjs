@@ -154,6 +154,13 @@ global.fetch = async (path, init = {}) => {
       manual_eans: null, attributes: row.attributes, canonical_product_id: null,
     }; }), mappings: [], blockers: [] });
   }
+  if (url.pathname === '/api/sku-policy/dependencies') {
+    assert.equal(init.method,'GET'); assert.equal(url.searchParams.get('product_id'),'1');
+    return reply({can_apply:false,missing:[],items:[{product_id:1,sku:rows.get(1).sku,active_offers:1,
+      aliases:['PREVIOUS-1'],shops:[{shop:'biketrek',code:'XX-001',variant:true,parent:'GRP-1',listed:true,
+        native_product_id:'444',native_variant_id:'555'}],impacts:{counts:{active_reservations:3},
+        stock_state:'confirmed',requires_review:['active_reservations'],unverified:[],refresh_required:[]}}]});
+  }
   if (url.pathname === '/api/sku-policy/migration-preview') {
     assert.equal(init.method,'POST'); assert.equal(body.items.length,1); assert.equal(body.items[0].product_id,1);
     assert.deepEqual(Object.keys(body).sort(),['items','verify_remote']);
@@ -877,6 +884,11 @@ const focusedCell = () => document.activeElement.closest('[data-testid^="cell-"]
   assert.equal(document.querySelectorAll('[role="dialog"]').length,1,'Only the migration dialog owns keyboard focus');
   assert(required('sku-migration-local').disabled && required('sku-migration-remote').disabled);
   assert(!element('sku-register-toggle'),'Read-only preview cannot create registry entries');
+  await click('sku-dependency-check');
+  const deps=required('sku-dependencies').textContent;
+  for(const token of ['PREVIOUS-1','BIKETREK','GRP-1','XX-001','555','444']) assert(deps.includes(token), token);
+  assert(required('sku-migration-local').disabled && required('sku-migration-remote').disabled);
+  assert(!calls.slice(beforeMigration).some(call=>call.method==='POST'),'Local dependencies only require a read');
   await input('sku-brand','Topeak'); await input('sku-source-code','0001410'); await input('sku-source-ref','Synthetic official variant evidence');
   await click('sku-leaf-confirmed');
   assert(!required('sku-migration-local').disabled);

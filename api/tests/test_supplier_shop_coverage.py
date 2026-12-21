@@ -99,6 +99,8 @@ class SupplierShopCoverageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(detail.variant_cards), 2)
             audit = detail.shop_audit["xtrek_upgates"]
             self.assertEqual((audit["saved"], audit["verified"], audit["identified"]), (1, 1, 1))
+            reviewed, = audit["identified_cards"]
+            self.assertEqual((reviewed["sku"], reviewed["code"], reviewed["parent"]), ("SECOND", "SECOND", "NEW"))
             self.assertEqual(audit["atomer"]["different_gtin"], 1)
             mismatch, = audit["atomer"]["differences"]
             self.assertEqual(mismatch["code"], "SECOND")

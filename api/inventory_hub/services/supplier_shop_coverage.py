@@ -261,6 +261,7 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop, legacy=None):
     audit = Counter()
     verified = set()
     differences = []
+    identified = []
     for identity, brand, labels, conflict, name in leaves:
         resolved = index.resolve(identity)
         card = index.products.get(resolved.product_id)
@@ -288,6 +289,9 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop, legacy=None):
                              for m in index.by_product[card.id])
             if mapped:
                 verified.add(resolved.mapping_id)
+            elif linked and len(identified) < 100:
+                identified.append(dict(product_id=card.id, sku=card.sku, code=identity.code,
+                                       parent=identity.parent_code if variant else None))
             audit["mapped" if mapped else "identified" if linked else "conflicts"
                   if conflict or resolved.status == "conflict" else "unresolved"] += 1
             if legacy is not None and identity.code in legacy:
@@ -349,6 +353,7 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop, legacy=None):
     if shop != "xtrek":
         saved = sum(map(len, index.by_product.values()))
         detail.shop_audit[shop] = dict(saved=saved, verified=len(verified), unverified=saved-len(verified),
+            identified_cards=identified,
             **{k: audit[k] for k in ("mapped", "identified", "conflicts", "unresolved")})
         if legacy is not None:
             detail.shop_audit[shop]["atomer"] = {k: audit[k] for k in (

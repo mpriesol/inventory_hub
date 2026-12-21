@@ -78,6 +78,22 @@ def axes(values):
     return result
 
 
+def _same_link_axes(local, remote, sku, target, mode):
+    """Only explicit targets with an exact article and size can equate a cosmetic colour separator."""
+    prefix, _, article = target['code'].partition('-')
+    for key in local.keys() & remote.keys():
+        if local[key] == remote[key]:
+            continue
+        if (key == 'color' and mode == 'manual' and target['is_variant']
+                and local.keys() == remote.keys() and local.get('size') and local['size'] == remote['size']
+                and (target['code'] == sku or (len(prefix) == 2 and prefix.isascii()
+                                               and prefix.isalpha() and article == sku))
+                and local[key].replace(' / ', ' ') == remote[key].replace(' / ', ' ')):
+            continue
+        return False
+    return True
+
+
 def remote_key(remote):
     return (remote['is_variant'], str(remote['external_id']))
 
@@ -465,7 +481,7 @@ async def _rows(db, shop, facts, choices, replacements=None, reviews=None, compl
                 row['status'] = 'already_linked'
         try:
             local_axes, remote_axes = axes(item['attributes']), axes(remote.get('attributes'))
-            if any(local_axes[key] != remote_axes[key] for key in local_axes.keys() & remote_axes.keys()):
+            if not _same_link_axes(local_axes, remote_axes, item['sku'], remote, mode):
                 row['errors'].append('variant_axes_conflict')
             if (remote['is_variant'] or local_axes) and (not local_axes or not remote_axes or local_axes.keys() != remote_axes.keys()):
                 row['warnings'].append('variant_axes_missing')
