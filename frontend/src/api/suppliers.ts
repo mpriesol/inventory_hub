@@ -245,11 +245,13 @@ export async function deleteSupplier(code: string): Promise<{ success: boolean; 
   });
 }
 
-export type CoverageSource = 'feed' | 'b2b' | 'biketrek' | 'xtrek';
+export type CoverageSource = 'feed' | 'b2b' | 'biketrek' | 'xtrek' | 'xtrek_upgates';
 
 export type ItemSplit = Partial<Record<'total' | 'linked' | 'missing', { parents: number; variants: number } | null>>;
 
 export interface CardCoverage {
+  families?: number | null;
+  mapped?: number;
   split?: ItemSplit;
   total: number | null;
   linked: number | null;
@@ -313,10 +315,17 @@ export interface SupplierReadinessReport {
   snapshot: string;
   year: number;
   items: SupplierReadiness[];
-  unassigned: Record<'biketrek' | 'xtrek', number | null>;
+  unassigned: Record<'biketrek' | 'xtrek', number | null> & { xtrek_upgates?: number | null };
+  shop_audit?: { atomer_vs_saved?: {saved: number; same_code: number; comparable: number; different_gtin: number;
+    both_resolved: number; different_card: number} } & Partial<Record<'xtrek_upgates' | 'biketrek', {
+    saved: number; verified: number; unverified: number; mapped: number; identified: number;
+    conflicts: number; unresolved: number; as_of: string;
+    atomer?: {same_code: number; comparable: number; different_gtin: number; both_resolved: number; different_card: number};
+  }>>;
   unassigned_brands?: Array<{
     name: string;
     xtrek: { total: number; linked: number; split?: ItemSplit } | null;
+    xtrek_upgates?: { total: number; linked: number; split?: ItemSplit } | null;
     biketrek: { total: number; linked: number; split?: ItemSplit } | null;
   }>;
 }

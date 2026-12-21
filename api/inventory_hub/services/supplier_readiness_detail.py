@@ -7,6 +7,9 @@ from sqlalchemy import select, text
 from inventory_hub.db_models import Product, Supplier, SupplierProduct
 from inventory_hub.services.sku_policy import brand_key, list_brands
 
+SHOPS = ("xtrek", "xtrek_upgates", "biketrek")
+SOURCES = ("feed", "b2b", *SHOPS)
+
 
 def item_counts(total, linked, missing, variants, linked_variants):
     """Split only observed item rows. A grouping header is not a second saleable item."""
@@ -31,6 +34,8 @@ class Breakdown:
         self.labels = defaultdict(set)
         self.cards = defaultdict(dict)
         self.variant_cards = set()
+        self.families = defaultdict(set)
+        self.shop_audit = {}
         self.counts = Counter()
         self.gaps = defaultdict(list)
         self.documents = defaultdict(set)
@@ -51,10 +56,10 @@ class Breakdown:
             return dict(total=linked + missing, linked=linked,
                         split=item_counts(linked + missing, linked, missing, variants, counts[name, True, True]))
 
-        rows = [dict(name=name, xtrek=coverage("xtrek", name), biketrek=coverage("biketrek", name))
-                for name in names]
+        shops = [k for k in SHOPS if k != "xtrek_upgates" or k in self.unassigned]
+        rows = [dict(name=name, **{k: coverage(k, name) for k in shops}) for name in names]
         return sorted(rows, key=lambda row: (
-            -sum(row[shop]["total"] for shop in ("xtrek", "biketrek") if row[shop]), row["name"].casefold()))
+            -sum(row[shop]["total"] for shop in shops if row[shop]), row["name"].casefold()))
 
     async def register(self, db, codes, connections=()):
         names = defaultdict(set)
@@ -118,7 +123,8 @@ class Breakdown:
             linked = previous[1] or linked
         self.cards[code][card_id] = (label, linked)
 
-    def record(self, code, name, source, total, linked, gaps=(), *, variants=0, linked_variants=0):
+    def record(self, code, name, source, total, linked, gaps=(), *, variants=0, linked_variants=0,
+               families=(), mapped=0):
         label = self.brand(name)
         self.labels[code].add(label)
         key = (code, label, source)
@@ -126,6 +132,8 @@ class Breakdown:
         self.counts[(*key, "linked")] += linked
         self.counts[(*key, "variants")] += variants
         self.counts[(*key, "linked_variants")] += linked_variants
+        self.families[key].update(families)
+        self.counts[(*key, "mapped")] += mapped
         if gaps:
             self.gaps[key].extend(gaps)
 
@@ -194,7 +202,9 @@ class Breakdown:
 
         coverage["card_split"] = item_counts(coverage["cards"], coverage["linked_cards"], None,
                                              count("variants"), count("linked_variants"))
-        for source in ("feed", "b2b", "xtrek", "biketrek"):
+        for source in SOURCES:
+            if source not in coverage:
+                continue
             data = coverage[source]
             if data["source"] == "hub_links":
                 # A fallback is a count of listed links, with no brand-level snapshot.
@@ -202,6 +212,10 @@ class Breakdown:
                     data.pop("split", None)
                 continue
             observed = data["total"] == count(source) and not data["source"].endswith("_partial")
+            data["families"] = (len(set().union(*(self.families[code, label, source] for label in labels)))
+                                if observed and not count(source, "unknown_parent") else None)
+            if data["source"] == "upgates_cache":
+                data["mapped"] = count(source, "mapped")
             data["split"] = item_counts(data["total"], data["linked"], data["missing"],
                                         count(source, "variants") if observed else None,
                                         count(source, "linked_variants"))
@@ -220,12 +234,14 @@ class Breakdown:
         rows = []
         for label in sorted(self.labels[code], key=lambda s: (not s, s.casefold())):
             result = {k: self.counts[code, label, k] for k in ("cards", "linked_cards")}
-            for source in ("feed", "b2b", "xtrek", "biketrek"):
+            for source in SOURCES:
+                if source not in coverage:
+                    continue
                 data = coverage[source]
                 total = self.counts[code, label, source]
                 linked = self.counts[code, label, source, "linked"]
                 unknown = data["total"] is None or data["source"].endswith("_partial")
-                if not total and source in ("xtrek", "biketrek") and data.get("partial"):
+                if not total and source in SHOPS and data.get("partial"):
                     unknown = True
                 result[source] = dict(data, total=None if unknown and not total else total,
                                       linked=linked if total or not unknown else None,

@@ -124,10 +124,11 @@ class SupplierCatalogCoverageTests(unittest.IsolatedAsyncioTestCase):
             detail = Breakdown()
             coverage = (await catalog_coverage(db, {"paul-lange"}, detail=detail))["paul-lange"]
             detail.card('paul-lange', 'A', card.id, True)
-            detail.variant_cards.add(card.id)
+            self.assertEqual(detail.variant_cards, {card.id})
             unavailable = dict(total=None, linked=None, missing=None, source='unavailable')
             coverage.update(xtrek=unavailable.copy(), biketrek=unavailable.copy())
             brands = detail.rows('paul-lange', coverage)
+            self.assertEqual(coverage['feed']['families'], 1)
             self.assertEqual(coverage['feed']['split'], dict(
                 total=dict(parents=1, variants=2), linked=dict(parents=0, variants=1),
                 missing=dict(parents=1, variants=1)))

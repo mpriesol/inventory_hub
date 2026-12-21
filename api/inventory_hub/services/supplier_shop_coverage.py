@@ -1,6 +1,7 @@
 """Read-only shop coverage from dated catalogues and active Hub identities."""
 import asyncio
 from collections import Counter, defaultdict
+from dataclasses import replace
 from datetime import datetime, timezone
 import sqlite3
 
@@ -20,6 +21,19 @@ from inventory_hub.services.sku_policy import brand_key
 from inventory_hub.services.upgates import UpgatesParameterError, variant_attributes
 from inventory_hub.services.supplier_readiness_detail import Breakdown, item_counts
 from inventory_hub.services.supplier_catalog_coverage import active_offers
+
+
+def _xtrek_upgates(shop_id, *, strict=False):
+    """Only xTrek's own Upgates cache. Atomer has no Upgates native IDs."""
+    from inventory_hub.routers import upgates_sync as pull
+
+    cache = pull._cache_load("xtrek")
+    if not shop_id or not isinstance(cache, dict):
+        return None
+    observed = datetime.fromisoformat(cache["pulled_at"])
+    if observed.tzinfo is None:
+        observed = observed.replace(tzinfo=timezone.utc)
+    return _bike_leaves(shop_id, cache["products"], observed, strict=strict)
 
 
 def _biketrek(shop_id, *, strict=False, reviewed_variants=frozenset()):
@@ -113,7 +127,8 @@ def _atomer(source, observed, rows, refs=None):
     else:
         inherited = {row["code"]: row.get("brand") for row in rows if not row.get("conflict")}
     parents = {parent for row in rows if (parent := row.get("parent_code") or row.get("parent"))
-               and row["code"] != parent}
+               and row["code"] != parent and parent != "0"}
+    occurrences = Counter(row["code"] for row in rows)
     leaves = []
     for row in rows:
         code = row["code"]
@@ -122,8 +137,10 @@ def _atomer(source, observed, rows, refs=None):
         if code in parents:
             continue
         parent = row.get("parent_code") or row.get("parent") or ""
+        if parent in ("0", code):
+            parent = ""
         identity = RemoteIdentity(0, code, parent_code=parent, barcodes=(row.get("ean") or "",))
-        conflict = row.get("conflict") or any(reason.startswith(("source_identity", "source_duplicate", "source_parent"))
+        conflict = occurrences[code] > 1 or row.get("conflict") or any(reason.startswith(("source_identity", "source_duplicate", "source_parent"))
                                               for reason in row.get("reasons", []))
         brand = row.get("brand") or inherited.get(parent)
         leaves.append((identity, brand if isinstance(brand, str) else "", set(), conflict, row.get("name") or ""))
@@ -141,19 +158,24 @@ def _overlay(full, latest, refs):
         conflict = conflict or occurrences[item.code] > 1
         if refs.get(item.code, item.code) in parents:
             continue
+        parent = refs.get(item.parent_code, item.parent_code)
+        if parent is None or parent == item.code:
+            conflict = True
+            parent = ""
+        item = replace(item, parent_code=parent)
         old = merged.get(item.code)
         if old:
             prior, old_brand, _, blocked, previous_name = old
             left, right = barcode_keys(prior.barcodes), barcode_keys(item.barcodes)
             conflict = (blocked or conflict or bool(left and right and not left.intersection(right))
                         or bool(brand and old_brand and brand_key(brand) != brand_key(old_brand))
-                        or bool(prior.parent_code and item.parent_code
-                                and prior.parent_code != refs.get(item.parent_code, item.parent_code)))
-            if conflict or (not right and left):
-                item = prior
+                        or bool(prior.parent_code and parent and prior.parent_code != parent))
+            item = prior if conflict else replace(item, parent_code=parent or prior.parent_code,
+                                                  barcodes=prior.barcodes if left and not right else item.barcodes)
             brand, name = old_brand or brand, name or previous_name
         merged[item.code] = (item, brand, labels, conflict, name)
-    return "atomer_combined", full[1], list(merged.values())
+    parents.update(row[0].parent_code for row in merged.values() if row[0].parent_code and not row[3])
+    return "atomer_combined", full[1], [row for key, row in merged.items() if key not in parents]
 
 
 async def _xtrek(db, archive=None):
@@ -229,9 +251,11 @@ async def _supplier_barcodes(db, snapshots):
     return owners
 
 
-def _counts(leaves, index, sources, detail, barcodes, codes, shop):
+def _counts(leaves, index, sources, detail, barcodes, codes, shop, legacy=None):
     total, matched = Counter(), Counter()
     unknown = Counter()
+    audit = Counter()
+    verified = set()
     for identity, brand, labels, conflict, name in leaves:
         resolved = index.resolve(identity)
         card = index.products.get(resolved.product_id)
@@ -245,6 +269,32 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop):
         linked = bool(card and not conflict)
         variant = (bool(identity.parent_code and identity.parent_code != identity.code)
                    if identity.is_variant is None else identity.is_variant)
+        mapped = False
+        if linked and variant and identity.parent_code and identity.parent_code != identity.code:
+            detail.variant_cards.add(card.id)
+        if shop == "xtrek":
+            if legacy is not None:
+                legacy[identity.code] = (card.id if linked else None, barcode_keys(identity.barcodes), bool(conflict))
+        else:
+            if linked and resolved.mapping_id and identity.external_id:
+                mapped = any(m.id == resolved.mapping_id and m.native_id == identity.external_id
+                             and m.external_product_id == identity.external_product_id
+                             and (not variant or m.parent_code == identity.parent_code)
+                             for m in index.by_product[card.id])
+            if mapped:
+                verified.add(resolved.mapping_id)
+            audit["mapped" if mapped else "identified" if linked else "conflicts"
+                  if conflict or resolved.status == "conflict" else "unresolved"] += 1
+            if legacy is not None and identity.code in legacy:
+                prior, old_keys, blocked = legacy[identity.code]
+                keys = barcode_keys(identity.barcodes)
+                audit["same_code"] += 1
+                if keys and old_keys:
+                    audit["comparable"] += 1
+                    audit["different_gtin"] += int(keys.isdisjoint(old_keys))
+                if linked and prior and not blocked:
+                    audit["both_resolved"] += 1
+                    audit["different_card"] += int(card.id != prior)
         suppliers = sources.get(resolved.product_id)
         if not suppliers and shop_brand in detail.preferred and not (card_brand and card_brand != shop_brand):
             # The operator assigns responsibility, never a GTIN, card or source link.
@@ -282,8 +332,18 @@ def _counts(leaves, index, sources, detail, barcodes, codes, shop):
             if linked:
                 detail.card(code, label, card.id, code in sources.get(card.id, ()))
             gap = (identity.code, name, next(iter(identity.barcodes), ""), issue)
+            if variant and not identity.parent_code:
+                detail.counts[code, label, shop, "unknown_parent"] += 1
             detail.record(code, label, shop, 1, int(linked), () if linked else (gap,),
-                          variants=int(variant), linked_variants=int(linked and variant))
+                          variants=int(variant), linked_variants=int(linked and variant), mapped=int(mapped),
+                          families=(identity.parent_code,) if variant and identity.parent_code else ())
+    if shop != "xtrek":
+        saved = sum(map(len, index.by_product.values()))
+        detail.shop_audit[shop] = dict(saved=saved, verified=len(verified), unverified=saved-len(verified),
+            **{k: audit[k] for k in ("mapped", "identified", "conflicts", "unresolved")})
+        if legacy is not None:
+            detail.shop_audit[shop]["atomer"] = {k: audit[k] for k in (
+                "same_code", "comparable", "different_gtin", "both_resolved", "different_card")}
     return total, matched, unknown
 
 
@@ -316,10 +376,12 @@ async def shop_coverage(db, supplier_codes: set[str], *, detail=None, archive=No
     result = {code: {} for code in supplier_codes}
     unattributed = {}
     snapshots = {}
-    for shop in ("biketrek", "xtrek"):
-        if shop == "biketrek":
+    for shop in ("xtrek", "xtrek_upgates", "biketrek"):
+        native = "xtrek" if shop == "xtrek_upgates" else shop
+        if shop != "xtrek":
             try:
-                snapshot = await asyncio.to_thread(_biketrek, shops.get(shop, 0))
+                reader = _biketrek if shop == "biketrek" else _xtrek_upgates
+                snapshot = await asyncio.to_thread(reader, shops.get(native, 0))
             except (OSError, KeyError, TypeError, ValueError, AttributeError):
                 # Missing or malformed snapshots must never mean an empty shop.
                 snapshot = None
@@ -328,11 +390,19 @@ async def shop_coverage(db, supplier_codes: set[str], *, detail=None, archive=No
         if snapshot:
             snapshots[shop] = snapshot
             continue
-        listed = await db.execute(select(ShopProduct.product_id, ShopProduct.is_variant).distinct().where(
-            ShopProduct.shop_id == shops.get(shop), ShopProduct.retired_at.is_(None), ShopProduct.is_listed))
+        if shop == "xtrek":
+            unattributed[shop] = None
+            for code in supplier_codes:
+                result[code][shop] = dict(total=None, missing=None, linked=None, as_of=None, source="unavailable")
+            continue
+        listed = await db.execute(select(ShopProduct.product_id, ShopProduct.is_variant, ShopProduct.parent_code,
+            ShopProduct.external_code, ShopProduct.native_id, ShopProduct.external_product_id).where(
+            ShopProduct.shop_id == shops.get(native), ShopProduct.retired_at.is_(None), ShopProduct.is_listed))
         kinds = defaultdict(set)
-        for card, variant in listed:
+        for card, variant, parent, sku, leaf_id, parent_id in listed:
             kinds[card].add(variant)
+            if variant and parent and parent != sku and leaf_id and parent_id:
+                detail.variant_cards.add(card)
         counts, variants, ambiguous = Counter(), Counter(), set()
         for card, flags in kinds.items():
             direct = sources.get(card, ())
@@ -341,7 +411,8 @@ async def shop_coverage(db, supplier_codes: set[str], *, detail=None, archive=No
                 ambiguous.update(direct)
             elif True in flags:
                 variants.update(direct)
-        unattributed[shop] = None
+        if shop != "xtrek_upgates":
+            unattributed[shop] = None
         for code in supplier_codes:
             result[code][shop] = dict(total=None, missing=None, linked=counts[code], as_of=None, source="hub_links",
                                       split=item_counts(None, counts[code], None, None,
@@ -353,8 +424,9 @@ async def shop_coverage(db, supplier_codes: set[str], *, detail=None, archive=No
         identifiers = (await db.execute(select(ProductIdentifier.product_id, ProductIdentifier.identifier_type,
                                                 ProductIdentifier.value).where(ProductIdentifier.identifier_type.in_(
             (*VERIFIED_BARCODE_TYPES, IdentifierType.internal_sku))))).all()
+        legacy = {} if "xtrek" in snapshots else None
         for shop, (source, as_of, leaves) in snapshots.items():
-            shop_id = shops.get(shop, 0) if shop == "biketrek" else 0
+            shop_id = 0 if shop == "xtrek" else shops.get("xtrek" if shop == "xtrek_upgates" else shop, 0)
             mappings = []
             if shop_id:
                 mappings = (await db.execute(select(
@@ -366,7 +438,31 @@ async def shop_coverage(db, supplier_codes: set[str], *, detail=None, archive=No
             index = await asyncio.to_thread(IdentityIndex, shop_id, products, mappings, identifiers,
                                             canonical_aliases=aliases)
             totals, matched, unknown = await asyncio.to_thread(
-                _counts, leaves, index, sources, detail, barcodes, supplier_codes, shop)
+                _counts, leaves, index, sources, detail, barcodes, supplier_codes, shop,
+                legacy if shop != "biketrek" else None)
+            if shop in detail.shop_audit:
+                detail.shop_audit[shop]["as_of"] = as_of
+            if shop == "xtrek" and shops.get("xtrek"):
+                # Independently compare all saved new-shop codes to the legacy
+                # export, even when the Upgates listing is absent or outdated.
+                saved = await db.execute(select(ShopProduct.external_code, ShopProduct.product_id).where(
+                    ShopProduct.shop_id == shops["xtrek"], ShopProduct.retired_at.is_(None)))
+                audit = Counter()
+                for sku, pid in saved:
+                    audit["saved"] += 1
+                    if sku not in legacy:
+                        continue
+                    audit["same_code"] += 1
+                    prior, keys, blocked = legacy[sku]
+                    known = barcode_keys(index.product_barcodes.get(pid, ()))
+                    if known and keys:
+                        audit["comparable"] += 1
+                        audit["different_gtin"] += int(keys.isdisjoint(known))
+                    if prior and not blocked:
+                        audit["both_resolved"] += 1
+                        audit["different_card"] += int(prior != pid)
+                detail.shop_audit["atomer_vs_saved"] = {k: audit[k] for k in (
+                    "saved", "same_code", "comparable", "different_gtin", "both_resolved", "different_card")}
             del index
             detail.unassigned[shop] = unknown
             unattributed[shop] = unknown.total()

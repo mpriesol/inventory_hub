@@ -378,7 +378,7 @@ async def supplier_readiness_report(request: Request, year: int = Query(ge=2000,
 @router.get("/suppliers/readiness/gaps", dependencies=[Depends(operator_access)])
 async def supplier_readiness_gaps(request: Request, snapshot: str = Query(pattern=r"^[a-f0-9]{32}$"),
                                   supplier: str = Query(max_length=100),
-                                  source: str = Query(pattern="^(feed|b2b|xtrek|biketrek)$"),
+                                  source: str = Query(pattern="^(feed|b2b|xtrek|xtrek_upgates|biketrek)$"),
                                   brand: str | None = Query(None, max_length=255),
                                   offset: int = Query(0, ge=0), db: AsyncSession = Depends(get_session)):
     from inventory_hub.services.supplier_readiness_detail import gap_page

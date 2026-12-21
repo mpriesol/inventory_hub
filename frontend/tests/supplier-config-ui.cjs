@@ -84,7 +84,7 @@ global.fetch = async (path, init = {}) => {
         feed_configured: true, b2b_configured: false, formats: ['PDF'],
         invoices: { total: 3, parsed: year === 2024 ? 1 : 2, headers: 1, credits: 1 },
         availability: {source:'products'}, coverage: { cards: 9, linked_cards: 7, feed: { total: 12, linked: 9, missing: 3, excluded: {missing: 2}, preview: {candidate: 1, unresolved: 2}, source: 'catalog', as_of: '2024-01-02' },
-          b2b: unknown, xtrek: { ...unknown, linked: 2, source: 'hub_links' },
+          b2b: unknown, xtrek: unknown, xtrek_upgates: { ...unknown, linked: 2, source: 'hub_links' },
           biketrek: { total: 9, linked: 9, missing: 0, as_of: '2024-01-02', source: 'upgates_cache' } } },
       { subject: 'pending:1', name: 'Pending', code: null, aliases: [], card: 'pending',
         feed_configured: null, b2b_configured: null, formats: null, invoices: null, coverage: null },
@@ -95,6 +95,7 @@ global.fetch = async (path, init = {}) => {
     if (year === 2024) data.items[0].invoice_check = {source:'b2b', through:'2024-12-30', checked:'2024-12-31',
       complete:true, invoice_count:3, expected:4, found:4, review:0, extra:0, missing:0, undated:0};
     const coverage = data.items[0].coverage;
+    coverage.feed.families = 3; coverage.biketrek.mapped = 7;
     coverage.card_split = {total:{parents:4,variants:5},linked:{parents:2,variants:5}};
     coverage.feed.split = {total:{parents:3,variants:9},linked:{parents:2,variants:7},missing:{parents:1,variants:2}};
     data.items[0].brands = [{name: 'North Peak', invoices: 1, coverage: data.items[0].coverage}];
@@ -431,7 +432,7 @@ async function input(element, value) {
   assert.match(supplierRows()[0].querySelector('.sr-ready[title*="B2B"]').textContent, /Zhoda do.*2024/);
   assert.match(supplierRows()[1].textContent, /Bez zoznamu/);
   assert.deepEqual([...supplierRows()[0].querySelectorAll('td')].map(cell => cell.textContent.split('Zhoda do')[0]),
-    ['Načítaný', 'Z produktov', 'Nie', 'Áno', '2 / 1', 'Áno, z objednávky', '3k ' + new Date('2024-12-30').toLocaleDateString('sk', {timeZone:'Europe/Bratislava'}), '9', '7', '12 / 3', '—', 'Väzby 2', '9 / 0']);
+    ['Načítaný', 'Z produktov', 'Nie', 'Áno', '2 / 1', 'Áno, z objednávky', '3k ' + new Date('2024-12-30').toLocaleDateString('sk', {timeZone:'Europe/Bratislava'}), '9', '7', '12 / 3', '—', '—', 'Väzby 2', '9 / 0']);
   assert(document.querySelector('.sr-spin'), 'Cached result renders before refresh finishes');
   await act(async () => { finishReadiness(); await tick(); });
   assert.equal(document.querySelector('.sr-spin'), null);
@@ -498,8 +499,11 @@ async function input(element, value) {
   assert(document.querySelector('.sr-brand').textContent.includes('North Peak'));
   assert(supplierRows()[0].nextElementSibling.classList.contains('sr-brand'));
   const detail = document.querySelector('#supplier-item-counts');
+  assert(detail.querySelector('.item-families').textContent.includes('3'));
+  assert(detail.querySelector('.item-mapped').textContent.includes('7'));
+  assert(detail.textContent.includes('xTrek · Atomer') && detail.textContent.includes('xTrek · Upgates'));
   const firstParts = () => [...detail.querySelectorAll('.item-part')].map(r => [...r.children].map(c => c.textContent));
-  assert.deepEqual(firstParts()[0].slice(0,5), ['z toho materské produkty','4','2','3','—']);
+  assert.deepEqual(firstParts()[0].slice(0,5), ['bez doloženého rodiča','4','2','3','—']);
   assert.deepEqual(firstParts()[1].slice(0,5), ['z toho varianty','5','5','9','—']);
   await click(detail.querySelector('.item-missing button'));
   assert.deepEqual(firstParts().slice(2).map(row=>row[3]), ['1','2']);

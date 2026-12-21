@@ -13,7 +13,21 @@ from inventory_hub.db_models import Product, Shop, Supplier, SupplierProduct
 from inventory_hub.db_models_ext import ProductSupplySource, ShopProduct
 from inventory_hub.routers import upgates_sync
 from inventory_hub.services.supplier_readiness_detail import Breakdown
-from inventory_hub.services.supplier_shop_coverage import shop_coverage
+from inventory_hub.services.supplier_shop_coverage import _atomer, _overlay, shop_coverage
+
+
+class AtomerParentTests(unittest.TestCase):
+    def test_partial_observation_preserves_explicit_parent_and_blocks_disagreement(self):
+        now = datetime.now(timezone.utc)
+        full = _atomer("atomer_admin", now, [dict(code="PARENT"), dict(code="SKU", parent="PARENT")])
+        for value, blocked in (("", False), ("23", False), ("OTHER", True), ("24", True)):
+            partial = _atomer("atomer_buyers", now, [dict(code="SKU", parent=value, ean="4006381333931")])
+            rows = _overlay(full, partial, {"23": "PARENT", "24": None})[2]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][0].parent_code, "PARENT")
+            self.assertEqual(bool(rows[0][3]), blocked)
+            if not blocked:
+                self.assertEqual(rows[0][0].barcodes, ("4006381333931",))
 
 
 @unittest.skipUnless(fixture.TEST_URL, "Dedicated localhost *_catalog_test database required")
@@ -50,6 +64,44 @@ class SupplierShopCoverageTests(unittest.IsolatedAsyncioTestCase):
                              dict(source="hub_links", total=None, missing=None, as_of=None, linked=1,
                                   split=dict(total=None, missing=None, linked=dict(parents=0, variants=1))))
             self.assertEqual(unknown, {"biketrek": None, "xtrek": None})
+            self.assertEqual(data["receipt-test"]["xtrek"]["source"], "unavailable")
+
+    async def test_two_xtreks_never_share_native_ids_and_hub_counts_each_variant_once(self):
+        upgates_sync._cache_save("xtrek", [
+            dict(code="NEW", product_id=1, variants=[
+                dict(code="RECEIPT-A", variant_id=2, ean="4006381333931"),
+                dict(code="SECOND", variant_id=3, ean="5901234123457")])])
+        async with self.sessions.begin() as db:
+            shop = await db.scalar(select(Shop).where(Shop.code == "xtrek"))
+            if not shop:
+                shop = Shop(code="xtrek", name="xTrek")
+                db.add(shop)
+                await db.flush()
+            db.add(ShopProduct(shop_id=shop.id, product_id=self.product_id, external_code="RECEIPT-A",
+                               is_variant=True, parent_code="NEW", external_product_id="1", external_variant_id="2"))
+            db.add(Product(sku="SECOND", name="Second", brand="Peak"))
+            db.add(AtomerAvailabilityRun(id="old", status="ready", trigger="manual", request_hash="hash",
+                warehouse_id=self.warehouse_id, source_fetched_at=datetime.now(timezone.utc),
+                document={"source": [dict(code="RECEIPT-A", parent_code="OLD", ean="4006381333931"),
+                                     dict(code="SECOND", brand="Peak", ean="4000000000006")]}))
+            await db.flush()
+            detail = Breakdown()
+            detail.owners["Peak"] = "receipt-test"
+            data, unknown = await shop_coverage(db, {"receipt-test"}, detail=detail)
+            row = data["receipt-test"]
+            combined = dict(row, cards=1, feed=dict(total=None, linked=None, missing=None, source='unavailable'))
+            detail.rows("receipt-test", combined)
+            self.assertEqual(combined["card_split"]["total"], dict(parents=0, variants=2))
+            self.assertEqual(row["xtrek"]["source"], "atomer_buyers")
+            self.assertEqual(row["xtrek_upgates"]["source"], "upgates_cache")
+            self.assertEqual(row["xtrek_upgates"]["mapped"], 1)
+            self.assertEqual(row["xtrek_upgates"]["families"], 1)
+            self.assertEqual(len(detail.variant_cards), 2)
+            audit = detail.shop_audit["xtrek_upgates"]
+            self.assertEqual((audit["saved"], audit["verified"], audit["identified"]), (1, 1, 1))
+            self.assertEqual(audit["atomer"]["different_gtin"], 1)
+            self.assertEqual(audit["atomer"]["same_code"], 2)
+            self.assertEqual(len((await db.scalars(select(ShopProduct))).all()), 2)
 
     async def test_catalog_brand_only_fills_blanks_and_rejects_conflicting_gtin_attribution(self):
         async with self.sessions.begin() as db:
