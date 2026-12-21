@@ -659,6 +659,44 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
             self.assertFalse((await plan.build(db))[0])
         await self.assert_no_inventory_effects()
 
+    async def test_lasting_verified_xml_guarded_creation_resume_and_replay(self):
+        from datetime import datetime, timezone
+        from test_lasting_catalog import PRODUCTS
+        from inventory_hub.adapters import lasting_catalog
+        from inventory_hub.db_models import SupplierFeed, SupplierFeedRun, FeedRunStatus
+        from inventory_hub.services import catalog
+        from inventory_hub.services.inventory_matching import plan, write
+        self.config('lasting', {'name': 'Lasting', 'is_active': True})
+        path = self.data_root / 'listing.xml'
+        path.write_text(PRODUCTS.replace('SOCK 900', 'Testmerino čierne'))
+        now = datetime.now(timezone.utc)
+        async with self.sessions.begin() as db:
+            await db.execute(text("UPDATE suppliers SET code='lasting', name='Lasting' WHERE id=:sid"),{'sid':self.supplier_id})
+            await db.execute(text("""INSERT INTO sku_brands(code,name,kind,suppliers,source_ref,created_by)
+                VALUES ('LA','Lasting','brand','[{"name":"Lasting"}]','test','test')"""))
+            await db.execute(text("""INSERT INTO sku_brand_aliases(alias_key,brand_id,alias,source_ref,created_by)
+                SELECT 'lasting',id,name,'test','test' FROM sku_brands WHERE code='LA'"""))
+            feed = SupplierFeed(supplier_id=self.supplier_id,code='products',name='Listing',feed_type='products')
+            run = SupplierFeedRun(feed=feed,run_number=1,status=FeedRunStatus.completed,items_fetched=2)
+            db.add(run)
+            await db.flush()
+            feed.last_run_id, feed.last_run_at = run.id, now
+            await catalog.store_catalog_records(db,feed,run,lasting_catalog.parse_catalog(path,'lasting',{}),now)
+            await db.flush()
+            items, stats = await plan.build(db)
+            self.assertEqual([x['sku'] for x in items], ['LA-SOCK-900M','LA-SOCK-900S'], stats)
+            delta, receipts = await write.page(db,items[:1],17,'test')
+            self.assertEqual((delta['created'],delta['linked']), (1,1),receipts)
+            self.assertEqual((await write.page(db,items[:1],18,'test'))[0]['skipped'],1)
+            self.assertEqual([x['sku'] for x in (await plan.build(db))[0]], ['LA-SOCK-900S'])
+            await db.execute(text("UPDATE supplier_feed_items_raw SET raw_data='{}' WHERE run_id=:run"),{'run':run.id})
+            self.assertEqual((await write.page(db,items[1:],19,'test'))[0]['skipped'],1)
+            self.assertFalse((await plan.build(db))[0])
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM product_sku_identities WHERE source_ref LIKE 'lasting:%'")),1)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM products WHERE sku LIKE 'LA-%'")),1)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM shop_products")),0)
+        await self.assert_no_inventory_effects()
+
     async def test_ariga_native_sku_and_model_without_inventing_a_barcode(self):
         from datetime import datetime, timezone
         from catalog_fixtures import product

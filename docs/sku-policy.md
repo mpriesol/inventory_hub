@@ -34,6 +34,8 @@ textom, vrátane úvodných núl, interpunkcie a veľkosti písmen.
 
 ## Automatické vytvorenie z feedu
 
+Pre [Lasting](lasting.md#feed-a-b2b) platí potvrdenie výrobcom vydaného `VARIANT_CODE` výlučne v pôvodnom produktovom XML s overeným EAN a osami. Nové výrobné SKU má predponu `LA-`. Rodičovské `CODE` sa na výrobný kód variantu nepoužíva. Existujúcej karte ostáva jej SKU.
+
 V spoločnom mapovaní dodávateľa sa osobitne mapujú **Kód dodávateľa** (`code`)
 a **Kód výrobku u výrobcu** (`manufacturer_code`). Pri výrobnom poli treba
 raz potvrdiť, že obsahuje kód konkrétneho variantu a balenia vydaný výrobcom.

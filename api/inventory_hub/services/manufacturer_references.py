@@ -20,6 +20,26 @@ PAUL_LANGE_SHIMANO_REFERENCES = {
 }
 
 
+async def lasting_originals(db, sources):
+    """Read only the requested Lasting observations. Never infer a code from a supplier SKU."""
+    from sqlalchemy import select, tuple_
+    from inventory_hub.db_models import Supplier, SupplierFeed, SupplierFeedItemRaw as Raw, SupplierProduct
+
+    keys = [(s['run_id'], s['source_hash']) for s in sources
+            if s.get('supplier') == 'lasting' and s.get('feed_key') == 'products'
+            and s.get('run_id') and s.get('source_hash') and s.get('id')]
+    if not keys:
+        return {}
+    rows = await db.execute(select(Raw.run_id, Raw.item_hash, Raw.supplier_product_id, Raw.raw_data)
+        .join(SupplierFeed, SupplierFeed.id == Raw.feed_id)
+        .join(Supplier, Supplier.id == SupplierFeed.supplier_id)
+        .join(SupplierProduct, SupplierProduct.id == Raw.supplier_product_id)
+        .where(Supplier.code == 'lasting', SupplierFeed.code == 'products', SupplierFeed.feed_type == 'products',
+               SupplierProduct.supplier_id == Supplier.id, SupplierProduct.source_feed_id == Raw.feed_id,
+               Raw.processed, Raw.processing_error.is_(None), tuple_(Raw.run_id, Raw.item_hash).in_(keys)))
+    return {(run, digest, pid): raw for run, digest, pid, raw in rows}
+
+
 def native_manufacturer_item(source):
     if source.get("supplier") == "ticket-to-the-moon":
         from inventory_hub.adapters.ticket_to_the_moon_catalog import confirmed_variant

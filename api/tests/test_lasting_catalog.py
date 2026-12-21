@@ -35,6 +35,29 @@ class LastingCatalogTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "feed.xml"
 
+    def test_confirmed_manufacturer_code_comes_only_from_the_matching_raw_leaf(self):
+        self.path.write_text(PRODUCTS)
+        obj, raw = lasting_catalog.parse_catalog(self.path, "lasting", {})[0]
+        source = dict(obj.model_dump(), run_id=13)
+        proof = lasting_catalog.confirmed_article(source, raw)
+        self.assertEqual(proof["source_code"], "SOCK-900S")
+        self.assertIn("VARIANT_CODE", proof["source_ref"])
+        for change in (dict(code="SOCK-900"), dict(brand="Other"), dict(supplier="example"), dict(run_id=None),
+                       dict(feed_key="stock"), dict(source_hash="old"), dict(group_code="OTHER"),
+                       dict(manufacturer_code="SOCK-900M"), dict(eans=["1234567890135"]),
+                       dict(import_blockers=["duplicate_supplier_code"]), dict(variant_attributes=[])):
+            self.assertIsNone(lasting_catalog.confirmed_article(dict(source, **change), raw))
+        for change in (dict(xml=raw["xml"].replace("900S", "900M")), dict(source_row_count=2)):
+            self.assertIsNone(lasting_catalog.confirmed_article(source, dict(raw, **change)))
+
+    def test_single_variant_still_needs_matching_original_and_fixed_parameters(self):
+        self.path.write_text(PRODUCTS.split("</SHOPITEM>")[0] + "</SHOPITEM></SHOP>")
+        obj, raw = lasting_catalog.parse_catalog(self.path, "lasting", {})[0]
+        source = dict(obj.model_dump(), run_id=18)
+        self.assertIsNone(source["group_code"])
+        self.assertEqual(lasting_catalog.confirmed_article(source, raw)["source_code"], "SOCK-900S")
+        self.assertIsNone(lasting_catalog.confirmed_article(dict(source, parameters=[]), raw))
+
     def test_listing_retains_explicit_skus_without_assuming_price_or_stock(self):
         self.path.write_text(PRODUCTS)
         rows = lasting_catalog.parse_catalog(self.path, "lasting", {})
