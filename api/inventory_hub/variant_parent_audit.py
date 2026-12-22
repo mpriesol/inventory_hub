@@ -1,4 +1,7 @@
-"""One-off local dry run. CSV on stdout, JSON summary on stderr. No write mode."""
+"""Read-only by default. Explicit, plan-bound Lasting repair and reversal."""
+import argparse
+import hashlib
+from types import SimpleNamespace
 import asyncio
 import csv
 from contextlib import redirect_stdout
@@ -8,6 +11,9 @@ from collections import Counter, defaultdict
 
 from sqlalchemy import select, text
 
+from inventory_hub.adapters.lasting_catalog import confirmed_article
+from inventory_hub.services.catalog_identity import parent_shop_code
+from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK
 from inventory_hub.database import get_session_context
 from inventory_hub.db_models import IdentifierType, Product, ProductIdentifier, Shop
 from inventory_hub.db_models_ext import ShopProduct
@@ -24,6 +30,7 @@ class Audit:
         self.sources = defaultdict(set)
         self.members = defaultdict(set)
         self.issues = defaultdict(set)
+        self.local = defaultdict(list)
         self.brands = defaultdict(set)
         self.suppliers = defaultdict(set)
         self.observed = {}
@@ -38,8 +45,10 @@ class Audit:
             return
         if issue:
             self.issues[pid].add(issue)
+            self.local[pid].append((source, issue))
         if not parent or not parent.strip():
             self.issues[pid].add('missing_parent')
+            self.local[pid].append((source, 'missing_parent'))
             return
         key = source, parent
         self.sources[pid].add(key)
@@ -95,7 +104,7 @@ async def collect(db):
         Product.stock_unit, Product.is_active, Product.group_id).order_by(Product.id))).all()
     aliases = dict((await db.execute(select(ProductCanonicalAlias.retired_product_id,
         ProductCanonicalAlias.canonical_product_id))).all())
-    groups = await db.execute(text('SELECT id,brand,is_active FROM product_groups'))
+    groups = await db.execute(text('SELECT id,brand,is_active,code,name FROM product_groups'))
     audit = Audit({p.id: p for p in products if p.is_active and p.item_type == 'stock' and p.id not in aliases},
                   {g.id: g for g in groups})
     feeds = await db.execute(text("""
@@ -175,6 +184,8 @@ async def collect(db):
                         and barcode_keys(leaf.barcodes) & barcode_keys(index.product_barcodes.get(pid, ()))):
                     issue = 'weak_identity'
                 audit.add(pid, source, parent, brand, issue)
+                if issue:
+                    audit.local[pid].append((source, result.matched_by or result.status, result.reasons))
         for mapping in mappings:
             if mapping.is_variant and mapping.id not in seen:
                 audit.add(mapping.product_id, source, mapping.external_product_id, issue='partial')
@@ -188,7 +199,7 @@ def safe(value):
 
 def report(audit):
     writer = csv.writer(sys.stdout)
-    writer.writerow(['id', 'sku', 'brand', 'suppliers', 'group_id', 'action', 'target', 'reasons', 'parents'])
+    writer.writerow(['id', 'sku', 'brand', 'suppliers', 'group_id', 'action', 'target', 'reasons', 'parents', 'direct_issues'])
     counts = Counter(dict.fromkeys(('orphans', 'attach', 'create', 'keep', 'review', 'conflict'), 0))
     reasons, breakdown = Counter(), defaultdict(Counter)
     examples, new = [], set()
@@ -206,24 +217,208 @@ def report(audit):
         for supplier in suppliers or ['?']:
             breakdown[supplier, card.brand or '?'][action] += 1
         writer.writerow(map(safe, [pid, card.sku, card.brand, json.dumps(suppliers), card.group_id,
-            action, target, ','.join(issues), json.dumps(sorted(audit.sources[pid]), ensure_ascii=False)]))
-    print(json.dumps(dict(cards=len(audit.cards), groups=len(audit.groups), new_groups=len(new),
+            action, target, ','.join(issues), json.dumps(sorted(audit.sources[pid]), ensure_ascii=False), json.dumps(audit.local.get(pid, []))]))
+    mixed = []
+    for (source, parent), members in audit.members.items():
+        labels = {brand_key(audit.cards[i].brand) for i in members if audit.cards[i].brand}
+        if len(labels) > 1:
+            mixed.append([source, parent, len(members), len(labels)])
+    print(json.dumps(dict(mixed_brands=sorted(mixed, key=lambda a: -a[2]), cards=len(audit.cards), groups=len(audit.groups), new_groups=len(new),
         proposed=counts['attach'] + counts['create'], counts=counts, reasons=reasons,
         observations=audit.observed, examples=examples,
         breakdown=[[s, b, c] for (s, b), c in sorted(breakdown.items())]), ensure_ascii=False), file=sys.stderr)
 
 
+def group_context(audit):
+    mixed, unused = [], []
+    for gid, group in audit.groups.items():
+        members = audit.members.get(('hub', str(gid)), set())
+        labels = {brand_key(audit.cards[i].brand) for i in members if audit.cards[i].brand}
+        if not members:
+            unused.append([gid, group.code, group.name])
+        elif len(labels) > 1:
+            parents = Counter(key for i in members for key in audit.sources[i] if key[0] != 'hub')
+            mixed.append(dict(id=gid, code=group.code, name=group.name, cards=len(members),
+                              brands=len(labels), most_common=parents.most_common(3)))
+    return dict(mixed=mixed, without_active_cards=unused)
+
+
+async def pilot(db, audit):
+    """Only complete, ungrouped Lasting families with independent XML and card proof."""
+    sources = [s for s, obs in audit.observed.items() if s.startswith('lasting/') and obs[0] == 'lasting']
+    source = sources[0] if len(sources) == 1 else None
+    if not source or not all(audit.observed.get(s) for s in ('biketrek', 'xtrek_upgates', 'xtrek_atomer')):
+        raise ValueError('missing_snapshot')
+    if audit.observed['xtrek_atomer'][0] == 'atomer_buyers':
+        raise ValueError('partial_atomer')
+    _, _, status, indexed, fetched = audit.observed[source]
+    if status != 'completed' or not indexed or indexed != fetched:
+        raise ValueError('incomplete_feed')
+    candidates = {pid for pid, action, _, _ in audit.plan() if action == 'create'}
+    occupied = {r[0].casefold() for r in await db.execute(text("""
+        SELECT code FROM product_groups UNION ALL SELECT sku FROM products
+        UNION ALL SELECT parent_code FROM shop_products WHERE parent_code IS NOT NULL
+        UNION ALL SELECT external_code FROM shop_products WHERE external_code IS NOT NULL
+    """))}
+    rows = await db.execute(text("""
+        SELECT sp.id, sp.supplier_group_code AS family, sp.supplier_sku, sp.last_seen_run_id AS run,
+            sp.attributes->'catalog' AS catalog, raw.raw_data, l.product_id AS pid,
+            sp.is_active AND NOT sp.is_discontinued AND sp.last_seen_run_id=f.last_run_id AS current_offer,
+            EXISTS (SELECT FROM shop_products m WHERE m.product_id=l.product_id AND m.retired_at IS NULL) AS mapped,
+            EXISTS (SELECT FROM product_supply_sources other WHERE other.product_id=l.product_id
+                AND other.is_active AND other.id<>l.id) AS other_link,
+            ARRAY(SELECT value FROM product_identifiers i WHERE i.product_id=l.product_id
+                AND identifier_type IN ('ean','upc')) AS gtins
+        FROM supplier_products sp JOIN supplier_feeds f ON f.id=sp.source_feed_id AND f.supplier_id=sp.supplier_id
+        LEFT JOIN product_supply_sources l ON l.supplier_product_id=sp.id AND l.is_active
+        LEFT JOIN supplier_feed_items_raw raw ON raw.feed_id=f.id AND raw.run_id=f.last_run_id
+            AND raw.supplier_product_id=sp.id AND raw.item_hash=sp.attributes#>>'{catalog,source_hash}'
+            AND raw.processed AND raw.processing_error IS NULL
+        WHERE f.id=:feed AND f.code='products' AND sp.supplier_group_code IS NOT NULL
+        ORDER BY sp.supplier_group_code, sp.id
+    """), {'feed': int(source.split('/')[1])})
+    families = defaultdict(list)
+    for row in rows:
+        families[row.family].append(row)
+    proposed, skipped = [], {}
+    for family, offers in families.items():
+        key = source, family
+        members = audit.members.get(key, set())
+        if not members & candidates:
+            if any(audit.cards[i].group_id is None for i in members):
+                skipped[family] = 'audit_review_or_conflict'
+            continue
+        if (len(offers) < 2 or len(offers) != len(members) or {r.pid for r in offers} != members
+                or not members <= candidates or any(audit.sources[i] != {key} for i in members)):
+            skipped[family] = 'incomplete_or_shared'
+            continue
+        names, codes, leaves = set(), set(), []
+        for r in offers:
+            card, data = audit.cards[r.pid], r.catalog or {}
+            if (not r.current_offer or r.mapped or r.other_link or card.brand != 'Lasting'
+                    or data.get('run_id') != r.run or data.get('group_code') != family
+                    or data.get('code') != r.supplier_sku or not confirmed_article(data, r.raw_data)
+                    or card.sku != 'LA-' + r.supplier_sku or not barcode_keys(r.gtins)
+                    or barcode_keys(r.gtins) != barcode_keys(data['eans'])
+                    or not data.get('shop_code', '').endswith(r.supplier_sku)
+                    or data.get('canonical_parent_code')):
+                skipped[family] = 'unverified_leaf'
+                break
+            names.add(data.get('group_name'))
+            codes.add(parent_shop_code(SimpleNamespace(**data)))
+            leaves.append([r.pid, card.sku, r.id, data['source_hash'], r.run])
+        else:
+            code, name = next(iter(codes)), next(iter(names))
+            if (len(names) != 1 or len(codes) != 1 or not name or len(name) > 500 or len(code) > 100
+                    or code.casefold() in occupied or family.casefold() in occupied):
+                skipped[family] = 'parent_collision_or_invalid'
+                continue
+            proposed.append(dict(family=family, code=code, name=name, leaves=leaves))
+    counts = Counter(g['code'].casefold() for g in proposed)
+    for g in proposed:
+        if counts[g['code'].casefold()] != 1:
+            skipped[g['family']] = 'duplicate_code'
+    return dict(source=source, groups=[g for g in proposed if g['family'] not in skipped]), skipped
+
+
+def digest(plan):
+    return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+
+
+async def save(db, plan, confirmation):
+    if not plan['groups'] or digest(plan) != confirmation:
+        raise ValueError('empty_or_changed_plan')
+    groups = await db.execute(text("""
+        INSERT INTO product_groups(code,name,brand)
+        SELECT code,name,'Lasting' FROM jsonb_to_recordset(CAST(:groups AS jsonb)) AS g(code text,name text)
+        RETURNING code,id
+    """), {'groups': json.dumps(plan['groups'])})
+    ids = dict(groups.all())
+    changes = [[pid, ids[g['code']], sku] for g in plan['groups'] for pid, sku, *_ in g['leaves']]
+    result = await db.execute(text("""
+        UPDATE products p SET group_id=(c->>1)::bigint FROM jsonb_array_elements(CAST(:items AS jsonb)) c
+        WHERE p.id=(c->>0)::bigint AND p.group_id IS NULL AND p.sku=c->>2 AND p.is_active AND p.item_type='stock'
+        RETURNING p.id
+    """), {'items': json.dumps(changes)})
+    if len(result.all()) != len(changes):
+        raise ValueError('cards_changed')
+    return await db.scalar(text("""
+        INSERT INTO sync_log(sync_type,direction,status,items_total,items_success,finished_at,metadata)
+        VALUES ('variant_parent_repair','internal','completed',:n,:n,now(),CAST(:data AS jsonb)) RETURNING id
+    """), {'n': len(changes), 'data': json.dumps(dict(plan=plan, ids=ids, digest=confirmation))})
+
+
+async def undo(db, run, confirmation):
+    record = (await db.execute(text("""
+        SELECT metadata,finished_at FROM sync_log WHERE id=:run AND sync_type='variant_parent_repair'
+        AND status='completed' FOR UPDATE
+    """), {'run': run})).one()
+    data = record.metadata
+    if data['digest'] != confirmation or digest(data['plan']) != confirmation:
+        raise ValueError('confirmation_mismatch')
+    gids = list(data['ids'].values())
+    expected = {(pid, data['ids'][g['code']], sku) for g in data['plan']['groups'] for pid, sku, *_ in g['leaves']}
+    args = {'ids': gids, 'stamp': record.finished_at}
+    groups = await db.execute(text("""
+        SELECT code,id FROM product_groups WHERE id=ANY(CAST(:ids AS bigint[]))
+        AND updated_at=:stamp FOR UPDATE
+    """), args)
+    if dict(groups.all()) != data['ids']:
+        raise ValueError('groups_changed')
+    rows = await db.execute(text("""
+        SELECT id,group_id,sku,updated_at FROM products WHERE group_id=ANY(CAST(:ids AS bigint[])) FOR UPDATE
+    """), args)
+    if {(pid, gid, sku) if stamp == record.finished_at else None for pid, gid, sku, stamp in rows} != expected:
+        raise ValueError('members_changed')
+    await db.execute(text('UPDATE products SET group_id=NULL WHERE group_id=ANY(CAST(:ids AS bigint[]))'), args)
+    await db.execute(text('DELETE FROM product_groups WHERE id=ANY(CAST(:ids AS bigint[]))'), args)
+    await db.execute(text("""UPDATE sync_log SET status='reverted',
+        metadata=metadata || jsonb_build_object('reverted_at',now()) WHERE id=:run"""), {'run': run})
+
+
 async def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--lasting', action='store_true')
+    mode.add_argument('--apply-lasting', metavar='SHA256')
+    mode.add_argument('--undo-lasting', nargs=2, metavar=('LOG_ID', 'SHA256'))
+    args = parser.parse_args()
+    writing = args.apply_lasting or args.undo_lasting
     with redirect_stdout(sys.stderr):
-        audit = await read_snapshot()
-    report(audit)
-
-
-async def read_snapshot():
-    async with get_session_context() as db:
-        await db.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'))
-        await db.execute(text("SET LOCAL statement_timeout = '90s'"))
-        return await collect(db)
+        async with get_session_context() as db:
+            if writing:
+                await db.execute(text('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE'))
+                if not await db.scalar(text('SELECT pg_try_advisory_xact_lock(:k)'), {'k': IDENTITY_WRITE_LOCK}):
+                    raise ValueError('identity_busy')
+            else:
+                await db.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'))
+            await db.execute(text("SET LOCAL statement_timeout = '90s'"))
+            await db.execute(text("SET LOCAL lock_timeout = '3s'"))
+            if args.undo_lasting:
+                await db.execute(text('LOCK TABLE products, product_groups IN SHARE ROW EXCLUSIVE MODE NOWAIT'))
+                await undo(db, int(args.undo_lasting[0]), args.undo_lasting[1])
+                result = dict(reverted=args.undo_lasting[0])
+            else:
+                audit = await collect(db)
+                if args.lasting or args.apply_lasting:
+                    plan, skipped = await pilot(db, audit)
+                    result = dict(context=group_context(audit), digest=digest(plan), groups=len(plan['groups']), skipped=Counter(skipped.values()),
+                                  cards=sum(len(g['leaves']) for g in plan['groups']), observations=audit.observed)
+                    if args.apply_lasting:
+                        result['log_id'] = await save(db, plan, args.apply_lasting)
+    if writing:
+        print(json.dumps(result))
+    elif args.lasting:
+        writer = csv.writer(sys.stdout)
+        writer.writerow(['family', 'code', 'name', 'cards', 'skus', 'skip'])
+        for g in plan['groups']:
+            writer.writerow(map(safe, [g['family'], g['code'], g['name'], len(g['leaves']),
+                                       json.dumps([leaf[1] for leaf in g['leaves']]), '']))
+        for family, reason in skipped.items():
+            writer.writerow([safe(family), '', '', '', '', reason])
+        print(json.dumps(result), file=sys.stderr)
+    else:
+        report(audit)
 
 
 if __name__ == '__main__':

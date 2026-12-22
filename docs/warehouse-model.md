@@ -149,9 +149,20 @@ and stock selectors. Settings recovery: `GET /settings/catalogs/requests/{uuid}`
 
 ### Jednorazová diagnostika rodičov variantov
 
-V prostredí API s aktuálnym kódom spustite `python -m inventory_hub.variant_parent_audit > variants.csv 2> variants.log`. Pri úspechu je posledný riadok logu súhrn JSON. Výstupy obsahujú interné identifikátory a patria mimo Git. Nástroj číta PostgreSQL v transakcii REPEATABLE READ, READ ONLY a lokálne snímky readiness. Nespúšťa synchronizáciu a nemá režim zápisu.
+V prostredí API s aktuálnym kódom spustite `python -m inventory_hub.variant_parent_audit > variants.csv 2> variants.log`. Pri úspechu je posledný riadok logu súhrn JSON. Výstupy obsahujú interné identifikátory a patria mimo Git. Predvolený režim číta PostgreSQL v transakcii REPEATABLE READ, READ ONLY a lokálne snímky readiness. Nespúšťa synchronizáciu a bez výslovnej voľby opravy alebo návratu nezapisuje.
 
 - `cards` zahŕňa aktívne fyzické karty bez vyradených aliasov. `groups` zahŕňa všetky evidované skupiny. CSV obsahuje karty so skupinou alebo indíciou variantu. `orphans` zahŕňa aj prípady na kontrolu.
 - `keep` označuje existujúcu väzbu. `attach` navrhuje ID rodiča cez priamo doloženého súrodenca. `create` uvádza dvojicu zdroj a rodič ako návrh, ktorý treba pred zápisom preveriť aj voči starším a prázdnym skupinám. `new_groups` počíta rôzne návrhy. `review` a `conflict` sa vynechávajú. Dôvody sa počítajú po kartách. Rozpis podľa aktívnych dodávateľských väzieb a značiek nemožno sčítať.
 - `observations` uvádza dostupné snímky obchodov a pri aktívnych produktových feedoch parser, čas, stav, počet indexovaných a hlásených položiek. Skontrolujte dátumy. Neprítomná snímka alebo už odstránená informácia o jedinom variante môže spôsobiť podhodnotenie. Zmiešaný katalóg XML/B2B sa vyhodnotí raz podľa zdrojového feedu. Chýbajúce zdroje nevylučujú návrhy z iných zdrojov.
 - Rozdielne členenie alebo nepriame reťazenie väzieb je dôvod na kontrolu. Diagnostika neurčuje viditeľnosť na webe ani úplnosť pokrytia katalógov.
+
+Stĺpec `reasons` platí pre celý prepojený celok. Stĺpec `direct_issues` obsahuje lokálne zistenia ku karte a zdroju. Jedna pokladňová skupina môže ovplyvniť veľa kariet. Ani kolízia značiek neoprávňuje rušiť pôvodné väzby. Pozri [pokladňový produkt xTrek](central-stock.md).
+
+### Kontrolovaná oprava Lasting
+
+1. V API spustite `python -m inventory_hub.variant_parent_audit --lasting > lasting.csv 2> lasting.log`. Ide o čítanie. Posledný riadok logu obsahuje počet skupín a kariet, odtlačok plánu, pozorovania zdrojov a kontext existujúcich skupín. Overte dátumy a úplnosť snímok. Zmiešané skupiny a skupiny bez aktívnych kariet treba skontrolovať osobitne. Hodnoty `skipped` počítajú rodiny.
+2. Vybrané rodiny musia mať aspoň dve karty, iba jeden zdroj rodičovstva, overené pôvodné XML, úplné väzby, zhodné SKU výrobcu a GTIN, spoločný názov a voľný rodičovský kód podľa importu. Existujúce väzby na obchod a ďalšie ponuky kartu z pilotnej opravy vylúčia. Podmienka dvoch kariet sa týka iba tejto dávky. Nemení význam explicitného samostatne doloženého variantu.
+3. Až po odsúhlasení konkrétneho náhľadu a overení zálohy možno použiť `--apply-lasting SHA256` s celým odtlačkom. Príkaz prepočíta plán pod zámkom identity. Iný plán, prázdna dávka alebo konflikt znamenajú zastavenie bez čiastočnej opravy. V jednej transakcii založí skupiny a nastaví iba prázdne group_id. Databázový trigger aktualizuje updated_at. V sync_log ostane pôvodný plán, vytvorené ID a odtlačok. Uchovajte číslo log_id a odtlačok. Po zápise zopakujte náhľad.
+4. Výslovne schválený návrat cez `--undo-lasting LOG_ID SHA256` kontroluje členstvo aj čas poslednej úpravy. Pri neskoršej úprave skupiny alebo karty sa zastaví. Na krátky čas potrebuje výlučný prístup voči iným zápisom do products a product_groups. Ak ho ihneď nezíska, skončí. Vráti väzby do NULL, odstráni len skupiny tejto dávky a označí záznam ako reverted. Návrat neobnovuje pôvodné updated_at.
+
+Nespúšťajte zápis počas importu alebo publikovania. Súborové snímky obchodov nemajú transakčnú väzbu na PostgreSQL. Operácia nemení e-shopy, uložené riadky inventúr ani fyzickú evidenciu. Nevytvára novú schému.

@@ -1,3 +1,5 @@
+import hashlib
+import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -5,7 +7,7 @@ from unittest.mock import patch
 
 from sqlalchemy import text
 
-from inventory_hub.variant_parent_audit import Audit, collect, shops
+from inventory_hub.variant_parent_audit import Audit, collect, shops, digest, pilot, save, undo
 from invoice_db_fixture import InvoiceDatabaseCase, TEST_URL, DATABASE_REQUIRED
 
 
@@ -74,3 +76,63 @@ class DatabaseTests(InvoiceDatabaseCase):
                 audit = await collect(db)
             self.assertIn((9105, 'create', '["example/9102", "family"]', []), audit.plan())
             self.assertIsNone(await db.scalar(text('SELECT group_id FROM products WHERE id=9105')))
+
+    async def test_pilot_recheck_apply_and_revert(self):
+        async with self.sessions() as db:
+            raw = await (await db.connection()).get_raw_connection()
+            await raw.driver_connection.execute("""
+                INSERT INTO suppliers(id,code,name) VALUES (9101,'lasting','Lasting');
+                INSERT INTO supplier_feeds(id,supplier_id,code,name,feed_type,mapping_config)
+                    VALUES (9102,9101,'products','Example','products','{"catalog_parser":"lasting"}');
+                INSERT INTO supplier_feed_runs(id,feed_id,run_number,status,items_fetched)
+                    VALUES (9103,9102,1,'completed',2);
+                UPDATE supplier_feeds SET last_run_id=9103,last_run_at=now() WHERE id=9102;
+            """)
+            for size, ean in [('M', '4006381333931'), ('L', '5901234123457')]:
+                code = 'MODEL-' + size
+                xml = f"""<SHOPITEM><CODE>MODEL</CODE><MANUFACTURER>Lasting</MANUFACTURER>
+                    <PRODUCTNAME>Shirt</PRODUCTNAME><VARIANT><VARIANT_CODE>{code}</VARIANT_CODE>
+                    <VARIANT_EAN>{ean}</VARIANT_EAN><VARIANT_NAME>{size}</VARIANT_NAME>
+                    <VARIANT_COLOR>blue</VARIANT_COLOR></VARIANT></SHOPITEM>"""
+                source = dict(code=code, shop_code='LA-' + code, supplier='lasting', feed_key='products',
+                              group_name='Shirt', name='Shirt', run_id=9103, brand='Lasting', group_code='MODEL',
+                              source_hash=hashlib.sha256((xml+'1').encode()).hexdigest(), manufacturer_code=code,
+                              eans=[ean], variant_relationship='explicit',
+                              variant_attributes=[dict(name='Veľkosť', value=size), dict(name='Farba', value='blue')])
+                offer = await db.scalar(text("""INSERT INTO supplier_products(supplier_id,source_feed_id,last_seen_run_id,
+                    supplier_sku,name,supplier_group_code,attributes) VALUES
+                    (9101,9102,9103,:code,'Shirt','MODEL',CAST(:data AS jsonb)) RETURNING id"""),
+                    dict(code=code, data=json.dumps(dict(catalog=source))))
+                await db.execute(text("""INSERT INTO supplier_feed_items_raw(feed_id,run_id,item_hash,raw_data,
+                    processed,supplier_product_id) VALUES(9102,9103,:hash,CAST(:raw AS jsonb),true,:offer)"""),
+                    dict(hash=source['source_hash'], raw=json.dumps(dict(xml=xml, source_row_count=1)), offer=offer))
+                pid = await db.scalar(text("""INSERT INTO products(sku,name,brand)
+                    VALUES (:sku,'Shirt','Lasting') RETURNING id"""), dict(sku='LA-'+code))
+                await db.execute(text("""INSERT INTO product_identifiers(product_id,identifier_type,value)
+                    VALUES(:pid,'ean',:ean)"""), dict(pid=pid, ean=ean))
+                await db.execute(text("""INSERT INTO product_supply_sources(product_id,supplier_product_id)
+                    VALUES(:pid,:offer)"""), dict(pid=pid, offer=offer))
+            await db.commit()
+            for reader in ('_biketrek', '_xtrek_upgates', '_xtrek'):
+                self.enterContext(patch.object(shops, reader, return_value=('complete', 'date', [])))
+            plan, skipped = await pilot(db, await collect(db))
+            self.assertEqual(skipped, {})
+            self.assertEqual(len(plan['groups']), 1)
+            token = digest(plan)
+            with self.assertRaises(ValueError):
+                await save(db, plan, 'wrong')
+            await db.execute(text("INSERT INTO product_groups(code,name) VALUES ('LA-G-MODEL','older')"))
+            self.assertFalse((await pilot(db, await collect(db)))[0]['groups'])
+            await db.rollback()
+            log_id = await save(db, plan, token)
+            await db.commit()
+            self.assertFalse((await pilot(db, await collect(db)))[0]['groups'])
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM products WHERE group_id IS NOT NULL")), 2)
+            await db.execute(text("UPDATE products SET name='Edited' WHERE id=:pid"), dict(pid=pid))
+            with self.assertRaisesRegex(ValueError, 'members_changed'):
+                await undo(db, log_id, token)
+            await db.rollback()
+            await undo(db, log_id, token)
+            await db.commit()
+            self.assertEqual((await pilot(db, await collect(db)))[0], plan)
+            self.assertEqual(await db.scalar(text("SELECT status FROM sync_log WHERE id=:id"), dict(id=log_id)), 'reverted')
