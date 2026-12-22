@@ -48,11 +48,12 @@ export interface StockOfferQuery { sku: string; supplier: string; code: string; 
 export interface StockOfferResult {
   sku: string; supplier: string; reason: string; hash?: string; brand?: string; new_brand?: string;
   product?: IdentityCard; source?: SupplierLinkSource & { brand: string };
+  atomer?: { id: string; brand: string; name: string; ean: string };
   choices?: { code: string; brand: string; name: string; ean: string }[];
   errors?: string[]; warnings?: string[];
 }
 export interface StockOfferReceipt {sku: string; code: string; supplier: string; brand?: string}
-export const checkStockOffers = (rows: StockOfferQuery[], fill_brand: boolean) =>
-  hubRequest<{rows: StockOfferResult[]}>('/api/supplier-card-links/stock-review', {rows, fill_brand});
-export const confirmStockOffers = (rows: StockOfferQuery[], fill_brand: boolean, selected: Record<string, string>) =>
-  hubRequest<{saved: StockOfferReceipt[]}>('/api/supplier-card-links/stock-review', {rows, fill_brand, selected, confirmed: true});
+export const checkStockOffers = (rows: StockOfferQuery[], fill_brand: boolean, brands_only = false) =>
+  hubRequest<{rows: StockOfferResult[]}>('/api/supplier-card-links/stock-review', {rows, fill_brand, brands_only});
+export const confirmStockOffers = (rows: StockOfferQuery[], fill_brand: boolean, selected: Record<string, string>, brands_only = false) =>
+  hubRequest<{saved: StockOfferReceipt[]}>('/api/supplier-card-links/stock-review', {rows, fill_brand, brands_only, selected, confirmed: true});

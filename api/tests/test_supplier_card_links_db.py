@@ -42,7 +42,8 @@ class SupplierCardLinksDatabaseTests(unittest.IsolatedAsyncioTestCase):
             await connection.execute(f'CREATE SCHEMA "{self.schema}"')
             await connection.execute(f'SET search_path TO "{self.schema}"')
             for name in ('001_schema.sql', '004_shop_product_content.sql', '012_product_editor.sql',
-                         '028_supplier_card_links.sql', '028_supplier_card_links.sql', '029_sku_policy.sql', '059_sku_brand_management.sql'):
+                         '028_supplier_card_links.sql', '028_supplier_card_links.sql', '029_sku_policy.sql', '059_sku_brand_management.sql',
+                         '055_atomer_availability.sql'):
                 await connection.execute((root / name).read_text())
             await apply_current_core_schema(connection)
         finally:
@@ -145,6 +146,58 @@ class SupplierCardLinksDatabaseTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(stock_offer_review, 'configurations', return_value={'northfinder-test': True}):
             async with self.sessions() as db:
                 return await stock_offer_review.review(db, query, {'user_id': 1})
+
+    async def atomer_query(self, value=EAN):
+        from hashlib import sha256
+        from inventory_hub.services.stock_offer_review import Review
+        csv = ("Kat. číslo;Kat. číslo rodiča;Interné číslo;Viditeľný;Názov tovaru;Výrobca;EAN kód\n"
+               "PARENT;;123;1;Test;Northfinder;\n"
+               f"EXISTING-BLUE-M;PARENT;124;1;Test M;;{value}\n").encode()
+        async with self.transaction() as db:
+            await db.execute(text("""
+                INSERT INTO atomer_availability_admin_sources(id,complete,source_sha256,imported_at,content)
+                VALUES (1,true,:sha,now(),:csv)
+            """), {'sha': sha256(csv).hexdigest(), 'csv': csv})
+        return Review(rows=[dict(sku='EXISTING-BLUE-M', supplier='atomer')], brands_only=True)
+
+    async def test_atomer_brand_only_never_creates_source_or_shop_link(self):
+        await self.stock_review_fixture()
+        query = await self.atomer_query()
+        with self.assertRaises(ValueError):
+            type(query)(rows=query.rows, brands_only=True, fill_brand=True)
+        before = await self.snapshot()
+        item, = (await self.stock_review(query))['rows']
+        self.assertEqual(item['reason'], 'sameItem')
+        self.assertEqual(item['new_brand'], 'Northfinder')
+        self.assertEqual(before, await self.snapshot())
+        self.assertFalse((await self.stock_review(query, item))['replayed'])
+        self.assertTrue((await self.stock_review(query, item))['replayed'])
+        self.assertEqual((await self.stock_review(query))['rows'][0]['reason'], 'hasBrand')
+        self.assertEqual(await self.relations(), ([], []))
+        after = await self.snapshot()
+        for key in before.keys() - {'products'}:
+            self.assertEqual(before[key], after[key])
+        async with self.sessions() as db:
+            self.assertEqual((await db.get(Product, self.product_id)).brand, 'Northfinder')
+            entry = (await db.scalars(select(ProductEditorAudit))).one()
+            self.assertEqual(entry.after_data['source']['atomer']['ean'], EAN)
+
+    async def test_atomer_brand_only_rechecks_export(self):
+        await self.stock_review_fixture()
+        query = await self.atomer_query()
+        item, = (await self.stock_review(query))['rows']
+        async with self.transaction() as db:
+            await db.execute(text("UPDATE atomer_availability_admin_sources SET complete=false"))
+        with self.assertRaises(service.LinkError):
+            await self.stock_review(query, item)
+        self.assertEqual((await self.stock_review(query))['rows'][0]['reason'], 'noProof')
+
+    async def test_atomer_brand_only_ean_conflict(self):
+        await self.stock_review_fixture()
+        query = await self.atomer_query(OTHER_EAN)
+        row, = (await self.stock_review(query))['rows']
+        self.assertEqual(row['reason'], 'barcode')
+        self.assertNotIn('hash', row)
 
     async def test_stock_review_brand_and_link_replay_unchanged_stock(self):
         query = await self.stock_review_fixture(code='')

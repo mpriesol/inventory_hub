@@ -282,6 +282,17 @@
     }
   },
   "stockOffers": {
+    "mode": "Režim overenia",
+    "offers": "Ponuky dodávateľov",
+    "only": "Iba chýbajúce značky z xTreku (Atomer)",
+    "brandHelp": "Vložte najviac 100 SKU, každé na samostatný riadok. Porovnáme existujúce karty bez väzby s úplným exportom Atomera podľa SKU aj EAN.",
+    "skus": "SKU po riadkoch",
+    "checkBrands": "Preveriť značky",
+    "brandWarning": "Skontrolujte výrobcu aj model. Doplní sa len prázdna značka na vybraných kartách. Dodávateľské väzby, SKU, EAN, zásoby aj e-shopy zostanú bez zmeny.",
+    "saveBrands": "Uložiť vybrané značky",
+    "hasBrand": "Značka je vyplnená",
+    "noProof": "Chýba jednoznačný podklad z Atomera",
+    "sameItem": "Zhoda SKU aj EAN",
     "title": "Overiť zoznam SKU",
     "list": "SKU, dodávateľ, kód ponuky, model",
     "help": "Vložte najviac 100 riadkov z tabuľky. Stĺpce oddeľte tabulátorom. Prvé dva sú SKU Hubu a kód dodávateľa. Voliteľne pridajte kód ponuky a časť názvu modelu. Každé SKU uveďte iba raz.",
