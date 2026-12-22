@@ -43,6 +43,25 @@ class PlanTests(unittest.TestCase):
                     audit.add(pid, 'shop', 'blue' if kind == 'colours' and pid == 1 else 'red')
             self.assertFalse(any(row[1] in ('create', 'attach') for row in audit.plan()), kind)
 
+    def test_pos_preview_keeps_shop_and_hub_evidence_separate(self):
+        cards = sample(10, 10, 10, None).cards
+        group = SimpleNamespace(id=10, code='xTrek', is_active=True, brand=None)
+        audit = Audit(cards, {10: group}, (10, 55))
+        for pid in cards:
+            audit.add(pid, 'biketrek', '55', 'Mixed', 'weak_identity')
+        audit.add(1, 'xtrek_upgates', '55')
+        audit.add(2, 'feed', 'another')
+        audit.add(4, 'feed', 'another')
+        actions = {pid: (action, target) for pid, action, target, _ in audit.plan()}
+        self.assertEqual(actions[3], ('pos_only', ''))
+        self.assertEqual(actions[2], actions[4])
+        self.assertEqual(actions[1], ('create', '["xtrek_upgates", "55"]'))
+        self.assertNotEqual(actions[1], actions[2])
+        self.assertEqual(cards[1].group_id, 10)
+        self.assertEqual(audit.pos_links[1], {'hub', 'biketrek'})
+        with self.assertRaises(ValueError):
+            Audit(cards, {10: group}, (1, 55))
+
     def test_incomplete(self):
         audit = sample(None, None)
         audit.add(1, 'shop', None)

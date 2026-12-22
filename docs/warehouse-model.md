@@ -166,3 +166,7 @@ Stĺpec `reasons` platí pre celý prepojený celok. Stĺpec `direct_issues` obs
 4. Výslovne schválený návrat cez `--undo-lasting LOG_ID SHA256` kontroluje členstvo aj čas poslednej úpravy. Pri neskoršej úprave skupiny alebo karty sa zastaví. Na krátky čas potrebuje výlučný prístup voči iným zápisom do products a product_groups. Ak ho ihneď nezíska, skončí. Vráti väzby do NULL, odstráni len skupiny tejto dávky a označí záznam ako reverted. Návrat neobnovuje pôvodné updated_at.
 
 Nespúšťajte zápis počas importu alebo publikovania. Súborové snímky obchodov nemajú transakčnú väzbu na PostgreSQL. Operácia nemení e-shopy, uložené riadky inventúr ani fyzickú evidenciu. Nevytvára novú schému.
+
+### Simulácia pokladňového produktu BIKETREK
+
+Voľba `--pos-preview HUB_GROUP BIKETREK_PARENT` prijíma číselné ID internej skupiny s kódom xTrek a natívne ID rodiča v BIKETREK. Vyžaduje spoločnú kartu a funguje len na čítanie. Nezapočítava tieto dve väzby ako dôkaz rodiny a ponechá ich v stĺpci `pos_links`. Rovnaké číslo v xTrek Upgates nemá výnimku. Pôvodný `group_id` ostáva v CSV. `pos_only` znamená chýbajúci ďalší dôkaz o rodine. Samostatnosť takýchto kariet treba ešte preveriť. Konflikt identity zostáva prekážkou. Návrhy zahŕňajú aj hypotetické preradenie členov zbernej skupiny. Simulácia nič nezapisuje, neoveruje funkčnosť skenovania a nemení spracovanie predaja ani ponuku obchodov.

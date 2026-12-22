@@ -24,7 +24,12 @@ from inventory_hub.services.sku_policy import brand_key
 
 
 class Audit:
-    def __init__(self, cards, groups):
+    def __init__(self, cards, groups, pos=None):
+        # Optional simulation only. Never change the stored group or shop mappings.
+        self.pos = pos
+        self.pos_links = defaultdict(set)
+        if pos and (pos[0] not in groups or groups[pos[0]].code != 'xTrek' or min(pos) <= 0):
+            raise ValueError('unexpected_pos_group')
         self.cards = cards
         self.groups = groups
         self.sources = defaultdict(set)
@@ -43,6 +48,13 @@ class Audit:
     def add(self, pid, source, parent, brand=None, issue=None):
         if pid not in self.cards:
             return
+        if self.pos and (source, parent) in {('hub', str(self.pos[0])), ('biketrek', str(self.pos[1]))}:
+            self.pos_links[pid].add(source)
+            if issue:
+                self.local[pid].append((source, 'pos', issue))
+                if issue in ('identity_conflict', 'inactive_group'):
+                    self.issues[pid].add(issue)
+            return
         if issue:
             self.issues[pid].add(issue)
             self.local[pid].append((source, issue))
@@ -60,6 +72,8 @@ class Audit:
         # Traverse overlaps only to quarantine conflicts. A proposal requires
         # one direct external parent covering every unassigned and anchor card.
         pending = set(self.sources) | set(self.issues)
+        for pid in sorted(set(self.pos_links) - pending):
+            yield pid, 'pos_only', '', []
         while pending:
             todo = [pending.pop()]
             ids, keys, reasons, brands = set(), set(), set(), set()
@@ -80,7 +94,7 @@ class Audit:
             for source, count in Counter(s for s, _ in keys).items():
                 if count > 1:
                     reasons.add('multiple_groups' if source == 'hub' else 'split:' + source)
-            anchors = {p for p in ids if self.cards[p].group_id}
+            anchors = {p for p in ids if self.cards[p].group_id and 'hub' not in self.pos_links.get(p, ())}
             missing = ids - anchors
             direct = [k for k in keys if k[0] != 'hub' and missing <= self.members[k]
                       and (not anchors or len(self.members[k]) > len(missing))]
@@ -99,14 +113,14 @@ class Audit:
                 yield pid, ('keep' if pid in anchors and not reasons else action), target, sorted(reasons)
 
 
-async def collect(db):
+async def collect(db, pos=None):
     products = (await db.execute(select(Product.id, Product.sku, Product.item_type, Product.brand,
         Product.stock_unit, Product.is_active, Product.group_id).order_by(Product.id))).all()
     aliases = dict((await db.execute(select(ProductCanonicalAlias.retired_product_id,
         ProductCanonicalAlias.canonical_product_id))).all())
     groups = await db.execute(text('SELECT id,brand,is_active,code,name FROM product_groups'))
     audit = Audit({p.id: p for p in products if p.is_active and p.item_type == 'stock' and p.id not in aliases},
-                  {g.id: g for g in groups})
+                  {g.id: g for g in groups}, pos)
     feeds = await db.execute(text("""
         SELECT s.code, f.id, f.mapping_config->>'catalog_parser' AS parser,
                f.last_run_at, r.status, r.items_fetched, r.items_error, count(sp.id) AS indexed
@@ -190,6 +204,8 @@ async def collect(db):
             if mapping.is_variant and mapping.id not in seen:
                 audit.add(mapping.product_id, source, mapping.external_product_id, issue='partial')
         del index, snapshot
+    if pos and not any(tags == {'hub', 'biketrek'} for tags in audit.pos_links.values()):
+        raise ValueError('no_matching_pos_cards')
     return audit
 
 
@@ -199,7 +215,7 @@ def safe(value):
 
 def report(audit):
     writer = csv.writer(sys.stdout)
-    writer.writerow(['id', 'sku', 'brand', 'suppliers', 'group_id', 'action', 'target', 'reasons', 'parents', 'direct_issues'])
+    writer.writerow(['id', 'sku', 'brand', 'suppliers', 'group_id', 'action', 'target', 'reasons', 'parents', 'direct_issues', 'pos_links'])
     counts = Counter(dict.fromkeys(('orphans', 'attach', 'create', 'keep', 'review', 'conflict'), 0))
     reasons, breakdown = Counter(), defaultdict(Counter)
     examples, new = [], set()
@@ -217,13 +233,15 @@ def report(audit):
         for supplier in suppliers or ['?']:
             breakdown[supplier, card.brand or '?'][action] += 1
         writer.writerow(map(safe, [pid, card.sku, card.brand, json.dumps(suppliers), card.group_id,
-            action, target, ','.join(issues), json.dumps(sorted(audit.sources[pid]), ensure_ascii=False), json.dumps(audit.local.get(pid, []))]))
+            action, target, ','.join(issues), json.dumps(sorted(audit.sources[pid]), ensure_ascii=False),
+            json.dumps(audit.local.get(pid, [])), json.dumps(sorted(audit.pos_links.get(pid, ())))]))
     mixed = []
     for (source, parent), members in audit.members.items():
         labels = {brand_key(audit.cards[i].brand) for i in members if audit.cards[i].brand}
         if len(labels) > 1:
             mixed.append([source, parent, len(members), len(labels)])
-    print(json.dumps(dict(mixed_brands=sorted(mixed, key=lambda a: -a[2]), cards=len(audit.cards), groups=len(audit.groups), new_groups=len(new),
+    pos_counts = Counter('+'.join(sorted(tags)) for tags in audit.pos_links.values())
+    print(json.dumps(dict(pos=audit.pos, pos_links=pos_counts, mixed_brands=sorted(mixed, key=lambda a: -a[2]), cards=len(audit.cards), groups=len(audit.groups), new_groups=len(new),
         proposed=counts['attach'] + counts['create'], counts=counts, reasons=reasons,
         observations=audit.observed, examples=examples,
         breakdown=[[s, b, c] for (s, b), c in sorted(breakdown.items())]), ensure_ascii=False), file=sys.stderr)
@@ -379,6 +397,7 @@ async def undo(db, run, confirmation):
 async def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--pos-preview', type=int, nargs=2, metavar=('HUB_GROUP', 'BIKETREK_PARENT'))
     mode.add_argument('--lasting', action='store_true')
     mode.add_argument('--apply-lasting', metavar='SHA256')
     mode.add_argument('--undo-lasting', nargs=2, metavar=('LOG_ID', 'SHA256'))
@@ -399,7 +418,7 @@ async def main():
                 await undo(db, int(args.undo_lasting[0]), args.undo_lasting[1])
                 result = dict(reverted=args.undo_lasting[0])
             else:
-                audit = await collect(db)
+                audit = await collect(db, args.pos_preview)
                 if args.lasting or args.apply_lasting:
                     plan, skipped = await pilot(db, audit)
                     result = dict(context=group_context(audit), digest=digest(plan), groups=len(plan['groups']), skipped=Counter(skipped.values()),
