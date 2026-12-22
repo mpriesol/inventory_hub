@@ -1,4 +1,14 @@
 {
+  "unlinkedReport": {
+    "title": "Neprepojené karty",
+    "version": "Uložená verzia",
+    "empty": "Prehľad zatiaľ nebol nahraný.",
+    "file": "Nový prehľad vo formáte HTML",
+    "publish": "Uložiť prehľad",
+    "error": "Výsledok sa nepodarilo overiť. Pred ďalším pokusom obnov stránku a skontroluj uloženú verziu.",
+    "invalid": "Súbor nemá podporovaný formát alebo prekračuje 12 MiB.",
+    "changed": "Medzitým pribudla iná verzia. Obnov stránku a skontroluj ju."
+  },
   "preparation": {
     "nav": "Príprava",
     "title": "Prechod na sklad Hubu",

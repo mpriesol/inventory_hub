@@ -1,6 +1,7 @@
 import StocktakePage from './pages/StocktakePage';
 import PreparationPage from './pages/PreparationPage';
 import React from 'react';
+import { UnlinkedReport } from './pages/UnlinkedReport';
 import { AccountPage } from './pages/AccountPage';
 import { AtomerMigrationProgress } from './pages/AtomerMigrationProgress';
 import { AtomerContentMigration } from './pages/AtomerContentMigration';
@@ -53,6 +54,8 @@ import {
 
 // A data router lets editable imports use the supported navigation blocker.
 const router = createBrowserRouter(createRoutesFromElements(
+      <>
+        <Route path="/neprepojene" element={<SessionBootstrap><RequireHubSession><UnlinkedReport /></RequireHubSession></SessionBootstrap>} />
         <Route element={<SessionBootstrap><RequireHubSession><Layout /></RequireHubSession></SessionBootstrap>}>
           {/* Dashboard */}
           <Route path="/" element={<DashboardPage />} />
@@ -132,6 +135,7 @@ const router = createBrowserRouter(createRoutesFromElements(
             }
           />
         </Route>
+      </>
 ));
 
 function App() {

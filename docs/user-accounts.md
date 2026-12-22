@@ -36,3 +36,15 @@ Prihlásenie samo nedovoľuje stiahnuť ľubovoľný súbor. Povolené sú konkr
 Deployment spúšťa `python -m inventory_hub.security_check`: čítaním verejného HTTPS overí zdravú DB, odmietnutie anonymného skladu/konfigurácie/súboru, úspešný autentizovaný stav AI a odmietnutie raw konfiguračného súboru aj po prihlásení. Kľúč načíta iba vo vnútri kontajnera, nezapisuje ho do logu ani argumentov. Kontrola nevykonáva prevádzkové zápisy a nenasleduje presmerovania. `/health` vracia pri nezdravej DB HTTP 503 bez detailov pripojenia.
 
 Nevzniká migrácia ani aktivácia skladovej synchronizácie. Bezpečnostnú opravu nevracať na predchádzajúcu verejne dostupnú verziu; pri probléme použiť doprednú opravu. Po uzavretí verejného prístupu vymeniť potenciálne sprístupnené integračné kľúče/heslá u poskytovateľov a bezpečne aktualizovať uložené hodnoty. Záloha/obnova a dôkaz absencie historického zneužitia sú samostatné prevádzkové úlohy, nie výsledok testov tejto opravy.
+
+## Neprepojené karty
+
+Odkaz `/neprepojene` otvorí poslednú uloženú snímku. Po prihlásení sa používateľ vráti na tento odkaz. Prehľad má vlastné zobrazenie bez navigácie Hubu. Dátum v prehľade označuje čas spracovania údajov. Otvorenie stránky nespúšťa párovanie ani obnovu katalógu.
+
+Pri každej novej verzii prehľadu správca otvorí priamo `/neprepojene?aktualizovat=1`, overí uloženú verziu, vyberie súbor HTML a potvrdí uloženie. Po návrate na stály odkaz skontroluje dátum, počet kariet, filtre a odkaz na kartu. Po neistom výsledku najskôr porovná zobrazenú verziu so SHA-256 súboru. Pri súbežnej zmene sa uplatní iba prvá verzia. Rovnaký obsah možno potvrdiť znova. Na obnovu použite predchádzajúci overený súbor tým istým postupom.
+
+`GET /api/reports/neprepojene` vracia prihlásenému používateľovi súkromné JSON bez ukladania do vyrovnávacej pamäte. `POST` na rovnakej adrese vyžaduje správcu, súbor `file` a poslednú revíziu `expected` (pri prvom nahratí `empty`). Vymení iba `INVENTORY_DATA_ROOT/.neprepojene.html`. Súbor patrí výhradne do trvalého súkromného úložiska. Výmena prebieha pod zámkom a atómovým premenovaním. Limit je 12 MiB.
+
+HTML sa otvára v izolovanom ráme bez prístupu k pôvodu Hubu. CSP povoľuje iba overený skript prehľadu. Dáta, dátum a dátum v názve CSV sa môžu meniť pri každom nahratí bez nasadenia. Zmena samotného skriptu vyžaduje kontrolu a aktualizáciu povoleného odtlačku v `services/unlinked_report.py` so zachovaním podpory uloženej verzie počas prechodu. Všeobecné pravidlá pre dokumenty a logy ostávajú v platnosti.
+
+Nasadenie používa existujúcu reláciu a dátový zväzok bez migrácie alebo zmeny konfigurácie. Vrátenie zmeny kódu odstráni prístup k prehľadu a zachová súbor v súkromnom úložisku.

@@ -1,4 +1,14 @@
 {
+  "unlinkedReport": {
+    "title": "Unlinked cards",
+    "version": "Saved version",
+    "empty": "No report uploaded yet.",
+    "file": "New HTML report",
+    "publish": "Save report",
+    "error": "Could not verify the result. Reload and check the saved version before trying again.",
+    "invalid": "The file has an unsupported format or exceeds 12 MiB.",
+    "changed": "Another version was saved. Reload the page and check it."
+  },
   "preparation": {
     "nav": "Preparation",
     "title": "Switching to Hub inventory",

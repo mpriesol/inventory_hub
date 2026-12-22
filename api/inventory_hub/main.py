@@ -37,6 +37,7 @@ from .utils import (
 
 from .configs import router as configs_router
 from inventory_hub.routers.invoices import router as invoices_router
+from inventory_hub.routers.unlinked_report import router as unlinked_report_router
 from inventory_hub.routers.shops import router as shops_router
 from inventory_hub.routers.suppliers import router as suppliers_router
 from inventory_hub.routers.logs import router as logs_router
@@ -207,6 +208,7 @@ app.add_middleware(
 app.mount("/data", PrivateDataFiles(directory=str(settings.INVENTORY_DATA_ROOT)), name="data")
 
 app.include_router(configs_router)
+app.include_router(unlinked_report_router)
 # ---------------------------------------------------------
 # In-memory registry (stačí na náš účel)
 # ---------------------------------------------------------
