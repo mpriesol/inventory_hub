@@ -9,12 +9,12 @@ from sqlalchemy import select, text
 from inventory_hub.db_models import Product, SupplierProduct
 from inventory_hub.db_models_ext import ProductSupplySource, SyncLog
 from inventory_hub.product_editor_models import ProductEditorAudit, ProductEditorOverride, ProductEditorSave
-from inventory_hub.services import product_links, sku_policy, supplier_card_links as links
+from inventory_hub.services import atomer_card_evidence, atomer_source_state, product_links, sku_policy, supplier_card_links as links
 from inventory_hub.services.canonical_products import current_product_condition
 from inventory_hub.services.inventory_matching.evidence import configurations
 from inventory_hub.services.inventory_matching.plan import OFFERS
 from inventory_hub.services.product_candidates import _load_cards
-from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, barcode_keys
+from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, RemoteIdentity, barcode_keys, load_identity_index
 
 
 class Lookup(BaseModel):
@@ -29,12 +29,18 @@ class Review(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     rows: list[Lookup] = Field(min_length=1, max_length=100)
     fill_brand: bool = False
+    brands_only: bool = False
     confirmed: bool = False
-    selected: dict[str, str] = Field(default_factory=dict, max_length=50)
+    selected: dict[str, str] = Field(default_factory=dict, max_length=100)
 
     @model_validator(mode='after')
     def validate_selection(self):
         keys = {r.sku for r in self.rows}
+        if self.brands_only:
+            if self.fill_brand or any(r.supplier != 'atomer' or r.code or r.model for r in self.rows):
+                raise ValueError('Brand-only mode requires just Atomer SKUs')
+        elif len(self.selected) > 50:
+            raise ValueError('Select up to 50 offers')
         if (len(keys) != len(self.rows) or self.confirmed != bool(self.selected)
                 or not self.selected.keys() <= keys or any(len(v) != 64 for v in self.selected.values())
                 or any(ord(c) < 32 for row in self.rows for c in row.sku + row.code + row.model)):
@@ -130,7 +136,7 @@ async def _inspect(db, row, card, result, fill_brand, lock):
     return info
 
 
-async def _brand(db, pid, brand, actor, source_id):
+async def _brand(db, pid, brand, actor, source_id=None, *, atomer=None):
     """Fill an empty imported fact. Preserve all overrides and advance the editor revision."""
     product = await db.get(Product, pid, with_for_update=True, populate_existing=True)
     manual = await db.get(ProductEditorOverride, pid, with_for_update=True, populate_existing=True)
@@ -140,6 +146,8 @@ async def _brand(db, pid, brand, actor, source_id):
     request = str(uuid4())
     record = dict(operation='supplier_brand_fill', product_id=pid, supplier_product_id=source_id,
                   brand=brand, actor=actor)
+    if atomer:
+        record.update(operation='atomer_brand_fill', atomer=atomer)
     db.add(ProductEditorSave(request_id=request, input_hash=links.digest(record), result={
         **record, 'request_id': request, 'status': 'completed', 'external_write_enabled': False,
         'results': [{'product_id': pid, 'status': 'saved', 'errors': []}]}))
@@ -155,6 +163,88 @@ async def _brand(db, pid, brand, actor, source_id):
     await db.flush()
 
 
+def _atomer_candidates(content, skus):
+    proof = atomer_card_evidence.Evidence(content)
+    refs = atomer_source_state._admin_refs(proof.admin)
+    parents = {refs.get(row['parent']) for row in proof.admin.values() if row.get('parent')}
+    candidates = {}
+    for sku in skus:
+        row = proof.admin.get(sku)
+        if not row or sku in parents or not proof.leaf(sku, row.get('ean')):
+            continue
+        brand = (row.get('brand') or '').strip()
+        if row.get('parent'):
+            parent = refs.get(row['parent'])
+            if not parent or not proof.unique(parent) or proof.admin[parent].get('parent'):
+                continue
+            parent_brand = (proof.admin[parent].get('brand') or '').strip()
+            if brand and parent_brand and sku_policy.brand_key(brand) != sku_policy.brand_key(parent_brand):
+                continue
+            brand = brand or parent_brand
+        if (not brand or len(brand) > 100 or not brand.isprintable()
+                or sku_policy.brand_key(brand) in {'iné', 'ine', 'other', 'unknown', 'nezadané', '—', '-'}):
+            continue
+        candidates[sku] = dict(brand=brand, name=row['name'], ean=row['ean'], id=row['internal_id'])
+    return candidates
+
+
+async def _atomer_brands(db, queries, ids, cards, linked, payload, actor):
+    # The complete legacy file is independent of every Upgates channel.
+    source = await atomer_card_evidence.complete_export(db)
+    candidates = await asyncio.to_thread(_atomer_candidates, source.content, list(ids)) if source else {}
+    identities = {sku: RemoteIdentity(0, sku, barcodes=(r['ean'],), expected_product_id=ids[sku])
+                  for sku, r in candidates.items()}
+    index = await load_identity_index(db, 0, list(identities.values()), local=True) if identities else None
+    results, ready = [], []
+    for q in queries:
+        pid = ids.get(q.sku)
+        card, row = cards.get(pid), candidates.get(q.sku)
+        item = dict(sku=q.sku, supplier='atomer', reason='conflict')
+        results.append(item)
+        if not card:
+            item['reason'] = 'missing'
+            continue
+        item.update(brand=card['brand'], product=links._public_product(card))
+        if pid in linked or card['brand']:
+            item['reason'] = 'linked' if pid in linked else 'hasBrand'
+            continue
+        if not row:
+            item['reason'] = 'noProof'
+            continue
+        item['atomer'] = row
+        key = barcode_keys([row['ean']])
+        if (not key or key != barcode_keys(card['eans']) or
+                (card['manual_eans'] is not None and barcode_keys(card['manual_eans']) != key)):
+            item['reason'] = 'barcode'
+            continue
+        match = index.resolve(identities[q.sku])
+        if match.status == 'conflict' or match.product_id != pid:
+            continue
+        manual = await db.get(ProductEditorOverride, pid)
+        product = await db.get(Product, pid)
+        if (product.brand or product.source_supplier_product_id is not None
+                or (manual and 'brand' in manual.data.get('common', {}))):
+            continue
+        registered = await sku_policy._brand(db, row['brand'])
+        if registered and registered.archived:
+            continue
+        name = registered.name if registered else row['brand']
+        if not name or len(name) > 100 or not name.isprintable():
+            continue
+        item.update(reason='sameItem', new_brand=name)
+        item['hash'] = links.digest([item, pid, source.source_sha256, manual.revision if manual else 0])
+        ready.append((pid, item))
+    if not payload.confirmed:
+        return dict(rows=results)
+    require(len(ready) == len(queries) and all(payload.selected[item['sku']] == item['hash'] for _, item in ready))
+    saved = []
+    for pid, item in ready:
+        proof = dict(**item['atomer'], sku=item['sku'], sha=source.source_sha256)
+        await _brand(db, pid, item['new_brand'], actor, atomer=proof)
+        saved.append(dict(sku=item['sku'], supplier='atomer', code=proof['ean'], brand=item['new_brand']))
+    return saved
+
+
 LOG_TYPE = 'stock_offer_review'
 
 
@@ -162,20 +252,23 @@ async def review(db, payload, actor):
     saving = payload.confirmed
     queries = [r for r in payload.rows if not saving or r.sku in payload.selected]
     if saving:
-        batch = links.digest([actor, payload.model_dump()])
+        batch = links.digest([actor, payload.model_dump(exclude=set() if payload.brands_only else {'brands_only'})])
         await db.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': IDENTITY_WRITE_LOCK})
         prior = await db.scalar(select(SyncLog).where(SyncLog.sync_type == LOG_TYPE,
             SyncLog.metadata_['batch'].astext == batch))
         if prior:
             return dict(saved=prior.metadata_['saved'], replayed=True)
-    enabled = await asyncio.to_thread(configurations)
-    index = await _catalogue(db, {q.supplier for q in queries if q.supplier in enabled})
     products = select(Product.sku, Product.id).where(Product.sku.in_([q.sku for q in queries]),
         current_product_condition(), Product.item_type == 'stock', Product.is_active).order_by(Product.id)
     ids = dict((await db.execute(products.with_for_update() if saving else products)).all())
     cards = await _load_cards(db, set(ids.values()))
     linked = set(await db.scalars(select(ProductSupplySource.product_id).where(
         ProductSupplySource.product_id.in_(ids.values()))))
+    if payload.brands_only:
+        result = await _atomer_brands(db, queries, ids, cards, linked, payload, actor)
+        return await _finish(db, actor, batch, result, True) if saving else result
+    enabled = await asyncio.to_thread(configurations)
+    index = await _catalogue(db, {q.supplier for q in queries if q.supplier in enabled})
     results, ready = [], []
     for q in queries:
         item = dict(sku=q.sku, supplier=q.supplier)
@@ -221,8 +314,12 @@ async def review(db, payload, actor):
             await _brand(db, pid, item['new_brand'], actor, oid)
         saved.append(dict(sku=item['sku'], supplier=item['supplier'], code=info['source']['supplier_sku'],
                           brand=item.get('new_brand'), **result))
+    return await _finish(db, actor, batch, saved, False)
+
+
+async def _finish(db, actor, batch, saved, brands_only):
     db.add(SyncLog(sync_type=LOG_TYPE, direction='inbound', target_type='supplier', status='completed',
         finished_at=links.now(), items_total=len(saved), items_success=len(saved),
-        metadata_={'actor': actor, 'batch': batch, 'saved': saved}))
+        metadata_={'actor': actor, 'batch': batch, 'saved': saved, 'brands_only': brands_only}))
     await db.commit()
     return dict(saved=saved, replayed=False)

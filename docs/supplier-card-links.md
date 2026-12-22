@@ -26,6 +26,14 @@ Voľba doplnenia značky je predvolene vypnutá. Pre vybrané väzby môže zár
 
 Správcovský POST na `/api/supplier-card-links/stock-review` pri náhľade iba číta. Pri potvrdení znovu overí vybrané položky, najviac 50 v jednej transakcii. Zmena podkladov zneplatní výber. Odtlačok potvrdenia a výsledky sa ukladajú do `sync_log` pre opakovanie rovnakej požiadavky. Pri neistom výsledku najskôr znovu preverte SKU a uložené väzby v detaile. Aktuálny počet v súhrne získate jeho obnovením.
 
+### Doplnenie značky bez dodávateľskej ponuky
+
+V tom istom okne vyberte **Iba chýbajúce značky z xTreku (Atomer)**. Vložte jedno SKU na riadok a zvoľte **Preveriť značky**. Porovnajte názvy a výrobcu. Tlačidlo **Uložiť vybrané značky** doplní iba prázdne značky na vybraných aktívnych skladových kartách bez dodávateľskej väzby. Pri prepnutí režimu sa výber aj vstup vyčistia.
+
+Kontrola používa úplný uložený export administrácie Atomera. Vyžaduje jednoznačnú predajnú položku, presné SKU a zhodný overený GTIN s jednoznačným vlastníkom v Hube. Pri variante sa kontroluje aj rodič. Značka môže pochádzať z rodiča, ak ju variant nemá. Konflikt, ručná úprava značky či zmena podkladov bránia zápisu. Ukladá sa revízia, audit a odkaz na zdroj. Bez úpravy väzieb, skladových pohybov, cien, identifikátorov alebo e-shopov.
+
+API používa na rovnakej administrátorskej ceste samostatný režim `brands_only=true` s hodnotou `supplier=atomer`, bez kódu ponuky, modelu či `fill_brand`. Náhľad aj potvrdenie majú limit 100 kariet. Potvrdenie kontroluje aj odtlačok exportu. Pri opakovaní už dokončenej dávky sa vráti jej uložený výsledok.
+
 ## Kódy Northfinderu pre príjem
 
 Správca môže v **Nastavenia → Dostupnosť → Northfinder → Dodávateľské kódy pre príjem** skontrolovať chýbajúce dodávateľské identifikátory aktuálnych skladových kariet. Náhľad používa jednoznačný GTIN z uloženého katalógu alebo faktúry, existujúce prepojenie na dodávateľskú položku a overené Northfinder PDF. Pri tovarovom riadku PDF môže Hub nájsť presné existujúce SKU z vytlačeného modelového kódu, zhodného číselného kódu farby a výslovne uvedenej veľkosti. Karta musí mať vlastný jednoznačný platný GTIN. Pri rozpore vlastníkov, GTIN alebo variantov zostane kód na kontrolu.

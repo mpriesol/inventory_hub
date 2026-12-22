@@ -282,6 +282,17 @@
     }
   },
   "stockOffers": {
+    "mode": "Review mode",
+    "offers": "Supplier offers",
+    "only": "Only missing brands from xTrek (Atomer)",
+    "brandHelp": "Enter up to 100 SKUs, one per line. We check unlinked cards against the complete Atomer export by both SKU and barcode.",
+    "skus": "One SKU per line",
+    "checkBrands": "Check brands",
+    "brandWarning": "Verify the manufacturer and model. Only the empty brand on selected cards will be filled. Supplier links, SKUs, barcodes, stock and shops stay unchanged.",
+    "saveBrands": "Save selected brands",
+    "hasBrand": "Brand already set",
+    "noProof": "No unambiguous Atomer evidence",
+    "sameItem": "SKU and barcode match",
     "title": "Review SKU list",
     "list": "SKU, supplier, offer code, model",
     "help": "Paste up to 100 tab-separated lines. Start with Hub SKU and supplier key. Optionally add the offer code and part of the model name. Use each SKU once.",

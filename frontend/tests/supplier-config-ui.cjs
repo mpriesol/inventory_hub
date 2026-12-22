@@ -499,6 +499,18 @@ async function input(element, value) {
   assert.deepEqual(offerReview.at(-1).selected, {BLUE:'a'.repeat(64)});
   assert.equal(offerReview.at(-1).fill_brand, true);
   assert(document.querySelector('.sr-stock-offers').textContent.includes('Uložené väzby 1'));
+  const brandMode = document.querySelector('.sr-stock-offers select');
+  await act(async () => { brandMode.value = 'atomer'; brandMode.dispatchEvent(new window.Event('change', {bubbles:true})); });
+  assert.equal(document.querySelector('.sr-stock-offers textarea').value, '');
+  await input(document.querySelector('.sr-stock-offers textarea'), 'BLUE');
+  await click(button('Preveriť značky'));
+  assert.equal(offerReview.at(-1).brands_only, true);
+  assert.equal(offerReview.at(-1).fill_brand, false);
+  assert.equal(offerReview.at(-1).rows[0].supplier, 'atomer');
+  await click(document.querySelector('input[aria-label="BLUE"]'));
+  await click(button('Uložiť vybrané značky (1)'));
+  assert.equal(offerReview.at(-1).brands_only, true);
+  assert(!document.querySelector('.sr-stock-offers').textContent.includes('Uložené väzby'));
   await click(document.querySelector('[aria-label="Close modal"]'));
   await click(button('Párovanie kariet'));
   assert.equal(matchingCommands.length, 0);
