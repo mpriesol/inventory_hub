@@ -1,4 +1,4 @@
-"""Read-only by default. Explicit, plan-bound Lasting repair and reversal."""
+"""Read-only by default. Explicit, plan-bound repair and reversal for Lasting and xTrek."""
 import argparse
 import hashlib
 from types import SimpleNamespace
@@ -179,6 +179,8 @@ async def collect(db, pos=None, evidence=None):
         index = IdentityIndex(sid, products, mappings, identifiers, canonical_aliases=aliases)
         verified = {m.id for m in mappings if m.native_id and m.external_product_id and not m.shared_stock}
         seen = set()
+        if evidence is not None and snapshot and source in ('xtrek_upgates', 'xtrek_atomer'):
+            evidence.count_gtins(source, snapshot[2])
         for leaf, brand, _, conflict, _ in snapshot[2] if snapshot else ():
             if not (leaf.is_variant or leaf.parent_code):
                 continue
@@ -196,6 +198,10 @@ async def collect(db, pos=None, evidence=None):
                     issue = 'partial'
                 elif result.mapping_id and result.mapping_id not in verified:
                     issue = 'weak_identity'
+                elif evidence is not None and source == 'xtrek_atomer' and result.matched_by == 'validated_barcode':
+                    # The complete xTrek preview requires a second, mapped shop with the same GTIN.
+                    # Never relax the general audit or the separate Lasting workflow.
+                    issue = None
                 elif not result.mapping_id and not (result.matched_by in ('shared_sku', 'internal_sku')
                         and barcode_keys(leaf.barcodes) & barcode_keys(index.product_barcodes.get(pid, ()))):
                     issue = 'weak_identity'
@@ -269,6 +275,12 @@ class ShopEvidence:
     def __init__(self):
         self.rows = defaultdict(list)
         self.pos_warnings = Counter()
+        self.gtins = {}
+        self.rejections = Counter()
+
+    def count_gtins(self, source, leaves):
+        # Include standalone and unmatched entries, not only selected variants.
+        self.gtins[source] = Counter(key for leaf, *_ in leaves for key in barcode_keys(leaf.barcodes))
 
     def record(self, audit, source, leaf, parent, resolution, conflict, index, verified):
         if source == 'biketrek':
@@ -281,16 +293,20 @@ class ShopEvidence:
         reason = None
         if conflict or pid not in audit.cards:
             reason = 'blocked_or_unlinked'
-        elif len(local) != 1 or (codes and codes != local):
+        elif len(codes) != 1 or not codes <= local:
             reason = 'gtin_conflict_or_missing'
+        elif self.gtins[source][next(iter(codes))] != 1:
+            reason = 'duplicate_gtin'
         elif source == 'xtrek_atomer':
-            if codes != local or resolution.matched_by not in ('shared_sku', 'internal_sku'):
+            if resolution.matched_by not in ('shared_sku', 'internal_sku', 'validated_barcode'):
                 reason = 'atomer_identity'
         elif not leaf.is_variant or not leaf.external_id or not leaf.parent_code:
             reason = 'missing_native_id'
         elif resolution.mapping_id not in verified:
             reason = 'missing_verified_mapping'
-        self.rows[source, parent].append((pid, leaf.code, leaf.external_id, leaf.parent_code, sorted(local), reason))
+        if reason:
+            self.rejections[source, reason] += 1
+        self.rows[source, parent].append((pid, leaf.code, leaf.external_id, leaf.parent_code, sorted(codes), reason))
 
     def preview(self, audit, parents, occupied):
         proposed, skipped = [], {}
@@ -313,6 +329,8 @@ class ShopEvidence:
             problems = {r[-1] for r in ug_rows + at_rows if r[-1]}
             if any(Counter(r[0] for r in rows) != Counter(members) for rows in (ug_rows, at_rows)):
                 problems.add('incomplete_or_duplicate')
+            elif {r[0]: r[4] for r in ug_rows} != {r[0]: r[4] for r in at_rows}:
+                problems.add('different_shop_gtins')
             if not code or not name or len(code) > 100 or len(name) > 500 or any(r[3] != code for r in ug_rows):
                 problems.add('missing_or_invalid_parent')
             if code.casefold() in occupied or atomer.casefold() in occupied:
@@ -360,15 +378,26 @@ async def xtrek_preview(db, audit, evidence):
     return evidence.preview(audit, parents, occupied)
 
 
+def xtrek_plan(groups):
+    return dict(source='xtrek_gtin_v1', groups=groups)
+
+
 def report_xtrek(audit, evidence, approved, skipped):
     writer = csv.writer(sys.stdout)
-    writer.writerow(['parents_ug_atomer', 'code', 'name', 'brand', 'cards', 'skus', 'skip'])
+    writer.writerow(['parents_ug_atomer', 'code', 'name', 'brand', 'cards', 'skus', 'skip', 'gtin_matches'])
+    different = 0
     for g in approved:
+        ug = {row[0]: row for row in g['upgates']}
+        at = {row[0]: row for row in g['atomer']}
+        matches = [[pid, sku, at[pid][1], ug[pid][1], ug[pid][4][0]] for pid, sku in g['cards']]
+        different += sum(len({sku, legacy, current}) > 1 for _, sku, legacy, current, _ in matches)
         writer.writerow(map(safe, [g['family'], g['code'], g['name'], g['brand'], len(g['cards']),
-                                   json.dumps([sku for _, sku in g['cards']]), '']))
+                                   json.dumps([sku for _, sku in g['cards']]), '', json.dumps(matches)]))
     for family, reasons in skipped.items():
-        writer.writerow([family, '', '', '', '', '', ','.join(reasons)])
-    print(json.dumps(dict(digest=digest(approved), groups=len(approved), cards=sum(len(g['cards']) for g in approved),
+        writer.writerow([family, '', '', '', '', '', ','.join(reasons), ''])
+    print(json.dumps(dict(digest=digest(xtrek_plan(approved)), different_codes=different,
+                          rejected_leaves=[[s, reason, n] for (s, reason), n in sorted(evidence.rejections.items())],
+                          groups=len(approved), cards=sum(len(g['cards']) for g in approved),
                           skipped=len(skipped), reasons=Counter(r for items in skipped.values() for r in items),
                           pos_status=[[s, flag, n] for (s, flag), n in sorted(evidence.pos_warnings.items())],
                           observations=audit.observed)), file=sys.stderr)
@@ -456,16 +485,25 @@ def digest(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
 
 
+def repair_rows(plan):
+    # Keep both original preview formats intact for digest checks and historical reversals.
+    if plan['source'] == 'xtrek_gtin_v1':
+        return [dict(code=g['code'], name=g['name'], brand=g['brand'], cards=g['cards']) for g in plan['groups']]
+    return [dict(code=g['code'], name=g['name'], brand='Lasting',
+                 cards=[[pid, sku] for pid, sku, *_ in g['leaves']]) for g in plan['groups']]
+
+
 async def save(db, plan, confirmation):
-    if not plan['groups'] or digest(plan) != confirmation:
+    rows = repair_rows(plan)
+    if not rows or digest(plan) != confirmation:
         raise ValueError('empty_or_changed_plan')
     groups = await db.execute(text("""
         INSERT INTO product_groups(code,name,brand)
-        SELECT code,name,'Lasting' FROM jsonb_to_recordset(CAST(:groups AS jsonb)) AS g(code text,name text)
+        SELECT code,name,brand FROM jsonb_to_recordset(CAST(:groups AS jsonb)) AS g(code text,name text,brand text)
         RETURNING code,id
-    """), {'groups': json.dumps(plan['groups'])})
+    """), {'groups': json.dumps(rows)})
     ids = dict(groups.all())
-    changes = [[pid, ids[g['code']], sku] for g in plan['groups'] for pid, sku, *_ in g['leaves']]
+    changes = [[pid, ids[g['code']], sku] for g in rows for pid, sku in g['cards']]
     result = await db.execute(text("""
         UPDATE products p SET group_id=(c->>1)::bigint FROM jsonb_array_elements(CAST(:items AS jsonb)) c
         WHERE p.id=(c->>0)::bigint AND p.group_id IS NULL AND p.sku=c->>2 AND p.is_active AND p.item_type='stock'
@@ -479,16 +517,18 @@ async def save(db, plan, confirmation):
     """), {'n': len(changes), 'data': json.dumps(dict(plan=plan, ids=ids, digest=confirmation))})
 
 
-async def undo(db, run, confirmation):
+async def undo(db, run, confirmation, *, xtrek=False):
     record = (await db.execute(text("""
         SELECT metadata,finished_at FROM sync_log WHERE id=:run AND sync_type='variant_parent_repair'
         AND status='completed' FOR UPDATE
     """), {'run': run})).one()
     data = record.metadata
+    if (data['plan']['source'] == 'xtrek_gtin_v1') != xtrek:
+        raise ValueError('wrong_repair_type')
     if data['digest'] != confirmation or digest(data['plan']) != confirmation:
         raise ValueError('confirmation_mismatch')
     gids = list(data['ids'].values())
-    expected = {(pid, data['ids'][g['code']], sku) for g in data['plan']['groups'] for pid, sku, *_ in g['leaves']}
+    expected = {(pid, data['ids'][g['code']], sku) for g in repair_rows(data['plan']) for pid, sku in g['cards']}
     args = {'ids': gids, 'stamp': record.finished_at}
     groups = await db.execute(text("""
         SELECT code,id FROM product_groups WHERE id=ANY(CAST(:ids AS bigint[]))
@@ -512,11 +552,17 @@ async def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--pos-preview', type=int, nargs=2, metavar=('HUB_GROUP', 'BIKETREK_PARENT'))
     mode.add_argument('--xtrek-preview', type=int, nargs=2, metavar=('HUB_GROUP', 'BIKETREK_PARENT'))
+    mode.add_argument('--apply-xtrek', nargs=3, metavar=('HUB_GROUP', 'BIKETREK_PARENT', 'SHA256'))
+    mode.add_argument('--undo-xtrek', nargs=2, metavar=('LOG_ID', 'SHA256'))
     mode.add_argument('--lasting', action='store_true')
     mode.add_argument('--apply-lasting', metavar='SHA256')
     mode.add_argument('--undo-lasting', nargs=2, metavar=('LOG_ID', 'SHA256'))
     args = parser.parse_args()
-    writing = args.apply_lasting or args.undo_lasting
+    reverse = args.undo_lasting or args.undo_xtrek
+    xtrek_pos = args.xtrek_preview
+    if args.apply_xtrek:
+        xtrek_pos = [int(value) for value in args.apply_xtrek[:2]]
+    writing = args.apply_lasting or args.apply_xtrek or reverse
     with redirect_stdout(sys.stderr):
         async with get_session_context() as db:
             if writing:
@@ -527,15 +573,20 @@ async def main():
                 await db.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'))
             await db.execute(text("SET LOCAL statement_timeout = '90s'"))
             await db.execute(text("SET LOCAL lock_timeout = '3s'"))
-            if args.undo_lasting:
+            if reverse:
                 await db.execute(text('LOCK TABLE products, product_groups IN SHARE ROW EXCLUSIVE MODE NOWAIT'))
-                await undo(db, int(args.undo_lasting[0]), args.undo_lasting[1])
-                result = dict(reverted=args.undo_lasting[0])
+                await undo(db, int(reverse[0]), reverse[1], xtrek=bool(args.undo_xtrek))
+                result = dict(reverted=reverse[0])
             else:
-                evidence = ShopEvidence() if args.xtrek_preview else None
-                audit = await collect(db, args.pos_preview or args.xtrek_preview, evidence)
+                evidence = ShopEvidence() if xtrek_pos else None
+                audit = await collect(db, args.pos_preview or xtrek_pos, evidence)
                 if evidence is not None:
                     approved, skipped = await xtrek_preview(db, audit, evidence)
+                    if args.apply_xtrek:
+                        plan = xtrek_plan(approved)
+                        log_id = await save(db, plan, args.apply_xtrek[2])
+                        result = dict(log_id=log_id, digest=digest(plan), groups=len(approved),
+                                      cards=sum(len(g['cards']) for g in approved), skipped=len(skipped))
                 if args.lasting or args.apply_lasting:
                     plan, skipped = await pilot(db, audit)
                     result = dict(context=group_context(audit), digest=digest(plan), groups=len(plan['groups']), skipped=Counter(skipped.values()),

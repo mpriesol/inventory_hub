@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from sqlalchemy import text
 
-from inventory_hub.variant_parent_audit import Audit, ShopEvidence, collect, shops, digest, pilot, save, undo
+from inventory_hub.variant_parent_audit import Audit, ShopEvidence, xtrek_plan, collect, shops, digest, pilot, save, undo
 from invoice_db_fixture import InvoiceDatabaseCase, TEST_URL, DATABASE_REQUIRED
 
 
@@ -65,6 +65,9 @@ class PlanTests(unittest.TestCase):
     def test_shop_preview_requires_both_complete_families(self):
         audit = sample(None, None)
         proof = ShopEvidence()
+        barcodes = [SimpleNamespace(barcodes=[ean]) for ean in ('4006381333931', '5901234123457')]
+        for source in ('xtrek_upgates', 'xtrek_atomer'):
+            proof.count_gtins(source, [(leaf,) for leaf in barcodes])
         for pid, gtin in [(1, '4006381333931'), (2, '5901234123457')]:
             card = audit.cards[pid]
             card.sku = f'EX-{pid}'
@@ -88,7 +91,10 @@ class PlanTests(unittest.TestCase):
         rows.append((None, 'extra', '33', 'X', [], 'blocked_or_unlinked'))
         self.assertFalse(preview()[0])
         rows.pop()
-        rows[0] = (*rows[0][:-1], 'missing_verified_mapping')
+        original = rows[0]
+        rows[0] = (*original[:4], ['005901234123457'], None)
+        self.assertIn('different_shop_gtins', next(iter(preview()[1].values())))
+        rows[0] = (*original[:-1], 'missing_verified_mapping')
         self.assertFalse(preview()[0])
 
     def test_incomplete(self):
@@ -204,7 +210,7 @@ class DatabaseTests(InvoiceDatabaseCase):
                     dict(s=sid, p=pid, v=vid, sku=sku))
                 ug.append((RemoteIdentity(sid, sku, True, vid, 'ROOT', (ean,), external_product_id='42'),
                            'Example', set(), False, 'Leaf'))
-                legacy.append((RemoteIdentity(0, sku, parent_code='OLD', barcodes=(ean,)),
+                legacy.append((RemoteIdentity(0, 'OLD-' + vid, parent_code='OLD', barcodes=(ean,)),
                                'Example', set(), False, 'Legacy'))
             await db.commit()
             self.enterContext(patch.object(shops, '_xtrek', return_value=('atomer_combined', observed, legacy)))
@@ -219,3 +225,41 @@ class DatabaseTests(InvoiceDatabaseCase):
             groups, skipped = await xtrek_preview(db, audit, proof)
             self.assertEqual(skipped, {})
             self.assertEqual([(g['code'], g['name'], len(g['cards'])) for g in groups], [('ROOT', 'Test parent', 2)])
+            await db.rollback()
+            plan = xtrek_plan(groups)
+            token = digest(plan)
+            self.assertNotEqual(token, digest(groups))
+            with self.assertRaisesRegex(ValueError, 'empty_or_changed_plan'):
+                await save(db, xtrek_plan([dict(groups[0], brand='Changed')]), token)
+            log_id = await save(db, plan, token)
+            await db.commit()
+            self.assertEqual(await db.scalar(text("SELECT brand FROM product_groups WHERE code='ROOT'")), 'Example')
+            self.assertEqual(await db.scalar(text("""SELECT count(*) FROM products p
+                JOIN product_groups g ON p.group_id=g.id WHERE g.code='ROOT'""")), 2)
+            proof = ShopEvidence()
+            fresh = await collect(db, evidence=proof)
+            self.assertEqual((await xtrek_preview(db, fresh, proof))[0], [])
+            with self.assertRaisesRegex(ValueError, 'wrong_repair_type'):
+                await undo(db, log_id, token)
+            await db.rollback()
+            await undo(db, log_id, token, xtrek=True)
+            await db.commit()
+            proof = ShopEvidence()
+            restored = await collect(db, evidence=proof)
+            self.assertEqual(digest(xtrek_plan((await xtrek_preview(db, restored, proof))[0])), token)
+            # A second listing using the same GTIN must block even when it is a standalone.
+            legacy.append((RemoteIdentity(0, 'OTHER', barcodes=legacy[0][0].barcodes), 'Example', set(), False, 'Other'))
+            proof = ShopEvidence()
+            fresh = await collect(db, evidence=proof)
+            groups, skipped = await xtrek_preview(db, fresh, proof)
+            self.assertFalse(groups)
+            self.assertIn('duplicate_gtin', next(iter(skipped.values())))
+            legacy.pop()
+            # A matching SKU and mapping without a valid Upgates GTIN cannot pass.
+            from dataclasses import replace
+            ug[0] = (replace(ug[0][0], barcodes=('123',)), *ug[0][1:])
+            proof = ShopEvidence()
+            fresh = await collect(db, evidence=proof)
+            groups, skipped = await xtrek_preview(db, fresh, proof)
+            self.assertFalse(groups)
+            self.assertIn('gtin_conflict_or_missing', next(iter(skipped.values())))
