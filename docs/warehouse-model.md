@@ -146,3 +146,12 @@ nonzero balances/reservations/quarantine, active shop assignments or open receip
 cannot be disabled. No shop assignment, authority, stock balance or receiving
 movement is created when adding a warehouse. The active default is used by receipt
 and stock selectors. Settings recovery: `GET /settings/catalogs/requests/{uuid}`.
+
+### Jednorazová diagnostika rodičov variantov
+
+V prostredí API s aktuálnym kódom spustite `python -m inventory_hub.variant_parent_audit > variants.csv 2> variants.log`. Pri úspechu je posledný riadok logu súhrn JSON. Výstupy obsahujú interné identifikátory a patria mimo Git. Nástroj číta PostgreSQL v transakcii REPEATABLE READ, READ ONLY a lokálne snímky readiness. Nespúšťa synchronizáciu a nemá režim zápisu.
+
+- `cards` zahŕňa aktívne fyzické karty bez vyradených aliasov. `groups` zahŕňa všetky evidované skupiny. CSV obsahuje karty so skupinou alebo indíciou variantu. `orphans` zahŕňa aj prípady na kontrolu.
+- `keep` označuje existujúcu väzbu. `attach` navrhuje ID rodiča cez priamo doloženého súrodenca. `create` uvádza dvojicu zdroj a rodič ako návrh, ktorý treba pred zápisom preveriť aj voči starším a prázdnym skupinám. `new_groups` počíta rôzne návrhy. `review` a `conflict` sa vynechávajú. Dôvody sa počítajú po kartách. Rozpis podľa aktívnych dodávateľských väzieb a značiek nemožno sčítať.
+- `observations` uvádza dostupné snímky obchodov a pri aktívnych produktových feedoch parser, čas, stav, počet indexovaných a hlásených položiek. Skontrolujte dátumy. Neprítomná snímka alebo už odstránená informácia o jedinom variante môže spôsobiť podhodnotenie. Zmiešaný katalóg XML/B2B sa vyhodnotí raz podľa zdrojového feedu. Chýbajúce zdroje nevylučujú návrhy z iných zdrojov.
+- Rozdielne členenie alebo nepriame reťazenie väzieb je dôvod na kontrolu. Diagnostika neurčuje viditeľnosť na webe ani úplnosť pokrytia katalógov.
