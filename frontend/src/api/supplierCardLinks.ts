@@ -43,3 +43,16 @@ export function rememberSupplierLink(value: PendingSupplierLink) { window.sessio
 export function forgetSupplierLink(id: string) {
   if (pendingSupplierLink()?.request.request_id === id) window.sessionStorage.removeItem(SUPPLIER_LINK_PENDING_KEY);
 }
+
+export interface StockOfferQuery { sku: string; supplier: string; code: string; model: string }
+export interface StockOfferResult {
+  sku: string; supplier: string; reason: string; hash?: string; brand?: string; new_brand?: string;
+  product?: IdentityCard; source?: SupplierLinkSource & { brand: string };
+  choices?: { code: string; brand: string; name: string; ean: string }[];
+  errors?: string[]; warnings?: string[];
+}
+export interface StockOfferReceipt {sku: string; code: string; supplier: string; brand?: string}
+export const checkStockOffers = (rows: StockOfferQuery[], fill_brand: boolean) =>
+  hubRequest<{rows: StockOfferResult[]}>('/api/supplier-card-links/stock-review', {rows, fill_brand});
+export const confirmStockOffers = (rows: StockOfferQuery[], fill_brand: boolean, selected: Record<string, string>) =>
+  hubRequest<{saved: StockOfferReceipt[]}>('/api/supplier-card-links/stock-review', {rows, fill_brand, selected, confirmed: true});

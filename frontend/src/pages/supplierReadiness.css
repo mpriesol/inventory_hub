@@ -169,3 +169,10 @@
 .sr-match .sr-controls input { width: 78px; }
 .sr-match .sr-row th { text-align: left; }
 .sr-match .sr-row td { padding: 6px 9px; }
+
+.sr-stock-offers textarea { width: 100%; margin-block: 8px; color: white; background: #0f172a; border: 1px solid #64748b; padding: 6px; font-size: 13px; }
+.sr-stock-offers summary { cursor: pointer; color: #bae6fd; }
+.sr-stock-offers .sr-gap-list > div { justify-content: flex-start; align-items: flex-start; }
+.sr-stock-offers .sr-gap-list input { margin-top: 4px; }
+.sr-stock-offers .sr-gap-list b { color: #fed7aa; }
+.sr-stock-offers label { display: block; font-size: 13px; padding-block: 6px; }

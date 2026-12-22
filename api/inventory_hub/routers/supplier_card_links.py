@@ -7,9 +7,9 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from inventory_hub.access import operator_access
+from inventory_hub.access import admin_access, operator_access
 from inventory_hub.database import get_session
-from inventory_hub.services import supplier_card_links as service
+from inventory_hub.services import stock_offer_review, supplier_card_links as service
 from inventory_hub.services.canonical_products import ProductRetiredError
 from inventory_hub.supplier_card_link_types import (
     SupplierCardLinkApplyRequest, SupplierCardLinkCandidatesRequest, SupplierCardLinkPreviewRequest,
@@ -63,6 +63,12 @@ async def options(product_id: int = Query(gt=0), db: AsyncSession = Depends(get_
 @router.post('/candidates')
 async def candidates(payload: SupplierCardLinkCandidatesRequest, db: AsyncSession = Depends(get_session)):
     return await call(service.candidates(db, payload))
+
+
+@router.post('/stock-review', dependencies=[Depends(admin_access)])
+async def stock_review(payload: stock_offer_review.Review, request: Request,
+                       db: AsyncSession = Depends(get_session)):
+    return await call(stock_offer_review.review(db, payload, actor(request)))
 
 
 @router.post('/preview')

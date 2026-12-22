@@ -243,6 +243,17 @@ class SupplierCardRoutesTests(unittest.TestCase):
         self.enterContext(patch.object(settings, 'AI_CONTENT_ACCESS_TOKEN', SecretStr(token)))
         self.headers = {'Authorization': 'Bearer '+token}
 
+    def test_stock_review_requires_access_and_an_explicit_selection(self):
+        path = '/supplier-card-links/stock-review'
+        row = dict(sku='SKU', supplier='northfinder')
+        with patch.object(routes.stock_offer_review, 'review', AsyncMock()) as operation:
+            self.assertEqual(self.client.post(path, json={'rows':[row]}).status_code, 401)
+            for args in ({'confirmed':True}, {'selected':{'SKU':'a'*64}}, {'rows':[row,row]},
+                         {'confirmed':True, 'selected':{'OTHER':'a'*64}}, {'fill_brand':'true'}, {'stock':1}):
+                response = self.client.post(path, headers=self.headers, json={'rows':[row], **args})
+                self.assertEqual(response.status_code, 422)
+            operation.assert_not_awaited()
+
     def test_unauthorized_options_cannot_read_products(self):
         with patch.object(service, 'options', AsyncMock()) as operation:
             response = self.client.get('/supplier-card-links/options?product_id=1')

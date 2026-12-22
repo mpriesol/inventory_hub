@@ -121,6 +121,85 @@ class SupplierCardLinksDatabaseTests(unittest.IsolatedAsyncioTestCase):
             links = (await db.execute(select(ProductSupplySource.product_id, ProductSupplySource.supplier_product_id))).all()
             return aliases, links
 
+    async def stock_review_fixture(self, brand=None, ean=EAN, code='103404-281-103'):
+        from datetime import datetime, timezone
+        from inventory_hub.db_models import SupplierFeed, SupplierFeedRun, FeedRunStatus
+        from inventory_hub.services.stock_offer_review import Review
+        async with self.transaction() as db:
+            feed = SupplierFeed(supplier_id=self.supplier_id, code='products', name='Test', feed_type='products')
+            run = SupplierFeedRun(feed=feed, run_number=1, status=FeedRunStatus.completed, items_fetched=1)
+            db.add(run)
+            await db.flush()
+            feed.last_run_id, feed.last_run_at = run.id, datetime.now(timezone.utc)
+            offer = await db.get(SupplierProduct, self.source_id)
+            offer.last_seen_run_id, offer.source_feed_id = run.id, feed.id
+            (await db.get(Product, self.product_id)).brand = brand
+            if ean:
+                db.add(ProductIdentifier(product_id=self.product_id, identifier_type=IdentifierType.ean, value=ean))
+        return Review(rows=[dict(sku='EXISTING-BLUE-M', supplier='northfinder-test', code=code)], fill_brand=True)
+
+    async def stock_review(self, query, item=None):
+        from inventory_hub.services import stock_offer_review
+        if item:
+            query = query.model_copy(update=dict(confirmed=True, selected={item['sku']:item['hash']}))
+        with patch.object(stock_offer_review, 'configurations', return_value={'northfinder-test': True}):
+            async with self.sessions() as db:
+                return await stock_offer_review.review(db, query, {'user_id': 1})
+
+    async def test_stock_review_brand_and_link_replay_unchanged_stock(self):
+        query = await self.stock_review_fixture(code='')
+        before = await self.snapshot()
+        item, = (await self.stock_review(query))['rows']
+        self.assertEqual((item['reason'],item['new_brand']), ('ean','Northfinder'))
+        self.assertEqual(await self.relations(), ([], []))
+        self.assertFalse((await self.stock_review(query, item))['replayed'])
+        self.assertTrue((await self.stock_review(query, item))['replayed'])
+        self.assertEqual((await self.stock_review(query))['rows'][0]['reason'], 'linked')
+        async with self.sessions() as db:
+            self.assertEqual((await db.get(Product, self.product_id)).brand, 'Northfinder')
+            self.assertEqual((await db.get(ProductEditorOverride, self.product_id)).revision, 1)
+            self.assertEqual(await db.scalar(text('SELECT count(*) FROM product_editor_audit')), 1)
+        self.assertEqual((await self.relations())[1], [(self.product_id, self.source_id)])
+        after = await self.snapshot()
+        for key in before.keys() - {'products'}:
+            self.assertEqual(before[key], after[key])
+
+    async def test_stock_review_conflict_wrong_gtin_and_brand(self):
+        query = await self.stock_review_fixture(brand='Other', ean=OTHER_EAN)
+        self.assertEqual((await self.stock_review(query))['rows'][0]['reason'], 'barcode')
+        async with self.transaction() as db:
+            await db.execute(text("DELETE FROM product_identifiers WHERE product_id=:pid"), dict(pid=self.product_id))
+        self.assertEqual((await self.stock_review(query))['rows'][0]['reason'], 'conflict')
+        self.assertEqual(await self.relations(), ([], []))
+
+    async def test_stock_review_checks_brand_edits_and_latest_source(self):
+        query = await self.stock_review_fixture()
+        item, = (await self.stock_review(query))['rows']
+        async with self.transaction() as db:
+            (await db.get(Product, self.product_id)).brand = 'Better evidence'
+        with self.assertRaises(service.LinkError):
+            await self.stock_review(query, item)
+        async with self.transaction() as db:
+            (await db.get(SupplierProduct, self.source_id)).last_seen_run_id = None
+        self.assertEqual((await self.stock_review(query))['rows'][0]['reason'], 'inactive')
+        self.assertEqual(await self.relations(), ([], []))
+
+    async def test_stock_review_name_is_read_only_explicit_code_no_brand_opt_in(self):
+        query = await self.stock_review_fixture(ean=None, code='')
+        query.rows[0].model = 'Northkit'
+        row, = (await self.stock_review(query))['rows']
+        self.assertNotIn('hash', row)
+        self.assertEqual(row['choices'][0]['code'], '103404-281-103')
+        query.rows[0].code = row['choices'][0]['code']
+        query.fill_brand = False
+        item, = (await self.stock_review(query))['rows']
+        self.assertEqual(item['reason'], 'code')
+        self.assertNotIn('new_brand', item)
+        await self.stock_review(query, item)
+        async with self.sessions() as db:
+            self.assertIsNone((await db.get(Product, self.product_id)).brand)
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM product_identifiers WHERE identifier_type='ean'")), 0)
+
     async def test_different_supplier_code_links_existing_shop_card_without_other_writes(self):
         before = await self.snapshot()
         preview = await self.inspect()

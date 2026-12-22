@@ -16,6 +16,16 @@ Chýbajúci EAN alebo parameter je viditeľné upozornenie. Protichodný platný
 
 Pri stratenej odpovedi obnovte výsledok uloženého náhľadu. Opakovanie tej istej potvrdenej operácie nepridá ďalší alias ani druhú väzbu. Ak sa identita medzi náhľadom a potvrdením zmení, pripravte nový náhľad po kontrole pôvodného výsledku.
 
+## Preverenie zoznamu SKU
+
+V **Dodávatelia → Pripravenosť dodávateľov → Overiť zoznam SKU** môže správca vložiť najviac 100 riadkov z tabuľky. Prvé dva stĺpce sú existujúce SKU Hubu a technický kód dodávateľa. Tretí stĺpec je voliteľný presný kód ponuky. Štvrtý je časť názvu modelu pre doplnkové hľadanie. Stĺpce oddeľte tabulátorom. Ak zadávate iba model, ponechajte tretí stĺpec prázdny.
+
+Kontrola používa aktívne produktové katalógy z posledného dokončeného importu. Pri zhode EAN alebo presnom kóde zobrazí údaje oboch strán. Zhody podľa názvu alebo výrobného kódu slúžia len na dohľadanie konkrétnej ponuky. Pred výberom porovnajte značku, model, generáciu, veľkosť, farbu a balenie. Pri chýbajúcich parametroch použite samostatný doklad alebo presný variant z e-shopu. Rozpor EAN, iný vlastník, obsadená karta a nesúlad parametrov bránia uloženiu. Prázdny výsledok nepreukazuje ukončenie výroby.
+
+Voľba doplnenia značky je predvolene vypnutá. Pre vybrané väzby môže zároveň doplniť prázdne pole značky z overenej ponuky s použitím názvu z registra. Rešpektuje ručne nastavené hodnoty a zapisuje revíziu editora aj históriu. Nevytvára karty, neprepisuje SKU ani EAN a nemení fyzický sklad, ceny, aktivitu či e-shopy.
+
+Správcovský POST na `/api/supplier-card-links/stock-review` pri náhľade iba číta. Pri potvrdení znovu overí vybrané položky, najviac 50 v jednej transakcii. Zmena podkladov zneplatní výber. Odtlačok potvrdenia a výsledky sa ukladajú do `sync_log` pre opakovanie rovnakej požiadavky. Pri neistom výsledku najskôr znovu preverte SKU a uložené väzby v detaile. Aktuálny počet v súhrne získate jeho obnovením.
+
 ## Kódy Northfinderu pre príjem
 
 Správca môže v **Nastavenia → Dostupnosť → Northfinder → Dodávateľské kódy pre príjem** skontrolovať chýbajúce dodávateľské identifikátory aktuálnych skladových kariet. Náhľad používa jednoznačný GTIN z uloženého katalógu alebo faktúry, existujúce prepojenie na dodávateľskú položku a overené Northfinder PDF. Pri tovarovom riadku PDF môže Hub nájsť presné existujúce SKU z vytlačeného modelového kódu, zhodného číselného kódu farby a výslovne uvedenej veľkosti. Karta musí mať vlastný jednoznačný platný GTIN. Pri rozpore vlastníkov, GTIN alebo variantov zostane kód na kontrolu.
