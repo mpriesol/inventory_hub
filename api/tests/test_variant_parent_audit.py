@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from sqlalchemy import text
 
-from inventory_hub.variant_parent_audit import Audit, collect, shops, digest, pilot, save, undo
+from inventory_hub.variant_parent_audit import Audit, ShopEvidence, collect, shops, digest, pilot, save, undo
 from invoice_db_fixture import InvoiceDatabaseCase, TEST_URL, DATABASE_REQUIRED
 
 
@@ -61,6 +61,35 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(audit.pos_links[1], {'hub', 'biketrek'})
         with self.assertRaises(ValueError):
             Audit(cards, {10: group}, (1, 55))
+
+    def test_shop_preview_requires_both_complete_families(self):
+        audit = sample(None, None)
+        proof = ShopEvidence()
+        for pid, gtin in [(1, '4006381333931'), (2, '5901234123457')]:
+            card = audit.cards[pid]
+            card.sku = f'EX-{pid}'
+            for source, parent in [('xtrek_upgates', '42'), ('xtrek_atomer', 'model')]:
+                audit.add(pid, source, parent)
+                proof.record(audit, source, SimpleNamespace(code=card.sku, barcodes=[gtin], is_variant=True,
+                    parent_code='X', external_id=str(pid)), parent,
+                    SimpleNamespace(product_id=pid, matched_by='shared_sku', mapping_id=pid),
+                    False, SimpleNamespace(product_barcodes={pid: [gtin]}), {1, 2})
+        def preview(occupied=()):
+            return proof.preview(audit, {'42': ('X', 'Example')}, occupied)
+        self.assertEqual(preview()[0][0]['cards'], [[1, 'EX-1'], [2, 'EX-2']])
+        self.assertFalse(preview({'x'})[0])
+        audit.pos_links[1].add('hub')
+        self.assertFalse(preview()[0])
+        audit.pos_links.clear()
+        rows = proof.rows['xtrek_upgates', '42']
+        rows.append(rows[0])
+        self.assertFalse(preview()[0])
+        rows.pop()
+        rows.append((None, 'extra', '33', 'X', [], 'blocked_or_unlinked'))
+        self.assertFalse(preview()[0])
+        rows.pop()
+        rows[0] = (*rows[0][:-1], 'missing_verified_mapping')
+        self.assertFalse(preview()[0])
 
     def test_incomplete(self):
         audit = sample(None, None)
@@ -155,3 +184,38 @@ class DatabaseTests(InvoiceDatabaseCase):
             await db.commit()
             self.assertEqual((await pilot(db, await collect(db)))[0], plan)
             self.assertEqual(await db.scalar(text("SELECT status FROM sync_log WHERE id=:id"), dict(id=log_id)), 'reverted')
+
+    async def test_xtrek_preview_with_native_mappings_and_distinct_parent_codes(self):
+        from inventory_hub.services.product_identity import RemoteIdentity
+        from inventory_hub.variant_parent_audit import xtrek_preview
+
+        observed = '2026-01-01T12:00:00+00:00'
+        ug, legacy = [], []
+        async with self.sessions() as db:
+            sid = await db.scalar(text("SELECT id FROM shops WHERE code='xtrek'"))
+            for vid, ean in [('11', '4006381333931'), ('12', '5901234123457')]:
+                sku = 'EX-' + vid
+                pid = await db.scalar(text("""INSERT INTO products(sku,name,brand) VALUES(:sku,'Test','Example')
+                    RETURNING id"""), dict(sku=sku))
+                await db.execute(text("INSERT INTO product_identifiers(product_id,identifier_type,value) VALUES(:p,'ean',:e)"),
+                                 dict(p=pid, e=ean))
+                await db.execute(text("""INSERT INTO shop_products(shop_id,product_id,external_product_id,
+                    external_variant_id,external_code,is_variant,parent_code) VALUES (:s,:p,'42',:v,:sku,true,'ROOT')"""),
+                    dict(s=sid, p=pid, v=vid, sku=sku))
+                ug.append((RemoteIdentity(sid, sku, True, vid, 'ROOT', (ean,), external_product_id='42'),
+                           'Example', set(), False, 'Leaf'))
+                legacy.append((RemoteIdentity(0, sku, parent_code='OLD', barcodes=(ean,)),
+                               'Example', set(), False, 'Legacy'))
+            await db.commit()
+            self.enterContext(patch.object(shops, '_xtrek', return_value=('atomer_combined', observed, legacy)))
+            self.enterContext(patch.object(shops, '_xtrek_upgates', return_value=('upgates_cache', observed, ug)))
+            self.enterContext(patch.object(shops, '_biketrek', return_value=('upgates_cache', observed, [])))
+            cache = dict(pulled_at=observed, products=[dict(product_id=42, code='ROOT', variants=[{}, {}],
+                         descriptions=[dict(language='sk', title='Test parent')])])
+            self.enterContext(patch('inventory_hub.routers.upgates_sync._cache_load', return_value=cache))
+            await db.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'))
+            proof = ShopEvidence()
+            audit = await collect(db, evidence=proof)
+            groups, skipped = await xtrek_preview(db, audit, proof)
+            self.assertEqual(skipped, {})
+            self.assertEqual([(g['code'], g['name'], len(g['cards'])) for g in groups], [('ROOT', 'Test parent', 2)])

@@ -113,7 +113,7 @@ class Audit:
                 yield pid, ('keep' if pid in anchors and not reasons else action), target, sorted(reasons)
 
 
-async def collect(db, pos=None):
+async def collect(db, pos=None, evidence=None):
     products = (await db.execute(select(Product.id, Product.sku, Product.item_type, Product.brand,
         Product.stock_unit, Product.is_active, Product.group_id).order_by(Product.id))).all()
     aliases = dict((await db.execute(select(ProductCanonicalAlias.retired_product_id,
@@ -184,6 +184,8 @@ async def collect(db, pos=None):
                 continue
             result = index.resolve(leaf)
             parent = leaf.external_product_id if reader else leaf.parent_code
+            if evidence is not None:
+                evidence.record(audit, source, leaf, parent, result, conflict, index, verified)
             if result.mapping_id:
                 seen.add(result.mapping_id)
             for pid in result.candidate_product_ids:
@@ -259,6 +261,117 @@ def group_context(audit):
             mixed.append(dict(id=gid, code=group.code, name=group.name, cards=len(members),
                               brands=len(labels), most_common=parents.most_common(3)))
     return dict(mixed=mixed, without_active_cards=unused)
+
+
+class ShopEvidence:
+    """Retain every source leaf, including those with no candidate in the Hub."""
+
+    def __init__(self):
+        self.rows = defaultdict(list)
+        self.pos_warnings = Counter()
+
+    def record(self, audit, source, leaf, parent, resolution, conflict, index, verified):
+        if source == 'biketrek':
+            if parent == str(audit.pos[1]):
+                self.pos_warnings[resolution.status, bool(conflict)] += 1
+            return
+        pid = resolution.product_id
+        codes = barcode_keys(leaf.barcodes)
+        local = barcode_keys(index.product_barcodes.get(pid, ()))
+        reason = None
+        if conflict or pid not in audit.cards:
+            reason = 'blocked_or_unlinked'
+        elif len(local) != 1 or (codes and codes != local):
+            reason = 'gtin_conflict_or_missing'
+        elif source == 'xtrek_atomer':
+            if codes != local or resolution.matched_by not in ('shared_sku', 'internal_sku'):
+                reason = 'atomer_identity'
+        elif not leaf.is_variant or not leaf.external_id or not leaf.parent_code:
+            reason = 'missing_native_id'
+        elif resolution.mapping_id not in verified:
+            reason = 'missing_verified_mapping'
+        self.rows[source, parent].append((pid, leaf.code, leaf.external_id, leaf.parent_code, sorted(local), reason))
+
+    def preview(self, audit, parents, occupied):
+        proposed, skipped = [], {}
+        batches = defaultdict(list)
+        for pid, action, target, _ in audit.plan():
+            if action == 'create':
+                batches[target].append(pid)
+        for target, members in sorted(batches.items()):
+            keys = audit.sources[members[0]]
+            lookup = dict(keys)
+            if (len(members) < 2 or any(audit.cards[i].group_id or audit.pos_links.get(i)
+                    or not (audit.cards[i].brand or '').strip() or audit.sources[i] != keys for i in members)
+                    or not {'xtrek_atomer', 'xtrek_upgates'} <= lookup.keys()):
+                continue
+            ug, atomer = lookup['xtrek_upgates'], lookup['xtrek_atomer']
+            family = json.dumps([ug, atomer], ensure_ascii=False)
+            ug_rows = self.rows['xtrek_upgates', ug]
+            at_rows = self.rows['xtrek_atomer', atomer]
+            code, name = parents.get(ug, ('', ''))
+            problems = {r[-1] for r in ug_rows + at_rows if r[-1]}
+            if any(Counter(r[0] for r in rows) != Counter(members) for rows in (ug_rows, at_rows)):
+                problems.add('incomplete_or_duplicate')
+            if not code or not name or len(code) > 100 or len(name) > 500 or any(r[3] != code for r in ug_rows):
+                problems.add('missing_or_invalid_parent')
+            if code.casefold() in occupied or atomer.casefold() in occupied:
+                problems.add('existing_code')
+            if problems:
+                skipped[family] = sorted(problems)
+                continue
+            proposed.append(dict(family=family, code=code, name=name, brand=audit.cards[members[0]].brand,
+                                 parents=sorted(keys), cards=[[i, audit.cards[i].sku] for i in sorted(members)],
+                                 upgates=sorted(ug_rows), atomer=sorted(at_rows)))
+        counts = Counter(g['code'].casefold() for g in proposed)
+        for g in proposed:
+            if counts[g['code'].casefold()] != 1:
+                skipped[g['family']] = ['duplicate_code']
+        return [g for g in proposed if g['family'] not in skipped], skipped
+
+
+async def xtrek_preview(db, audit, evidence):
+    from datetime import datetime, timezone
+    from inventory_hub.routers import upgates_sync as pull
+
+    if not all(audit.observed.get(s) for s in ('biketrek', 'xtrek_atomer', 'xtrek_upgates')):
+        raise ValueError('missing_snapshot')
+    if audit.observed['xtrek_atomer'][0] not in ('atomer_admin', 'atomer_combined'):
+        raise ValueError('partial_atomer')
+    # The identity reader returns variant titles. Only use the actual parent title from the same cache.
+    cache = pull._cache_load('xtrek')
+    observed = datetime.fromisoformat(cache['pulled_at'])
+    if observed.tzinfo is None:
+        observed = observed.replace(tzinfo=timezone.utc)
+    if observed.isoformat() != audit.observed['xtrek_upgates'][1]:
+        raise ValueError('snapshot_changed')
+    parents = {}
+    for p in cache['products']:
+        if p.get('variants'):
+            titles = {str(d.get('title') or d.get('name') or '').strip()
+                      for d in p.get('descriptions') or [] if d.get('language') == 'sk'}
+            parents[pull._remote_id(p.get('product_id'))] = (
+                str(p.get('code') or '').strip(), titles.pop() if len(titles) == 1 else '')
+    del cache
+    occupied = {r[0].casefold() for r in await db.execute(text("""
+        SELECT code FROM product_groups UNION ALL SELECT sku FROM products
+        UNION ALL SELECT external_code FROM shop_products WHERE external_code IS NOT NULL
+    """))}
+    return evidence.preview(audit, parents, occupied)
+
+
+def report_xtrek(audit, evidence, approved, skipped):
+    writer = csv.writer(sys.stdout)
+    writer.writerow(['parents_ug_atomer', 'code', 'name', 'brand', 'cards', 'skus', 'skip'])
+    for g in approved:
+        writer.writerow(map(safe, [g['family'], g['code'], g['name'], g['brand'], len(g['cards']),
+                                   json.dumps([sku for _, sku in g['cards']]), '']))
+    for family, reasons in skipped.items():
+        writer.writerow([family, '', '', '', '', '', ','.join(reasons)])
+    print(json.dumps(dict(digest=digest(approved), groups=len(approved), cards=sum(len(g['cards']) for g in approved),
+                          skipped=len(skipped), reasons=Counter(r for items in skipped.values() for r in items),
+                          pos_status=[[s, flag, n] for (s, flag), n in sorted(evidence.pos_warnings.items())],
+                          observations=audit.observed)), file=sys.stderr)
 
 
 async def pilot(db, audit):
@@ -398,6 +511,7 @@ async def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--pos-preview', type=int, nargs=2, metavar=('HUB_GROUP', 'BIKETREK_PARENT'))
+    mode.add_argument('--xtrek-preview', type=int, nargs=2, metavar=('HUB_GROUP', 'BIKETREK_PARENT'))
     mode.add_argument('--lasting', action='store_true')
     mode.add_argument('--apply-lasting', metavar='SHA256')
     mode.add_argument('--undo-lasting', nargs=2, metavar=('LOG_ID', 'SHA256'))
@@ -418,7 +532,10 @@ async def main():
                 await undo(db, int(args.undo_lasting[0]), args.undo_lasting[1])
                 result = dict(reverted=args.undo_lasting[0])
             else:
-                audit = await collect(db, args.pos_preview)
+                evidence = ShopEvidence() if args.xtrek_preview else None
+                audit = await collect(db, args.pos_preview or args.xtrek_preview, evidence)
+                if evidence is not None:
+                    approved, skipped = await xtrek_preview(db, audit, evidence)
                 if args.lasting or args.apply_lasting:
                     plan, skipped = await pilot(db, audit)
                     result = dict(context=group_context(audit), digest=digest(plan), groups=len(plan['groups']), skipped=Counter(skipped.values()),
@@ -427,6 +544,8 @@ async def main():
                         result['log_id'] = await save(db, plan, args.apply_lasting)
     if writing:
         print(json.dumps(result))
+    elif args.xtrek_preview:
+        report_xtrek(audit, evidence, approved, skipped)
     elif args.lasting:
         writer = csv.writer(sys.stdout)
         writer.writerow(['family', 'code', 'name', 'cards', 'skus', 'skip'])

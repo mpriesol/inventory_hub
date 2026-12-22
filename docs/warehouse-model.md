@@ -170,3 +170,9 @@ Nespúšťajte zápis počas importu alebo publikovania. Súborové snímky obch
 ### Simulácia pokladňového produktu BIKETREK
 
 Voľba `--pos-preview HUB_GROUP BIKETREK_PARENT` prijíma číselné ID internej skupiny s kódom xTrek a natívne ID rodiča v BIKETREK. Vyžaduje spoločnú kartu a funguje len na čítanie. Nezapočítava tieto dve väzby ako dôkaz rodiny a ponechá ich v stĺpci `pos_links`. Rovnaké číslo v xTrek Upgates nemá výnimku. Pôvodný `group_id` ostáva v CSV. `pos_only` znamená chýbajúci ďalší dôkaz o rodine. Samostatnosť takýchto kariet treba ešte preveriť. Konflikt identity zostáva prekážkou. Návrhy zahŕňajú aj hypotetické preradenie členov zbernej skupiny. Simulácia nič nezapisuje, neoveruje funkčnosť skenovania a nemení spracovanie predaja ani ponuku obchodov.
+
+### Kontrola zhody xTrek Atomer a xTrek Upgates
+
+Režim `--xtrek-preview HUB_GROUP BIKETREK_PARENT` číta snímky v rovnakej simulácii ako `--pos-preview`. Vyberá návrhy nových rodín s aspoň dvoma kartami, známou značkou a rovnakými rodičmi v rámci každého zdroja na všetkých kartách. Pokladňové väzby aj existujúce interné skupiny vylúči. Zahrnie iba prípady doložené oboma zdrojmi xTrek a porovná aj nepriradené položky daných rodín v snímkach. Každá karta musí byť zastúpená práve raz v oboch rodinách. Kontroluje uloženú natívnu väzbu Upgates, lokálny GTIN, presný kód alebo alias s GTIN na Atomeri, kód a slovenský názov rodiča Upgates aj kolízie kódov.
+
+CSV obsahuje návrhy a vynechané rodiny z tohto užšieho výberu. Prvý stĺpec obsahuje dvojicu natívne ID Upgates a rodičovský kód Atomeru. V JSON súhrne je `pos_status` rozpis podľa výsledku párovania karty, príznaku problému pri čítaní podkladu BIKETREK a počtu externých položiek. Problém môže pochádzať z celej pokladňovej rodiny. Pred rozhodnutím skontrolujte aj dátumy zdrojov. Tento režim nedokáže zapísať ani publikovať zmeny.
