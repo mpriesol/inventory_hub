@@ -109,6 +109,63 @@ async function render(key) { await act(async () => {
   assert(!document.querySelector('[data-private]'), 'Expired sessions remove private screens');
   await act(async () => guardedRoot.unmount());
 
+  // The standalone snapshot shares the login gate but never renders HTML in the Hub document.
+  const { UnlinkedReport } = require('../src/pages/UnlinkedReport.tsx');
+  const originalFetch = global.fetch;
+  let loaded = 0, uploaded = 0;
+  global.fetch = async (path, init) => {
+    assert.equal(path, '/api/reports/neprepojene');
+    assert.equal(init.credentials, 'same-origin');
+    assert.equal(init.headers['X-Hub-Request'], '1');
+    if (init.method === 'POST') {
+      uploaded++;
+      assert.equal(init.body.get('expected'), 'old-revision');
+      assert.equal(init.body.get('file').name, 'fixture.html');
+      return { ok:false, status:409, json:async () => ({detail:'Changed'}) };
+    }
+    loaded++;
+    return { ok:true, status:200, json:async () => ({
+      html:'<!doctype html><html><head></head><body><div id="private-fixture">Secret</div></body></html>',
+      scriptHash:'synthetic', revision:'old-revision' }) };
+  };
+  const reportRoot = createRoot(document.getElementById('root'));
+  async function reportPage(role, path) {
+    await act(async () => {
+      access.setHubUser(role ? {...account,role} : null);
+      reportRoot.render(React.createElement(MemoryRouter, { key:path+role, initialEntries:[path] },
+        React.createElement(Routes, null,
+          React.createElement(Route, { path:'/login', element:React.createElement('span',null,'Login') }),
+          React.createElement(Route, { path:'/neprepojene', element: React.createElement(RequireHubSession, null, React.createElement(UnlinkedReport)) }))));
+      await tick();
+    });
+    await act(tick);
+  }
+  await reportPage(null, '/neprepojene');
+  assert.equal(loaded, 0);
+  assert.equal(document.body.textContent, 'Login');
+  for (const [role, path] of [['admin','/neprepojene'], ['operator','/neprepojene?aktualizovat=1']]) {
+    await reportPage(role, path);
+    const frame = document.querySelector('iframe');
+    assert(!document.querySelector('input,button,#private-fixture'));
+    assert(frame.srcdoc.includes('private-fixture'));
+    assert(frame.srcdoc.includes("default-src 'none'; script-src 'sha256-synthetic'"));
+    assert(!frame.sandbox?.contains?.('allow-same-origin') && !frame.getAttribute('sandbox').includes('allow-same-origin'));
+    assert(frame.getAttribute('sandbox').includes('allow-downloads'));
+  }
+  await reportPage('admin', '/neprepojene?aktualizovat=1');
+  const picker = document.querySelector('input[type=file]');
+  assert(document.querySelector('button').disabled);
+  await act(async () => {
+    Object.defineProperty(picker, 'files', {value:[new File(['fixture'], 'fixture.html')]});
+    picker.dispatchEvent(new dom.window.Event('change', {bubbles:true}));
+  });
+  assert.equal(uploaded, 0);
+  await click(document.querySelector('button'));
+  assert.equal(uploaded, 1);
+  assert(document.querySelector('[role=alert]').textContent.includes('verzia'));
+  await act(async () => reportRoot.unmount());
+  global.fetch = originalFetch;
+
   // The browser-wide transport also covers legacy raw fetch, Headers, Request,
   // URL objects and multipart uploads without ever sending Hub auth externally.
   const transportCalls = [];
