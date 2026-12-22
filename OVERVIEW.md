@@ -114,6 +114,8 @@ Activent 365 spracuje české aj anglické originály v EUR s nulovou DPH. Dopra
 
 Northfinder textové PDF sa spracuje pri bežnom nahratí alebo výslovne z uloženého originálu vo Faktúrach. Príjem použije jednotkovú cenu po zľave z tovarového riadka v EUR bez DPH. Archív uchováva aj účastníkov, platobné údaje, rekapituláciu DPH a pôvodné ceny a zľavy riadkov. Dodávateľský dobropis uchováva ako samostatný doklad s odkazmi na pôvodné faktúry. Jeho import nemení fyzickú zásobu ani nezapisuje úhradu. [Archív a zdroje](docs/invoice-archive.md), [návrh e-mailového zberu](docs/invoice-email-intake.md).
 
+V Pripravenosti dodávateľov môže správca [overiť zoznam SKU](docs/supplier-card-links.md#preverenie-zoznamu-sku) proti uloženým aktuálnym ponukám. Výslovný výber umožňuje doplniť väzby a chýbajúce značky na existujúcich kartách cez `POST /api/supplier-card-links/stock-review`. Bez zmeny e-shopov alebo skladu.
+
 Pre existujúce karty Northfinder možno z katalógu a overených dodávateľských dokladov doplniť chýbajúce [dodávateľské kódy pre príjem](docs/supplier-card-links.md#kódy-northfinderu-pre-príjem).
 
 API `/settings/catalogs` spravuje DB číselník dostupností a existujúce sklady; UI je v `/settings/availability` a `/settings/stock`. Skladová karta uchováva všeobecnú ručnú dostupnosť/viditeľnosť s pôvodom, auditom a filtrom. Dostupnosť sa používa v existujúcom delta prenose; viditeľnosť rešpektuje explicitný publikačný postup. Číselník nemení existujúce automatické dodávateľské pravidlá ani potvrdené množstvá. [Nastavenia](docs/availability-sync.md), [karta](docs/product-editor.md).

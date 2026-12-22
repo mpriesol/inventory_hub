@@ -42,12 +42,20 @@ let lockOnSave = false;
 const writes = [];
 const matchingCommands = [], assignmentCommands = [], portalCommands = [];
 let matching = {id:0,state:'off',enabled:false,minutes:5,hours:24};
+const offerReview = [];
 let finishReadiness, finishNextPage, failReport = false;
 global.fetch = async (path, init = {}) => {
   const url = new URL(path, 'https://hub.example.test');
   let data;
   let status = 200;
   if (url.pathname === '/api/suppliers') data = [];
+  else if (url.pathname === '/api/supplier-card-links/stock-review') {
+    const arg = JSON.parse(init.body);
+    offerReview.push(arg);
+    data = arg.confirmed ? {saved:[{sku:'BLUE',code:'01',supplier:'fixture',brand:'Test'}]} : {rows:[
+      {sku:'BLUE', reason:'ean', hash:'a'.repeat(64), new_brand:arg.fill_brand?'Test':undefined},
+      {sku:'RED', reason:'conflict'}]};
+  }
   else if (url.pathname === '/api/suppliers/readiness/matching') {
     if (init.method === 'POST') {
       const arg = JSON.parse(init.body);
@@ -169,7 +177,7 @@ global.fetch = async (path, init = {}) => {
   } else if (url.pathname === '/api/suppliers/fixture/history') data = [{ version: 'older', timestamp: '2026-09-01T12:00:00Z', size_bytes: 100 }];
   else if (url.pathname === '/api/suppliers/fixture/restore/older') { status = 409; data = { detail: { code: 'supplier_prefix_locked', message: 'Prefix remains locked on restore' } }; }
   else throw new Error(`Unexpected endpoint: ${url.pathname}`);
-  return { ok: status === 200, status, statusText: status === 200 ? 'OK' : 'Unprocessable Entity', headers: { get: () => 'application/json' }, text: async () => JSON.stringify(data) };
+  return { ok: status === 200, status, statusText: status === 200 ? 'OK' : 'Unprocessable Entity', headers: { get: () => 'application/json' }, json: async () => data, text: async () => JSON.stringify(data) };
 };
 const root = createRoot(document.getElementById('root'));
 const button = text => [...document.querySelectorAll('button')].find(element => element.textContent.trim() === text);
@@ -476,6 +484,22 @@ async function input(element, value) {
   await act(async () => { finishReadiness(); await tick(); });
   await click(document.querySelector('.supplier-readiness a[href$="?year=2024"]'));
   assert.equal(supplierRows().length, 2);
+  await click(button('Overiť zoznam SKU'));
+  await input(document.querySelector('.sr-stock-offers textarea'), 'BLUE\tfixture\t01\nRED\tfixture\t02');
+  await click(button('Preveriť ponuky'));
+  assert.equal(offerReview[0].fill_brand, false);
+  assert(document.querySelector('input[aria-label="RED"]').disabled);
+  await click(document.querySelector('input[aria-label="BLUE"]'));
+  await click(document.querySelector('.sr-stock-offers label input'));
+  assert(!document.querySelector('input[aria-label="BLUE"]'));
+  await click(button('Preveriť ponuky'));
+  assert(document.querySelector('.sr-stock-offers').textContent.includes('Doplniť značku Test'));
+  await click(document.querySelector('input[aria-label="BLUE"]'));
+  await click(button('Uložiť vybrané väzby (1)'));
+  assert.deepEqual(offerReview.at(-1).selected, {BLUE:'a'.repeat(64)});
+  assert.equal(offerReview.at(-1).fill_brand, true);
+  assert(document.querySelector('.sr-stock-offers').textContent.includes('Uložené väzby 1'));
+  await click(document.querySelector('[aria-label="Close modal"]'));
   await click(button('Párovanie kariet'));
   assert.equal(matchingCommands.length, 0);
   await click(button('Skontrolovať bez zápisu'));

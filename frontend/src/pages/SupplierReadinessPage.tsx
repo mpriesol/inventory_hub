@@ -15,6 +15,7 @@ import { Button } from '../components/ui/Button.new';
 import { formatNumber, todayDate } from '../utils/format';
 import { downloadCategoryCsv, spreadsheetCsv } from '../utils/categoryMappingCsv';
 import { SupplierBrandRules } from './SupplierBrandRules';
+import { StockOfferReview } from './StockOfferReview';
 import { InventoryMatching } from './InventoryMatching';
 import './supplierReadiness.css';
 
@@ -584,7 +585,9 @@ export function SupplierReadinessPage() {
         onChange={event => setParams({year: event.target.value})}>
         {Array.from({length: current - 1999}, (_, i) => <option key={i}>{current - i}</option>)}
       </select></label>
-      {(!hubUser() || hubUser()?.role === 'admin') && <InventoryMatching key={access}/>}
+      {(!hubUser() || hubUser()?.role === 'admin') && <React.Fragment key={access}>
+        <InventoryMatching/><StockOfferReview suppliers={rows.filter(row=>row.card==='active')}/>
+      </React.Fragment>}
       <Link to={'?view=unassigned&year=' + year}>{t('readiness.unassignedBrands')}</Link>
     </div>}
     {failed && <p role="alert">{t('invoiceProgress.failed')}</p>}
