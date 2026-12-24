@@ -163,8 +163,8 @@ class SkProfiBikeCatalogTests(unittest.TestCase):
 
     def test_stock_refresh_reads_minimal_structure_without_catalog_data(self):
         self.path.write_text('''<products><product><id>p</id><options>
-            <option><kod>0001</kod><sklad>3</sklad></option>
-            <option><kod>0002</kod><sklad>0</sklad></option>
+            <option><kod>0001</kod><ean>4000000000006</ean><sklad>3</sklad></option>
+            <option><kod>0002</kod><ean>4000000000006</ean><ean>4000000000013</ean><sklad>0</sklad></option>
             <option><kod>0003</kod><sklad>-1</sklad></option>
             <option><kod>0004</kod></option>
             <option><kod></kod><sklad>100</sklad></option>
@@ -176,6 +176,8 @@ class SkProfiBikeCatalogTests(unittest.TestCase):
             self.assertEqual(configuration("sk-profi-bike", "availability")[2], "sk-profi-bike")
         rows = parse_availability(self.path, "sk-profi-bike", cfg, "availability", "sk-profi-bike")
         self.assertEqual([row.sku for row in rows], ["0001", "0002"])
+        self.assertEqual(rows[0].raw["identity"], {"ean": "4000000000006"})
+        self.assertEqual(rows[1].raw["identity"], {})
         self.assertEqual((rows[0].quantity, rows[0].available, rows[0].quantity_kind), (3, True, "exact"))
         self.assertEqual((rows[1].quantity, rows[1].available), (0, False))
         self.assertEqual(rows.report()["total"], 6)

@@ -594,6 +594,150 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
                 self.assertEqual(await db.scalar(text("SELECT count(*) FROM shop_products")), 0)
         await self.assert_no_inventory_effects()
 
+    async def stock_fixture(self, records, *, refs=None):
+        from inventory_hub.services import supplier_availability as service
+        from inventory_hub.supplier_availability_types import SupplierAvailabilityInput
+        await self.inventory_fixture()
+        self.config('archive-fixture', {
+            'name': 'Trail', 'is_active': True,
+            'feeds': {'sources': {'stock': {'type': 'stock', 'catalog_parser': 'zookee',
+                                           'remote': {'url': 'https://supplier.example.test/stock'}}}},
+            'adapter_settings': {'manufacturer_references': {'products': refs or {}}},
+        })
+        async with self.sessions.begin() as db:
+            await db.execute(text("""UPDATE supplier_products SET attributes=jsonb_set(attributes,
+                '{catalog,warnings}', '["stock_feed_only"]') WHERE supplier_sku='V-2'"""))
+            await service.configure(db, 'archive-fixture',
+                SupplierAvailabilityInput(expected_revision=0, enabled=True, feed_key='stock'))
+            await db.flush()
+            run = await service.start_run(db, self.supplier_id)
+            await service.accept_run(db, run, records)
+        return run
+
+    async def test_stock_only_requires_current_positive_quantity_at_preview_and_write(self):
+        from inventory_hub.services.inventory_matching import plan, write, job
+        from inventory_hub.services.supplier_availability_source import observation
+        run = await self.stock_fixture([observation('V-2', '1+')])
+        async with self.sessions.begin() as db:
+            items, stats = await plan.build(db)
+            stock = [i for i in items if i['source'] == 'stock']
+            self.assertEqual([i['sku'] for i in stock], ['QA-0002'], stats)
+            self.assertEqual(stock[0]['stock_run'], run['run_id'])
+            self.assertEqual(stats['archive-fixture']['stock'], 1)
+            # A different pack, a stale/missing row, boolean flag, a fraction
+            # or zero can never authorize creating a card from this source.
+            for change in (
+                "raw='{\"identity\":{\"ean\":\"4000000000006\"}}'",
+                "expires_at=observed_at",
+                "quantity=NULL,quantity_kind='boolean'",
+                "quantity=0.5",
+                "quantity=0,available=false",
+            ):
+                async with db.begin_nested() as sp:
+                    await db.execute(text("UPDATE supplier_availability_observations SET "+change+
+                                         " WHERE supplier_sku='V-2'"))
+                    after, _ = await plan.build(db)
+                    self.assertEqual([i['source'] for i in after], ['link'], change)
+                    self.assertEqual((await write.page(db, stock, 7, 'test'))[0]['skipped'], 1)
+                    await sp.rollback()
+            stamp = await job.stamp(db)
+            async with db.begin_nested() as sp:
+                await db.execute(text("UPDATE supplier_availability_settings SET revision=revision+1"))
+                self.assertNotEqual(await job.stamp(db), stamp)
+                self.assertEqual([i['source'] for i in (await plan.build(db))[0]], ['link'])
+                await sp.rollback()
+            delta, receipts = await write.page(db, items, 7, 'test')
+            self.assertEqual((delta['created'], delta['linked']), (1, 2), receipts)
+            self.assertFalse((await plan.build(db))[0])
+            self.assertEqual((await write.page(db, stock, 8, 'test'))[0]['skipped'], 1)
+        await self.assert_no_inventory_effects()
+
+    async def test_stock_only_invoice_exception_requires_exact_pack_and_existing_sku_proof(self):
+        from inventory_hub.services.inventory_matching import plan, write
+        from inventory_hub.services.supplier_availability_source import observation
+        await self.stock_fixture([observation('V-2', '0')])
+        async with self.sessions.begin() as db:
+            self.assertEqual([i['source'] for i in (await plan.build(db))[0]], ['link'])
+            await invoice_archive.ingest_invoice(db, direction='purchase',source_kind='upload',source_key='order',
+                service_invoice=False, supplier_id=self.supplier_id,
+                metadata={'invoice_number':'order','invoice_date':'2026-01-02','document_type':'invoice'},
+                lines=[{'line_number':1,'supplier_sku':'V-2','quantity':'1','product_name':'Model A2',
+                        'ean':'4000000000013'}],files=[])
+            items, stats = await plan.build(db)
+            self.assertEqual([i['source'] for i in items], ['link','invoice'], stats)
+            self.assertEqual((await write.page(db, items, 7, 'test'))[0]['created'], 1)
+        await self.assert_no_inventory_effects()
+
+    async def test_independent_stock_creates_only_verified_pack_and_preserves_catalog(self):
+        from inventory_hub.services.inventory_matching import plan, write
+        from inventory_hub.services.supplier_availability_source import observation
+        records = []
+        for code, ean in [('EXTRA', '4000000000037'), ('NO-PROOF', '4000000000044'),
+                          ('WRONG-CODE', '4000000000020'), ('NO-EAN', '')]:
+            fact = observation(code, '1')
+            fact.raw['identity'] = dict(ean=ean, title='Extra '+code, brand='Trail Lab')
+            records.append(fact)
+        await self.stock_fixture(records, refs={'EXTRA': dict(brand='Trail Lab', gtin='4000000000037',
+            manufacturer_code='TRUE-4', source_ref='https://supplier.example.test/pack')})
+        async with self.sessions.begin() as db:
+            items, stats = await plan.build(db)
+            stock = [i for i in items if i.get('stock_run')]
+            self.assertEqual([i['sku'] for i in stock], ['QA-TRUE-4'], stats)
+            self.assertGreaterEqual(stats['archive-fixture']['conflict'], 1)
+            self.assertGreaterEqual(stats['archive-fixture']['proof'], 1)
+            self.assertFalse(await db.scalar(text("SELECT count(*) FROM supplier_products WHERE supplier_sku='EXTRA'")))
+            delta, receipts = await write.page(db, stock, 7, 'test')
+            self.assertEqual((delta['created'], delta['linked']), (1, 1), receipts)
+            self.assertTrue(receipts[0]['offer_id'])
+            self.assertEqual(await db.scalar(text("""SELECT attributes->'supplier_identity'->>'source'
+                FROM supplier_products WHERE supplier_sku='EXTRA'""")), 'supplier_availability')
+            self.assertEqual(await db.scalar(text("SELECT count(*) FROM supplier_products WHERE source_feed_id IS NOT NULL")), 3)
+            self.assertEqual((await write.page(db, stock, 8, 'test'))[0]['skipped'], 1)
+            self.assertFalse([i for i in (await plan.build(db))[0] if i.get('stock_run')])
+        await self.assert_no_inventory_effects()
+
+    async def test_stock_without_title_needs_independent_identity_and_resists_reuse(self):
+        from inventory_hub.services.inventory_matching import plan, write
+        from inventory_hub.services.supplier_availability_source import observation
+        raw = observation('ARCHIVE-1', '0')
+        raw.raw['identity'] = {'ean':'4000000000006'}
+        extra = observation('SPARE', '2')
+        extra.raw['identity'] = {'ean':'4000000000037'}
+        await self.stock_fixture([raw,extra])
+        async with self.sessions.begin() as db:
+            await db.execute(text("UPDATE supplier_products SET is_active=false WHERE supplier_sku='V-1'"))
+            items, stats = await plan.build(db)
+            self.assertEqual([(i['source'],i['sku']) for i in items], [('link','ARCHIVE-1')], stats)
+            self.assertGreater(stats['archive-fixture']['identity'], 0)
+            async with db.begin_nested() as sp:
+                await db.execute(text("UPDATE supplier_availability_observations SET raw=jsonb_set(raw,"
+                    "'{identity,ean}',to_jsonb('4000000000044'::text)) WHERE supplier_sku='ARCHIVE-1'"))
+                self.assertEqual((await write.page(db, items, 7, 'test'))[0]['skipped'], 1)
+                await sp.rollback()
+            delta, receipts = await write.page(db, items, 7, 'test')
+            self.assertEqual((delta['created'], delta['linked']), (0, 1), receipts)
+            self.assertFalse((await plan.build(db))[0])
+        await self.assert_no_inventory_effects()
+
+    async def test_stock_only_omission_in_new_partial_run_does_not_reuse_prior_quantity(self):
+        from inventory_hub.services.inventory_matching import plan, write
+        from inventory_hub.services import supplier_availability as service
+        from inventory_hub.services.supplier_availability_source import observation
+        from inventory_hub.supplier_availability_types import SupplierAvailabilityRunInput
+        await self.stock_fixture([observation('V-2', '1'), observation('OTHER', '5')])
+        async with self.sessions.begin() as db:
+            before, _ = await plan.build(db)
+            stock = [i for i in before if i['source']=='stock']
+            self.assertEqual(len(stock), 1)
+            await service.request_run(db, 'archive-fixture', SupplierAvailabilityRunInput(expected_revision=1))
+            second = await service.start_run(db, self.supplier_id)
+            await service.accept_run(db, second, [observation('OTHER','4')])
+            self.assertEqual(await db.scalar(text("""SELECT quantity FROM supplier_availability_observations
+                WHERE supplier_sku='V-2'""")), 1)
+            self.assertEqual([i['source'] for i in (await plan.build(db))[0]], ['link'])
+            self.assertEqual((await write.page(db, stock, 7, 'test'))[0]['skipped'], 1)
+        await self.assert_no_inventory_effects()
+
     async def test_inventory_matching(self):
         from inventory_hub.services.inventory_matching import plan, write
         await self.inventory_fixture()

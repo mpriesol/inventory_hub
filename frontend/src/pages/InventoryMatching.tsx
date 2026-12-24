@@ -63,7 +63,7 @@ function MatchingDialog({close}: {close: () => void}) {
             {' · '}{tr('saved_cards')} {num(cumulative.reduce((s,r)=>s+(r.saved_cards || 0), 0))}</p>}
           {data.changed && <p role="alert">{tr('changed')}</p>}
           <div className="sr-actions">
-            {state === 'ready' && <strong>{tr('link')} {num(total(['link']))} · {tr('create')} {num(total(['xtrek','xtrek_upgates','biketrek','invoice','catalog']))}</strong>}
+            {state === 'ready' && <strong>{tr('link')} {num(total(['link']))} · {tr('create')} {num(total(['xtrek','xtrek_upgates','biketrek','invoice','catalog','stock']))}</strong>}
             {data.stats && state !== 'ready' && <strong>{tr('saved_links')} {num(data.linked)} · {tr('saved_cards')} {num(data.created)} · {tr('skipped')} {num(data.skipped)}</strong>}
           </div>
           {!running && <div className="sr-controls">
@@ -83,12 +83,13 @@ function MatchingDialog({close}: {close: () => void}) {
           {rows.length>0 && <>
             <p>{tr('help')}</p>
             <div className="sr-scroll"><table>
-              <thead><tr>{['supplier','link','priority','catalog','issues','saved_links','saved_cards'].map(k=><th key={k}>{tr(k)}</th>)}</tr></thead>
+              <thead><tr>{['supplier','link','priority','catalog','stock','issues','saved_links','saved_cards'].map(k=><th key={k}>{tr(k)}</th>)}</tr></thead>
               <tbody>{rows.map(([code,r])=><tr key={code} className="sr-row"><th>{code}</th>
                 <td>{num(r.link)}</td><td>{num(sum(r,['xtrek','xtrek_upgates','biketrek','invoice']))}</td><td>{num(r.catalog)}</td>
-                <td>{num(sum(r,issues))}</td><td>{num(r.saved_links)}</td><td>{num(r.saved_cards)}</td></tr>)}</tbody>
+                <td>{num(r.stock)}</td><td>{num(sum(r,issues))}</td><td>{num(r.saved_links)}</td><td>{num(r.saved_cards)}</td></tr>)}</tbody>
             </table></div>
             <p>{issues.map(k=>tr(k)+' '+num(total([k]))).join(' · ')}</p>
+            {total(['unavailable']) > 0 && <p>{tr('unavailable')} {num(total(['unavailable']))}</p>}
           </>}
         </>}
     </div>
