@@ -153,7 +153,7 @@ async def reconcile_source_codes(db, supplier_code, raw_codes, cfg=None):
 
 
 async def bind_explicit_supplier_source(db, product_id, supplier_id, supplier_sku, *, barcodes=(), brand=None,
-                                        actor="manual-card", identifier_only=False):
+                                        actor="manual-card", identifier_only=False, availability_run_id=None):
     """Attach a reviewed supplier code without interpreting a legacy SKU prefix.
 
     The caller owns the identity lock. A manual/no-feed source is a supplier
@@ -237,9 +237,12 @@ async def bind_explicit_supplier_source(db, product_id, supplier_id, supplier_sk
     if identifier_only:
         return {"product_id": product_id, "created_identifier": alias is None}
     if source is None:
+        identity = {"source": "manual_card", "actor": actor}
+        if availability_run_id is not None:
+            identity.update(source="supplier_availability", run_id=availability_run_id)
         source = SupplierProduct(supplier_id=supplier_id, supplier_sku=supplier_sku, name=product.name,
-            brand=product.brand or brand,
-            attributes={"supplier_identity": {"source": "manual_card", "actor": actor}})
+            brand=product.brand or brand, ean=next(iter(supplied)) if availability_run_id and len(supplied) == 1 else None,
+            attributes={"supplier_identity": identity})
         db.add(source)
         await db.flush()
     link = await db.scalar(select(ProductSupplySource).where(ProductSupplySource.product_id == product_id,

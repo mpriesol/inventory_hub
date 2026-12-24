@@ -12,12 +12,14 @@ from inventory_hub.services.manufacturer_references import PAUL_LANGE_SHIMANO_RE
 from inventory_hub.services.product_candidates import _load_cards
 from inventory_hub.services.product_identity import barcode_keys
 from inventory_hub.sku_policy_types import SkuIdentityInput
-from . import existing
+from . import availability, existing
 from .evidence import Index, goods, gtin, normalized
 
-# Never use a stock-only record, a retained old offer or a failed feed run as a listing.
+# Listing membership and a stock-only identity are separate. Never revive
+# retained/inactive offers or accept rows from a failed catalogue run.
 OFFERS = """
  SELECT o.id, o.supplier_id, s.code AS supplier, o.supplier_sku AS code, o.brand, o.name, o.ean,
+        coalesce(o.attributes->'catalog'->'warnings' @> '["stock_feed_only"]'::jsonb,false) AS stock_only,
         CASE WHEN o.manufacturer_sku IS NOT NULL THEN
           o.attributes #>> '{catalog,mapping_provenance,fields,manufacturer_code,manufacturer_code_confirmed}'
         END AS confirmed, f.code AS feed, f.last_run_id AS run
@@ -28,9 +30,6 @@ OFFERS = """
    AND r.status='completed' AND f.last_run_at IS NOT NULL AND o.last_seen_run_id=r.id
    AND (f.last_run_status IS NULL OR f.last_run_status='completed')
    AND o.is_active AND NOT o.is_discontinued
-   AND CASE WHEN s.code='zookee' THEN
-      NOT coalesce((o.attributes->'catalog'->'warnings') @> '["stock_feed_only"]'::jsonb,false)
-      ELSE true END
  ORDER BY o.id
 """
 
@@ -77,12 +76,18 @@ def compatible(name, brand, sku, offer, attrs=()):
 def valid_offer(row, offer):
     return (offer.supplier == row.supplier and offer.code == row.code and offer.name == row.name
             and offer.brand == row.brand and offer.feed_key == row.feed and offer.run_id == row.run
-            and offer.source_hash and not offer.import_blockers and 'stock_feed_only' not in offer.warnings
+            and offer.source_hash and not offer.import_blockers
+            and row.stock_only == ('stock_feed_only' in offer.warnings)
             and (offer.eans == [row.ean] if row.ean else not offer.eans))
 
 
 async def manufacturer(db, offer, mappings, references):
     source = offer.model_dump(mode='json')
+    # The native ZOOKEE stock reader historically mirrors the order code
+    # into this field. It neither proves nor overrides a verified pack MPN.
+    if (offer.supplier == 'zookee' and 'stock_feed_only' in offer.warnings
+            and offer.manufacturer_code == offer.code and not offer.mapping_provenance):
+        source['manufacturer_code'] = None
     values = dict(source, supplier_code=offer.code)
     row = dict(values=values, source=source, provenance={}, manual_fields=[])
     proof, _ = await product_import.automatic_manufacturer_identity(
@@ -197,6 +202,15 @@ async def build(db):
         WHERE shop_code='' AND definition::text LIKE '%"manufacturer_code_confirmed": true%'
     """))).all())
     rows, counts, brands, pending = [], Counter(), defaultdict(set), {}
+    observations = await availability.observations(db)
+    supplemental, extra_keys = [], Counter()
+    for stock in observations.values():
+        if stock.supplier not in index.configs or stock.offer_id is not None:
+            continue
+        key = gtin((stock.identity or {}).get('ean'))
+        if key:
+            extra_keys[stock.supplier, key] += 1
+        supplemental.append((key, stock))
     ariga = {}
     for row in await db.execute(text(OFFERS)):
         if row.supplier not in index.configs:
@@ -220,6 +234,10 @@ async def build(db):
             stats['conflict'] += 1
         elif index.reserved(row, key):
             stats['held'] += 1
+        elif row.stock_only and extra_keys[row.supplier, key]:
+            stats['conflict'] += 1
+        elif row.stock_only and (reason := availability.blocked(index, row, key, observations)):
+            stats[reason] += 1
         elif (row.id in ariga or key in index.owners or key in index.by_gtin or row.confirmed == 'true'
               or row.supplier == moon.SUPPLIER
               or row.supplier == 'lasting' and row.feed == 'products'
@@ -279,11 +297,47 @@ async def build(db):
             if not item:
                 index.stats[row.supplier][reason] += 1
                 continue
+            if row.stock_only:
+                # Owners, verified native shop leaves and the exact invoiced
+                # pack are independent evidence even when out of stock.
+                fact = observations.get((row.supplier, row.code))
+                if fact:
+                    item.update(availability.evidence(fact))
+                if item['source'] in ('catalog', 'invoice') and not availability.invoiced(
+                        index, row.supplier, row.code, gtin(row.ean)):
+                    if not fact or not fact.positive:
+                        index.stats[row.supplier]['unavailable'] += 1
+                        continue
+                    item['source'] = 'stock'
             if item['ean']:
                 used.add(gtin(item['ean']))
             items.append(dict(item, offer_id=row.id, supplier_id=row.supplier_id, code=row.code,
                               run=row.run, source_hash=offer.source_hash))
         await asyncio.sleep(0)
+    owner_ids = sorted({pid for key, _ in supplemental for pid in index.owners.get(key, ())})
+    cards = {}
+    for start in range(0, len(owner_ids), 300):
+        cards.update(await _load_cards(db, owner_ids[start:start+300]))
+    for key, row in supplemental:
+        stats = index.stats[row.supplier]
+        if not row.positive and key not in index.owners and key not in index.by_gtin and not (
+                key and availability.invoiced(index, row.supplier, row.code, key)):
+            stats['unavailable'] += 1
+            continue
+        if not key or not row.code.isprintable():
+            stats['identity'] += 1
+            continue
+        if not availability.same_pack(row, key) or counts[row.supplier, key] or extra_keys[row.supplier, key] != 1:
+            stats['conflict'] += 1
+            continue
+        item, reason = availability.independent(index, row, references[row.supplier], cards)
+        if item and brands.get(key) and brands[key] != {item['brand']}:
+            item, reason = None, 'conflict'
+        if not item:
+            stats[reason] += 1
+            continue
+        used.add(key)
+        items.append(item)
     # A verified, store-native SKU may exist even before the first supplier listing.
     for key in sorted(index.by_gtin.keys() - used - index.owners.keys() - brands.keys()):
         leaf = index.shop(key)
@@ -306,6 +360,6 @@ async def build(db):
         else:
             clean.append(item)
             index.stats[item['supplier']][item['source']] += 1
-    priority = {'link':0, 'xtrek':1, 'xtrek_upgates':1, 'biketrek':1, 'invoice':1, 'catalog':2}
+    priority = {'link':0, 'xtrek':1, 'xtrek_upgates':1, 'biketrek':1, 'invoice':1, 'catalog':2, 'stock':3}
     clean.sort(key=lambda i: (priority[i['source']], i['supplier'], i['sku']))
     return clean, {code:dict(index.stats[code]) for code in sorted(index.configs)}

@@ -107,6 +107,10 @@ async def stamp(db, *, include_cards=True):
         (SELECT max(id) FROM sync_log WHERE sync_type='brand_suppliers'),
         (SELECT max(last_run_id) FROM supplier_feeds WHERE feed_type='products'),
         (SELECT max(updated_at) FROM supplier_feeds WHERE feed_type='products'),
+        (SELECT jsonb_agg(jsonb_build_array(v.supplier_id,v.revision,v.last_success_at,v.last_error,
+                   v.running_run_id,f.is_active) ORDER BY v.supplier_id)
+           FROM supplier_availability_settings v JOIN supplier_feeds f
+           ON f.supplier_id=v.supplier_id AND f.code=v.feed_key WHERE f.feed_type='stock'),
         (SELECT max(updated_at) FROM product_feed_mappings),
         (SELECT max(id) FROM uploaded_invoice_lines),
         (SELECT max(updated_at) FROM uploaded_invoices),
@@ -122,7 +126,7 @@ async def stamp(db, *, include_cards=True):
         fields += """, (SELECT max(id) FROM product_identifiers), (SELECT max(updated_at) FROM products),
                         (SELECT max(updated_at) FROM product_supply_sources)"""
     values = (await db.execute(text('SELECT '+fields))).one()
-    return digest(['total-outdoor-options-v6', [str(x) for x in values], await asyncio.to_thread(files_stamp)])
+    return digest(['availability-evidence-v7', [str(x) for x in values], await asyncio.to_thread(files_stamp)])
 
 
 async def due(db, row):

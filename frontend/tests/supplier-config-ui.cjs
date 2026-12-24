@@ -62,7 +62,7 @@ global.fetch = async (path, init = {}) => {
       matchingCommands.push(arg);
       assert.equal(arg.expected, matching.id);
       if (arg.action === 'preview') {
-        matching = {...matching, id:1, state:'ready', total:3, preview:'f'.repeat(64), stats:{fixture:{link:2,biketrek:1,proof:4}}};
+        matching = {...matching, id:1, state:'ready', total:6, preview:'f'.repeat(64), stats:{fixture:{link:2,biketrek:1,proof:4,stock:3,unavailable:7}}};
       } else if (arg.action === 'enable') {
         matching = {...matching, id:2, state:'watching', enabled:true, linked:2, created:1, cumulative:{fixture:{saved_links:2,saved_cards:1}}};
       } else if (arg.action === 'stop') {
@@ -516,7 +516,9 @@ async function input(element, value) {
   assert.equal(matchingCommands.length, 0);
   await click(button('Skontrolovať bez zápisu'));
   assert(document.querySelector('.sr-match').textContent.includes('Prepojiť 2'));
-  assert(document.querySelector('.sr-match').textContent.includes('Založiť 1'));
+  assert(document.querySelector('.sr-match').textContent.includes('Založiť 4'));
+  assert(document.querySelector('.sr-match').textContent.includes('Z dostupnosti'));
+  assert(document.querySelector('.sr-match').textContent.includes('bez potvrdeného kusu u dodávateľa 7'));
   await click(button('Spracovať a zapnúť automatiku'));
   assert.equal(matchingCommands.at(-1).preview, 'f'.repeat(64));
   assert(document.querySelector('.sr-match').textContent.includes('Nové väzby 2'));

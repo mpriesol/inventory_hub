@@ -144,6 +144,19 @@ class ZookeeCatalogTests(unittest.TestCase):
             self.assertEqual([(r.sku,r.available) for r in result], [('A',False),('B',True)])
             self.assertEqual(result.report()['unknown'],1); self.assertEqual(result.report()['rejected'],2)
 
+    def test_stock_identity_keeps_only_bounded_pack_fields(self):
+        xml = ('<export><item><code>001</code><inStock>1</inStock><ean>4006381333931</ean>'
+               '<brand>Trail</brand><title>Pack</title><price>100</price></item></export>')
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'stock.xml'
+            path.write_text(xml)
+            row, = parse(path, 'zookee', CFG, 'stock', 'zookee')
+            self.assertEqual(row.raw['identity'], dict(ean='4006381333931', brand='Trail', title='Pack'))
+            path.write_text(xml.replace('</export>', '') + xml.replace('<export>', '').replace('001</code>', '002</code>'))
+            rows = parse(path, 'zookee', CFG, 'stock', 'zookee')
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(all(r.raw['identity']['ambiguous'] for r in rows))
+
     def test_dtd_and_wrong_export_rejected(self):
         for xml in ['<export><item/></export>', '<!DOCTYPE ITEMS [<!ENTITY x "test">]><ITEMS>' + ITEM + '</ITEMS>']:
             with self.assertRaises(ValueError): self.parse(xml)

@@ -40,11 +40,17 @@ def inspection_categories(path):
          "path": labels[code] or code, "count": counts[code]} for code in sorted(counts)], "category_fields": {}}
 
 
-def read_stock(path):
+def read_stock(path, *, with_identity=False):
     for item in read_export(path, "export", "item"):
         error = ("supplier_availability_invalid_identity" if len(item.findall("code")) != 1 else
                  "supplier_availability_invalid_quantity" if len(item.findall("inStock")) > 1 else None)
-        yield _get_text(item, "code"), _get_text(item, "inStock") or None, error
+        row = _get_text(item, "code"), _get_text(item, "inStock") or None, error
+        if with_identity:
+            identity = {key: _get_text(item, key) for key in ("ean", "brand", "title")
+                        if len(item.findall(key)) == 1}
+            yield *row, identity
+        else:
+            yield row
 
 
 def parse_catalog(path, supplier, cfg, feed_key="products", *, stock_path=None):

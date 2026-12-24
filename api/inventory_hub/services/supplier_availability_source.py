@@ -163,8 +163,8 @@ def _source_rows(path, supplier, cfg, feed_key, parser):
             yield sku, raw, None, None, error
     elif parser == "zookee" and is_stock:
         from inventory_hub.adapters.zookee_catalog import read_stock
-        for sku, raw, error in read_stock(path):
-            yield sku, raw, None, None, error
+        for sku, raw, error, identity in read_stock(path, with_identity=True):
+            yield sku, raw, None, identity, error
     elif parser in ("cyklo-zitny", "bike-brothers"):
         if parser == "bike-brothers":
             from inventory_hub.adapters.bike_brothers_catalog import read_stock
@@ -186,8 +186,8 @@ def _source_rows(path, supplier, cfg, feed_key, parser):
                    _get_text(item, "STOCK_EXTERNAL"), _get_text(item, "DELIVERY"), None)
     elif is_stock and parser == "sk-profi-bike":
         from inventory_hub.adapters.sk_profi_bike_catalog import read_stock
-        for sku, raw in read_stock(path):
-            yield sku, raw, None, None, None
+        for sku, raw, identity in read_stock(path, with_identity=True):
+            yield sku, raw, None, identity, None
     else:
         for product, _raw in catalog.PARSERS[parser](path, supplier, cfg, feed_key):
             internal = product.supplier_stock_raw
@@ -206,8 +206,13 @@ def parse(path, supplier, cfg, feed_key, parser):
     # not a completed source; a bad quantity in an otherwise complete feed is local.
     rows = []
     counts = Counter()
+    packs = Counter()
+    from inventory_hub.services.identifiers import ProductIdentifierService
+    pack_key = ProductIdentifierService.gtin_key
     for row in _source_rows(path, supplier, cfg, feed_key, parser):
         rows.append(row)
+        if isinstance(row[3], dict) and (key := pack_key(row[3].get('ean'))):
+            packs[key] += 1
         if isinstance(row[0], str) and row[0]:
             counts[row[0]] += 1
         if len(rows) > 250000:
@@ -225,6 +230,17 @@ def parse(path, supplier, cfg, feed_key, parser):
                 if parser == "vertone":
                     item = observation(sku, internal)
                     item.raw.update(ean=label["ean"], row=position)
+                elif isinstance(label, dict) and parser in ("sk-profi-bike", "zookee"):
+                    item = observation(sku, internal)
+                    # Preserve bounded identity evidence only. A missing barcode
+                    # must not suppress a valid availability update.
+                    item.raw["identity"] = {
+                        field: value for field, limit in (("ean", 32), ("brand", 100), ("title", 500))
+                        if (value := label.get(field)) and len(value) <= limit
+                        and value.isprintable() and "://" not in value
+                    }
+                    if packs[pack_key(label.get("ean"))] > 1:
+                        item.raw["identity"]["ambiguous"] = True
                 else:
                     item = observation(sku, internal, external, label)
                 if item.available is None:

@@ -32,14 +32,21 @@ def read_products(path: Path):
         yield parent
 
 
-def read_stock(path: Path):
+def read_stock(path: Path, *, with_identity=False):
     """Return every stock option so validation can report missing identities."""
     for parent in read_products(path):
         for option in parent.findall("options/option"):
             if len(option.findall("kod")) > 1 or len(option.findall("sklad")) > 1:
                 raise ValueError("Ambiguous SK Profi Bike stock item")
             code = _get_text(option, "kod")
-            yield code, _get_text(option, "sklad") or None
+            row = code, _get_text(option, "sklad") or None
+            if with_identity:
+                # Only the barcode on this option identifies the pack. The
+                # simplified XML often has neither a product name nor a brand.
+                ean = _get_text(option, "ean") if len(option.findall("ean")) == 1 else ""
+                yield *row, {"ean": ean}
+            else:
+                yield row
 
 
 def _parameters(parent):
