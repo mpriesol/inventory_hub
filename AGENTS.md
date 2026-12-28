@@ -95,6 +95,8 @@ Before each change, check the current workflow end to end for an existing equiva
 
 Before finishing any supplier task, including portal checks, invoice uploads, parser changes, feed imports and card matching, check and update [Pripravenosť dodávateľov](docs/supplier-catalog.md#kontrola-po-práci-s-dodávateľom) without waiting for a reminder. This also applies to work without code changes and partially completed batches. Check each affected goods supplier and invoice year once after the batch, using the live result after any relevant deployment or import.
 
+If an authorized B2B check needs a login, open the secure sign-in prompt immediately. Use browser handoff if necessary. Never ask for a password in chat. Resume the check after sign-in and distinguish a browser session from an integration configured in Hub.
+
 Refresh `/suppliers/readiness` and verify B2B access and invoice retrieval, product and availability sources, parser support, invoice and credit note coverage, and direct offer links separately from card counts. Record verified findings through the existing controls and recheck the saved result. Respect read-only scope and existing write permissions. Report the result and any missing evidence, access or pending deployment explicitly.
 
 ## Keep documentation current
