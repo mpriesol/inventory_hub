@@ -91,6 +91,12 @@ There are two data stores. PostgreSQL holds relational business data; the filesy
 
 Before each change, check the current workflow end to end for an existing equivalent and extend its existing UI entry point where possible. Prefer the smallest coherent extension of the current stack. Keep business rules reusable in services; avoid parallel import/sync implementations, unnecessary dependencies and broad rewrites. Simplicity does not justify retaining a known stock or financial correctness defect.
 
+## Supplier readiness
+
+Before finishing any supplier task, including portal checks, invoice uploads, parser changes, feed imports and card matching, check and update [Pripravenosť dodávateľov](docs/supplier-catalog.md#kontrola-po-práci-s-dodávateľom) without waiting for a reminder. This also applies to work without code changes and partially completed batches. Check each affected goods supplier and invoice year once after the batch, using the live result after any relevant deployment or import.
+
+Refresh `/suppliers/readiness` and verify B2B access and invoice retrieval, product and availability sources, parser support, invoice and credit note coverage, and direct offer links separately from card counts. Record verified findings through the existing controls and recheck the saved result. Respect read-only scope and existing write permissions. Report the result and any missing evidence, access or pending deployment explicitly.
+
 ## Keep documentation current
 
 - Update the relevant feature document in the same PR as a behavior or API change. Update `OVERVIEW.md` when routes, architecture, implementation status, configuration, migrations or deployment change.
