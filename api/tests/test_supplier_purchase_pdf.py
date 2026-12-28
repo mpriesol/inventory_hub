@@ -6,6 +6,7 @@ from unittest.mock import patch
 from sqlalchemy import text
 
 from invoice_db_fixture import DATABASE_REQUIRED, TEST_URL, InvoiceDatabaseCase
+from test_summit_trade_invoice import FIRST as SUMMIT, LAST as SUMMIT_END
 from inventory_hub.adapters import adventure_menu_invoice, cyklo_zitny_invoice, gramino_invoice, husky_invoice, invoice_pdf, sloger_invoice
 from inventory_hub.services import invoice_upload
 
@@ -271,6 +272,7 @@ class PurchaseCompletionTests(InvoiceDatabaseCase):
     async def test_process_original_twice_preserves_history_payments_and_stock(self):
         async with self.sessions() as db:
             for code, pages in [('adventure-menu', [ADVENTURE, ADVENTURE_END]),
+                                ('summit-trade', [SUMMIT, SUMMIT_END]),
                                 ('sloger', [SLOGER]), ('husky', [HUSKY, HUSKY_END]),
                                 ('cyklo-zitny', [ZITNY]), ('gramino', [GRAMINO, GRAMINO_END])]:
                 adapter = invoice_pdf.PARSERS[code]
@@ -292,6 +294,6 @@ class PurchaseCompletionTests(InvoiceDatabaseCase):
                         self.assertTrue(result['processing']['receiving_ready'])
                 self.assertEqual(await db.scalar(text('SELECT count(*) FROM invoice_files WHERE invoice_id=:id'),
                                                  {'id': identifier}), 1)
-            self.assertEqual(await db.scalar(text('SELECT sum(amount) FROM invoice_payments')), Decimal('2.50'))
+            self.assertEqual(await db.scalar(text('SELECT sum(amount) FROM invoice_payments')), Decimal('3.00'))
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM uploaded_invoices WHERE payment_assumed_unpaid')), 0)
         await self.assert_no_inventory_effects()

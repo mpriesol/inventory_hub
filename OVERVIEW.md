@@ -107,6 +107,8 @@ Faktúry, Príjem aj Dodávatelia používajú spoločný modal a backend `invoi
 
 [Adventure Menu](docs/invoice-archive.md#loading-supplier-documents) rozpozná pri nahratí aj opätovnom spracovaní PDF ABRA Flexi. Počet kusov a ceny v EUR číta z tlače. Katalógový kód z vloženého ISDOC ukladá samostatne, pretože EAN predajného kusu sa môže líšiť. Dopravu, platbu a bezplatné stojany vynechá z príjmu.
 
+[Summit Trade](docs/invoice-archive.md#loading-supplier-documents) podporuje nahratie aj doplnenie textového PDF v EUR pri dodaní oslobodenom od DPH. Parser oddeľuje dopravu a dobierku od tovaru a zachováva písmená v kódoch farebných variantov.
+
 [Spokey](docs/invoice-archive.md#loading-supplier-documents) podporuje rozpoznanie a doplnenie viacstranových PDF I6 v EUR. Recyklačné poplatky ani zaokrúhlenie dobierky nemenia nákupnú cenu a príjem tovaru.
 
 [Total Outdoor](docs/invoice-archive.md#total-outdoor) podporuje kontrolu zoznamu faktúr z B2B XLSX aj spracovanie viacstranových PDF Helios. Pri priradení originálu k zhodnému záznamu sa zachová stav úhrady. Na príjem sa pripravia iba riadky tovaru. V ročnej kontrole možno doplniť overené EAN z detailu B2B a priradiť vybrané karty priamo k položkám faktúr.
