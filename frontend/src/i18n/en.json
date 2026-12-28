@@ -439,7 +439,7 @@
     "pair": "Total / unlinked",
     "invoicePair": "Without / with lines",
     "parsed": "Parsed invoices",
-    "breakdown": "Invoices in {{year}} · Total {{total}} · Header only {{headers}} · Original without items {{original}} · Parsed {{parsed}} · Separate credit notes {{credits}}",
+    "breakdown": "Invoices in {{year}} · Total {{total}} · Header only {{headers}} · PDF without items {{original}} · PDF with items {{parsed}} · Items without PDF {{linesOnly}} · Separate credit notes {{credits}}",
     "unknown": "No data available",
     "links": "Links {{n}}",
     "linked": "Matched to card",
@@ -603,6 +603,14 @@
     "receiptFailed": "Could not open this receipt. Check the source and existing receipts."
   },
   "invoiceProgress": {
+    "fillPreview": "Review missing details from B2B",
+    "fillHelp": "Only the listed blank fields will be filled. Marked CSV invoices will be restored under the same ID. Payments, receipts and stock remain unchanged.",
+    "restore": "Restore",
+    "fillApply": "Complete {{count}} invoices, including {{restore}} restorations",
+    "fillSaved": "Updated {{count}} invoices.",
+    "nothing": "No further unambiguous fields to fill.",
+    "fillSkipped": "Review separately",
+    "fillError": "Refresh the report and verify the data before retrying.",
     "b2bDetail": "Verify GTINs from B2B lines",
     "b2bHelp": "Use a headerless TSV with invoice number, GTIN, supplier code, name, brand, quantity and discounted line total in EUR in that order. Include goods only from Total Outdoor invoice details.",
     "b2bFile": "B2B items (TSV)",
@@ -6990,6 +6998,7 @@
       "created": "Documents added:",
       "headerOnly": "Header only",
       "withLines": "Original with line items",
+      "linesOnly": "Parsed items without original",
       "originalOnly": "Original without parsed lines",
       "offset": "Apply credit note",
       "noCredit": "Regular payment",
@@ -7141,6 +7150,8 @@
     "detailTitle": "Invoice detail",
     "notFound": "Invoice not found.",
     "downloadOriginal": "Download original",
+    "downloadSource": "Download source file",
+    "conflictingTotals": "The PDF shows a subtotal of {{recap}} €, rounding of {{rounding}} € and a final amount of {{final}} €. Check the difference before payment.",
     "invoiceInfo": "Document information",
     "sourceAmount": "Source amount",
     "netAmount": "Excl. VAT",
@@ -8240,7 +8251,7 @@
     "similar": "Similar document found by issuer, date and amount.",
     "document": "Document",
     "gross": "Gross total",
-    "original": "Original",
+    "original": "File",
     "existing": "In Hub",
     "incoming": "New file",
     "download": "Download",
@@ -8271,7 +8282,7 @@
       "packing": "Packing slip",
       "attachment": "Other attachment",
       "pdf": "Original PDF",
-      "isdoc": "Original ISDOC"
+      "isdoc": "ISDOC"
     }
   },
   "invoiceUpload": {

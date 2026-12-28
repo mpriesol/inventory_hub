@@ -290,7 +290,7 @@ export interface SupplierReadiness {
   feed_configured: boolean | null;
   b2b_configured: boolean | null;
   formats: string[] | null;
-  invoices: {total: number; parsed: number; headers: number; credits: number} | null;
+  invoices: {total: number; parsed: number; headers: number; lines_only?: number; credits: number} | null;
   invoice_download?: {status: PortalStatus; checked: string | null; configured: boolean};
   invoice_check?: {invoice_count: number; source: 'owner' | 'b2b' | 'email' | 'combined'; through: string; checked: string;
     complete: boolean; expected: number; found: number; review: number; extra: number; missing: number; undated: number} | null;

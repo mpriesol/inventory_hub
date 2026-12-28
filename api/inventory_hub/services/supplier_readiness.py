@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from inventory_hub import config_io
 from inventory_hub.adapters import invoice_pdf
-from inventory_hub.services import catalog, invoice_portals, invoice_progress, sloger_credentials
+from inventory_hub.services import catalog, invoice_evidence, invoice_portals, invoice_progress, sloger_credentials
 from inventory_hub.services.supplier_catalog_coverage import catalog_coverage
 from inventory_hub.services.supplier_shop_coverage import shop_coverage
 from inventory_hub.services.supplier_readiness_detail import Breakdown
@@ -85,22 +85,30 @@ def _formats(code):
     return formats
 
 
+def _empty_counts():
+    return dict(total=0, parsed=0, headers=0, lines_only=0, credits=0)
+
+
 async def _invoices(db, year):
-    # Use the same parsed-with-items condition as the archive list. Credits are
-    # separate documents and never inflate the invoice counters.
     rows = (await db.execute(text("""
-        SELECT s.code, count(*) FILTER (WHERE u.document_type = 'invoice') AS invoices,
-            count(*) FILTER (WHERE u.document_type = 'invoice' AND u.is_parsed AND u.items_count > 0) AS parsed,
-            count(*) FILTER (WHERE u.document_type = 'invoice' AND nullif(btrim(u.original_filename), '') IS NULL
-                             AND NOT (u.is_parsed AND coalesce(u.items_count, 0) > 0)) AS headers,
-            count(*) FILTER (WHERE u.document_type = 'credit_note') AS credits
-        FROM uploaded_invoices u JOIN suppliers s ON s.id = u.supplier_id
-        WHERE u.direction = 'purchase' AND NOT u.is_service_invoice AND u.archived_at IS NULL
+        SELECT s.code, u.id, u.document_type, u.original_filename, u.file_path, u.file_size_bytes
+        FROM uploaded_invoices u JOIN suppliers s ON s.id=u.supplier_id
+        WHERE u.direction='purchase' AND NOT u.is_service_invoice AND u.archived_at IS NULL
             AND u.invoice_date >= :start AND u.invoice_date < :end
-        GROUP BY s.code
-    """), {"start": date(year, 1, 1), "end": date(year + 1, 1, 1)})).mappings()
-    return {row.code: dict(total=row.invoices, parsed=row.parsed, headers=row.headers, credits=row.credits)
-            for row in rows}
+    """), {"start": date(year, 1, 1), "end": date(year + 1, 1, 1)})).mappings().all()
+    evidence = await invoice_evidence.project(db, rows)
+    counts = {}
+    for row in rows:
+        group = counts.setdefault(row['code'], _empty_counts())
+        if row['document_type'] == 'credit_note':
+            group['credits'] += 1
+        elif row['document_type'] == 'invoice':
+            state = evidence[row['id']]['evidence_state']
+            group['total'] += 1
+            group['parsed'] += state in ('withLines', 'linesOnly')
+            group['lines_only'] += state == 'linesOnly'
+            group['headers'] += state == 'headerOnly'
+    return counts
 
 
 def _availability(code, connection, settings, detail):
@@ -160,7 +168,7 @@ async def report(db, configs, year, *, detail=None, archive=None):
             "feed_configured": (code in local_feeds or connection.feed_configured) if connection else None,
             "b2b_configured": connection.b2b_configured if connection else None,
             "formats": _formats(code) if code else None,
-            "invoices": invoices.get(code, dict(total=0, parsed=0, headers=0, credits=0)) if code else None,
+            "invoices": invoices.get(code, _empty_counts()) if code else None,
             "coverage": coverage, "brands": brands,
             "availability": _availability(code, connection, availability.get(code), detail),
         })

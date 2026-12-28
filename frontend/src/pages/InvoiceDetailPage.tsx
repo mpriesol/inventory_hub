@@ -6,7 +6,7 @@ import { ArrowLeft, Download, Edit, RefreshCw } from 'lucide-react';
 import { accessRevision, hubUser, subscribeAccess } from '../api/access';
 import {
   ArchivedInvoiceDetail, InvoiceOriginalFile, InvoiceMetadataChange, InvoicePaymentMethod, invoicePaymentMethods, InvoicePaymentRequest, InvoicePaymentResult, InvoiceReversalRequest,
-  CreditCandidate, getCreditCandidates, addInvoicePayment, downloadInvoiceArchive, downloadInvoiceFile, getArchivedInvoice,
+  CreditCandidate, getCreditCandidates, addInvoicePayment, downloadInvoiceArchive, downloadSource, invoiceEvidence, downloadInvoiceFile, getArchivedInvoice,
   getInvoicePaymentOperation, prepareInvoiceProducts, previewWarmpeaceCards, saveWarmpeaceCards, reparseNorthfinderPdf, reparseSupplierPdf, reverseInvoicePayment, updateArchivedInvoice, useInvoiceFileDueDate,
 } from '../api/invoiceArchive';
 import { invoiceDate, invoiceError, invoiceMoney, InvoicePaymentBadge } from './invoiceArchiveUi';
@@ -217,9 +217,9 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
       if (view.current === context) setError(invoiceError(reason, t('invoiceArchive.prepareFailed')));
     } finally { working.current = false; setBusy(false); }
   };
-  const download = async () => {
+  const download = async (sourceOnly = false) => {
     if (working.current) return; working.current = true; setBusy(true); setError('');
-    try { await downloadInvoiceArchive(id); } catch (reason) { setError(invoiceError(reason, t('invoiceArchive.downloadFailed'))); }
+    try { await (sourceOnly || !invoice ? downloadInvoiceArchive(id) : downloadSource(invoice)); } catch (reason) { setError(invoiceError(reason, t('invoiceArchive.downloadFailed'))); }
     finally { working.current = false; setBusy(false); }
   };
   const reparse = async () => {
@@ -407,16 +407,23 @@ export function InvoiceDetailPage({ quick }: { quick?: InvoiceQuickAction } = {}
             <span className="muted small">{t(`invoiceArchive.directionLabels.${invoice.direction || 'purchase'}`)}</span>
             {invoice.document_type && invoice.document_type !== 'invoice' && <span className="badge credit-note">
               {t(`invoiceArchive.documentType.${invoice.document_type}`, { defaultValue: invoice.document_type })}</span>}
-            {!invoice.original_filename && <span className="badge header-only">{t('invoiceArchive.completeness.headerOnly')}</span>}
+            {invoice.direction === 'purchase' && <span className="badge">{t('invoiceArchive.completeness.' + invoiceEvidence(invoice))}</span>}
+            {invoice.pdf_missing && <span className="badge overdue">{t('invoiceProgress.unavailable')}</span>}
           </>}
         </div>
       </div>
       <div className="actions">
         {invoice && edit && !editing && <button disabled={locked} data-testid="invoice-edit-open" onClick={() => { setEdit(editValues(invoice)); setEditing(true); }}><Edit size={15} />{t('common.edit')}</button>}
         <button data-testid="invoice-detail-refresh" disabled={busy || dirty || processingLocked} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} />{t('common.refresh')}</button>
-      {invoice && !!invoice.original_filename && <button disabled={busy} data-testid="invoice-original-download" onClick={download}><Download size={16} />{t('invoiceArchive.downloadOriginal')}</button>}</div></header>
+      {invoice && (invoice.direction === 'sale' || ['withLines','originalOnly'].includes(invoiceEvidence(invoice))) &&
+        <button disabled={busy} data-testid="invoice-original-download" onClick={() => download()}><Download size={16} />{t('invoiceArchive.downloadOriginal')}</button>}
+      {invoice?.direction === 'purchase' && invoice.original_filename && !invoice.original_filename.toLowerCase().endsWith('.pdf') &&
+        <button disabled={busy} onClick={() => download(true)}><Download size={16} />{t('invoiceArchive.downloadSource')}</button>}</div></header>
     {invoice?.direction === 'purchase' && invoice.document_type === 'invoice' && !invoice.archived_at &&
-      <DetailDocuments key={access + ':' + invoice.id} id={invoice.id} refresh={refresh} access={access} />}
+      <DetailDocuments key={access + ':' + invoice.id} id={invoice.id} refresh={refresh} access={access} onSaved={() => setRefresh(v => v + 1)} />}
+    {facts?.activent_totals?.conflict && <p className="notice warning" role="alert">
+      {t('invoiceArchive.conflictingTotals', facts.activent_totals)}
+    </p>}
     {!!otherOriginals.length && <div className="stack">{otherOriginals.map(file =>
       <div key={file.id} className={file.comparison?.status === 'due_date_conflict' ? 'notice warning' : 'actions'}>
         <button type="button" disabled={busy} onClick={() => {

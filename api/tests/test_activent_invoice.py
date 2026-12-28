@@ -20,6 +20,41 @@ def sample():
 
 
 class ActiventInvoiceTests(unittest.TestCase):
+    def test_czech_shop_layout_checks_units_and_preserves_totals(self):
+        page = """Faktura
+999999999
+Dodavatel: Activent 365 s.r.o.
+DIČ: CZ03659496
+Variabilní symbol: 999999999
+Datum vystavení: 01.05.2024
+Datum splatnosti: 15.05.2024
+Kód Quantity Název produktu Cena/J bez DPH DPH% Celkem
+Example bag Red
+123456 2 Varianta:Red 6.395 12.79 0 (0%) 12.79
+Původní cena bez DPH: 9
+dopr. 1 Delivery 1 1 0 (0%) 1
+Celkem 13,79 0,00 13,79
+Celkem bez DPH: 13,79 €
+0% 13,79 € 0,00 € 13,79 €
+DPH: 0,00 €
+Celkem s DPH: 13,79 €
+Zaokrouhlení: 0,21 €
+Celkem s DPH: 14,00 €"""
+        parsed = parse_pages([page])
+        self.assertEqual(parsed.gross, Decimal('14'))
+        self.assertEqual(len(parsed.receiving_lines), 1)
+        self.assertEqual(parsed.lines[0].price, Decimal('6.395'))
+        conflict = parse_pages([page.replace('0,21', '0,00')])
+        self.assertEqual(conflict.gross, Decimal('14.00'))
+        self.assertTrue(conflict.source_facts['activent_totals']['conflict'])
+        payable = page.replace('0,21', '0,00') + '\nK zaplacení 13,79 €'
+        self.assertEqual(parse_pages([payable]).gross, Decimal('13.79'))
+        with self.assertRaises(InvoiceParseError):
+            parse_pages([payable.replace('K zaplacení 13,79', 'K zaplacení 13,80')])
+        for bad in ['6.395', '13,79', 'CZ03659496', '14,00']:
+            with self.assertRaises(InvoiceParseError):
+                parse_pages([page.replace(bad, '0', 1)])
+
     def test_goods_and_freight(self):
         invoice = parse_pages([sample()])
         self.assertEqual(invoice.gross, Decimal('14.80'))

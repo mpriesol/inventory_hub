@@ -10,8 +10,10 @@ from .sk_profi_bike_invoice import InvoiceParseError
 
 ERROR = 'Unsupported or inconsistent Warmpeace invoice'
 MONEY = r'\d+(?: \d{3})*,\d{2}'
-HEADER = re.compile(r'^ *# +EAN +Pol\. cel\. +Ref\.č\. +Popis zboží +Počet +Cena/ks +Sleva +Cena *\n +sazebníku +celkem *$', re.M)
-ROW = re.compile(rf' *(\d+)\. *(?:(\d{{13}}) +(\d{{8}}) +)?(\S+) +(.+?) +({MONEY}) +({MONEY}) +({MONEY}) +({MONEY}) *')
+HEADER = re.compile(r'^ *# +EAN +Pol\. cel\. +Ref\.č\. +Popis zboží +Počet +Cena/ks +(?:Sleva +)?Cena *\n +sazebníku +celkem *$', re.M)
+PREFIX = rf' *(\d+)\. *(?:(\d{{13}}) +(\d{{8}}) +)?(\S+) +(.+?) +({MONEY}) +({MONEY}) +'
+ROW = re.compile(PREFIX + rf'({MONEY}) +({MONEY}) *')
+NO_DISCOUNT = re.compile(PREFIX + rf'()({MONEY}) *')
 
 
 def parse_pages(pages):
@@ -30,6 +32,7 @@ def parse_pages(pages):
             raise InvoiceParseError(ERROR)
         header = HEADER.search(page)
         title_column = header.group().index('Popis zboží')
+        pattern = ROW if 'Sleva' in header.group() else NO_DISCOUNT
         body = page[header.end():page.index(footer)]
         if index == len(pages):
             body, sep, totals = body.partition('Cena celkem:')
@@ -43,7 +46,7 @@ def parse_pages(pages):
         for line in body.splitlines():
             if not line.strip():
                 continue
-            match = ROW.fullmatch(line)
+            match = pattern.fullmatch(line)
             if not match:
                 if len(rows) == previous or re.search(r'\d+,\d\d|^\s*\d+\.', line):
                     raise InvoiceParseError(ERROR)
@@ -56,6 +59,8 @@ def parse_pages(pages):
                     raise InvoiceParseError(ERROR)
                 continue
             no, ean, tariff, ref, name, qty, price, discount, net = match.groups()
+            if pattern is NO_DISCOUNT and re.search(r' \d+,\d\d$', name):
+                raise InvoiceParseError(ERROR)
             # In layout extraction the wrapped GLS zone can collide with
             # the next line's model reference. Keep the two facts separate.
             if (ean and re.fullmatch(r'[0-9]{4}Z[0-9]+', ref) and len(rows) > previous
@@ -66,7 +71,7 @@ def parse_pages(pages):
             freight = title.startswith('DOPRAVA - ') and ref == 'GLS'
             if (freight and ean) or (not freight and (not ean or not barcode_keys([ean]))):
                 raise InvoiceParseError(ERROR)
-            qty, price, discount, net = map(amount, (qty, price, discount, net))
+            qty, price, discount, net = map(amount, (qty, price, discount or '0', net))
             if (qty <= 0 or qty != qty.to_integral_value() or discount > 100 or
                     (qty * price * (1 - discount / 100)).quantize(Decimal('.01'), rounding=ROUND_HALF_UP) != net):
                 raise InvoiceParseError(ERROR)

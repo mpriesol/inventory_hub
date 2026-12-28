@@ -85,16 +85,18 @@ async def export(db, invoice_ids):
         document.update(payment_status=finance['status'], paid_amount=finance['paid_amount'],
                         outstanding_amount=finance['outstanding_amount'], total_with_vat=finance['gross_amount'])
     attachments = (await db.execute(text('''SELECT invoice_id,id,filename,file_path,sha256
-        FROM invoice_files WHERE invoice_id=ANY(CAST(:ids AS bigint[])) ORDER BY invoice_id,id'''), {'ids': ids})).mappings().all()
+        FROM invoice_files WHERE invoice_id=ANY(CAST(:ids AS bigint[]))
+        UNION ALL SELECT invoice_id, id, 'pdf-' || filename, file_path, sha256 FROM invoice_related_files
+            WHERE invoice_id=ANY(CAST(:ids AS bigint[])) AND kind='pdf' ORDER BY invoice_id,id'''), {'ids': ids})).mappings().all()
     by_invoice = {}
     for attachment in attachments:
         by_invoice.setdefault(attachment['invoice_id'], []).append(attachment)
     expanded = []
     for document in documents:
         files = by_invoice.get(document['id'], [])
-        if not files:
+        if not files or (document['file_path'] and all(f['file_path'] != document['file_path'] for f in files)):
             expanded.append(document)
-        else:
+        if files:
             for attachment in files:
                 expanded.append({**document, 'file_path': attachment['file_path'], 'sha256': attachment['sha256'],
                     'original_filename': str(attachment['id']) + '-' + attachment['filename']})

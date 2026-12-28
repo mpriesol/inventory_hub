@@ -110,7 +110,8 @@ function Details({ row, year }: { row: SupplierReadiness; year: number }) {
         <strong>{row.name}</strong> · {t('invoiceProgress.states.' + row.card)}
         {formats?.length > 0 && <span> · {t('readiness.parser')} {formats.join(', ')}</span>}
         {invoices && <p>{t('readiness.breakdown', { year, total: invoices.total, headers: invoices.headers,
-          original: invoices.total - invoices.parsed - invoices.headers, parsed: invoices.parsed, credits: invoices.credits })}</p>}
+          original: invoices.total - invoices.parsed - invoices.headers, parsed: invoices.parsed - (invoices.lines_only || 0),
+          linesOnly: invoices.lines_only || 0, credits: invoices.credits })}</p>}
         <InvoiceCheck row={row} detail/>
         {coverage && <dl className="sr-sources">{sources.map(key => {
           const data = coverage[key];

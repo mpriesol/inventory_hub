@@ -238,7 +238,7 @@ def parse(filename, content, supplier=""):
                     candidate = {k: keys.index(label) for k, label in required.items()}
             if len(result) >= MAX_ROWS:
                 raise InvoiceArchiveError("invoice_checklist_too_many_rows", 422)
-            if "number" in candidate and ("issuer" in candidate or supplier and ("amount" in candidate or "invoice_date" in candidate)):
+            if "number" in candidate and ("issuer" in candidate or supplier and ("amount" in candidate or "invoice_date" in candidate or "due_date" in candidate or len(raw) == 1)):
                 columns = candidate
                 continue
             # Northfinder PDF and OCR exports wrap the buyer name and column headings.
@@ -378,7 +378,7 @@ def compare_rows(request: ChecklistRequest, rows):
 
 
 def header_issue(row):
-    if not row.number.strip() or not row.invoice_date:
+    if not row.number.strip():
         return "incomplete"
     if row.amount is None:
         return "incomplete" if row.paid is not None or row.outstanding is not None or row.settlement else None
@@ -433,6 +433,6 @@ async def register_missing(db, request, actor):
             source_key="register:" + invoice_number_key(row.number), metadata=header, actor=actor,
             source_data={"register_only":True, "entered_by":actor},
             assume_unpaid=bool(row.document_type == "invoice" and paid is None and row.due_date
-                               and row.invoice_date <= today <= row.due_date))
+                               and row.invoice_date and row.invoice_date <= today <= row.due_date))
         report["created"].append({**raw, "invoice_id": saved["id"]})
     return report

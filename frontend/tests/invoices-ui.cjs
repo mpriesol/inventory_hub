@@ -22,6 +22,13 @@ const { InvoicesPage, LegacyInvoiceListRedirect } = require('../src/pages/Invoic
 const { InvoiceDetailPage } = require('../src/pages/InvoiceDetailPage.tsx');
 const { invoiceMoney, invoiceSourceDiagnostic } = require('../src/pages/invoiceArchiveUi.tsx');
 const { unlockHub, setHubUser, hubUser } = require('../src/api/access.ts');
+const { invoiceEvidence } = require('../src/api/invoiceArchive.ts');
+for (const [file, count, state] of [['a.pdf', 1, 'withLines'], ['a.csv', 1, 'linesOnly'],
+  ['a.isdoc', 0, 'headerOnly'], ['a.PDF', 0, 'originalOnly']]) {
+  assert.equal(invoiceEvidence({ original_filename: file, is_parsed: count > 0, items_count: count }), state);
+}
+assert.equal(invoiceEvidence({ original_filename: 'missing.pdf', invoice_pdf: null }), 'headerOnly');
+assert.equal(invoiceEvidence({ original_filename: 'a.csv', invoice_pdf: {kind: 'related'} }), 'originalOnly');
 const { todayDate } = require('../src/utils/format.ts');
 let root = createRoot(document.getElementById('root')), router;
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
