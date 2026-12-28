@@ -22,7 +22,11 @@ export interface InvoiceFinance {
   paid_amount: string | null; outstanding_amount: string | null; status: InvoicePaymentStatus;
   is_overdue: boolean; opening_required: boolean; payments: InvoicePayment[];
 }
+export type InvoiceEvidence = 'withLines' | 'linesOnly' | 'originalOnly' | 'headerOnly';
 export interface ArchivedInvoice {
+  evidence_state?: InvoiceEvidence;
+  invoice_pdf?: {kind: 'primary' | 'print' | 'related'; id: number; filename: string} | null;
+  pdf_missing?: boolean;
   is_service_invoice?: boolean;
   id: number; direction: InvoiceDirection; document_type?: string; source_kind?: 'upload' | 'supplier' | 'shop';
   supplier_id: number | null; supplier_code: string | null; supplier_name: string | null;
@@ -51,6 +55,7 @@ export interface ArchivedInvoiceLine {
   b2b_ean?: string | null; line_type?: string | null; source_facts?: Record<string, unknown>;
 }
 export interface InvoiceDocumentFacts {
+  activent_totals?: {recap: string; rounding: string; final: string; conflict: boolean};
   issued_by_hub?: boolean;
   replaces?: { invoice_id: number; number: string; issued_on: string; reason: string };
   correction?: { invoice_id: number; number: string; issued_on: string; reason: string };
@@ -314,6 +319,18 @@ export const getInvoiceProcessingOperation = async (id: number, requestId: strin
   processingResult(await hubRequest<unknown>(`${base}/${id}/processing-operations/${encodeURIComponent(requestId)}`), id, requestId, expected);
 
 /** Download through the same credential/session boundary as JSON calls. */
+export function invoiceEvidence(invoice: ArchivedInvoice): InvoiceEvidence {
+  if (invoice.evidence_state) return invoice.evidence_state;
+  const parsed = invoice.is_parsed && invoice.items_count > 0;
+  const pdf = invoice.invoice_pdf || (invoice.invoice_pdf === undefined && invoice.original_filename?.toLowerCase().endsWith('.pdf'));
+  return pdf ? (parsed ? 'withLines' : 'originalOnly') : (parsed ? 'linesOnly' : 'headerOnly');
+}
+export function downloadSource(invoice: ArchivedInvoice) {
+  const pdf = invoice.invoice_pdf;
+  if (pdf?.kind === 'related') return downloadFileAt(`${base}/documents/related/${pdf.id}`, pdf.filename);
+  if (pdf?.kind === 'print') return downloadInvoiceFile(invoice.id, pdf);
+  return downloadInvoiceArchive(invoice.id);
+}
 export async function downloadInvoiceFile(invoice: number, file: { id: number; filename: string }) {
   return downloadFileAt(`${base}/${invoice}/files/${file.id}`, file.filename);
 }
@@ -373,6 +390,7 @@ export const getInvoiceArchiveStatus = (signal?: AbortSignal) => hubRequest<Invo
 
 export type ProgressSource = 'owner' | 'b2b' | 'email' | 'combined';
 export interface ProgressDocument {
+  evidence_state?: InvoiceEvidence;
   id: number; number: string | null; date: string | null; credit: boolean; archived: boolean;
   possible_copy: boolean; state: 'header' | 'unavailable' | 'available';
 }
@@ -386,6 +404,15 @@ export interface SupplierProgress {
     missing: string[]; review: {number: string; reason: string}[]; extra: number[];
   };
 }
+export interface StatementFill {
+  preview_hash: string; skipped: string[]; applied: boolean;
+  items: {id: number; number: string; restore: boolean; changes: {
+    invoice_date?: string; due_date?: string; total_with_vat?: string; currency?: string;
+  }}[];
+}
+export const fillFromStatement = (supplier_code: string, year: number, revision: number, preview_hash?: string) =>
+  hubRequest<StatementFill>(`${base}/progress/fill/${preview_hash ? 'apply' : 'preview'}`,
+    {supplier_code, year, revision, confirmed: !!preview_hash, preview_hash});
 export interface ProgressStatement {
   subject: string; revision: number; source: ProgressSource;
   checklist: {supplier_code: string | null; date_from: string; date_to: string; rows: InvoiceChecklistRow[]};

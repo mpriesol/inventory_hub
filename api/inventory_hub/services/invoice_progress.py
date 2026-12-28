@@ -15,8 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from inventory_hub.file_access import code_component, confined_path, stored_document_path
-from inventory_hub.services import invoice_archive as archive, invoice_completeness as lists, invoice_processing
+from inventory_hub.file_access import code_component, confined_path
+from inventory_hub.services import invoice_archive as archive, invoice_completeness as lists, invoice_processing, invoice_evidence
 from inventory_hub.services.invoice_archive import InvoiceArchiveError
 from inventory_hub.services.invoice_issuers import issuer_key, VAVRYS_ISSUER_KEYS
 from inventory_hub.settings import settings
@@ -171,7 +171,7 @@ def _statement(owner, request, *, saving, b2b=False):
         key = issuer_key(issuer), lists.invoice_number_key(row.number)
         if printed not in valid:
             row = row.model_copy(update={"issue": "issuer"})
-        if saving and (row.issue or not key[1] or key in numbers or lists.header_issue(row)
+        if saving and (row.issue or not key[1] or key in numbers or not row.invoice_date or lists.header_issue(row)
                        or not request.date_from <= row.invoice_date <= request.date_to):
             raise InvoiceArchiveError("invoice_progress_rows", 422)
         numbers.add(key)
@@ -187,7 +187,7 @@ def _statement(owner, request, *, saving, b2b=False):
 async def _documents(db, subject=None):
     rows = (await db.execute(text("""
         SELECT s.code AS supplier_code, s.name AS supplier_name, u.id, u.invoice_number, u.invoice_date,
-            u.document_type, u.original_filename, u.file_path, u.file_size_bytes, u.archived_at,
+            u.document_type, u.is_parsed, u.items_count, u.original_filename, u.file_path, u.file_size_bytes, u.archived_at,
             u.issuer_key, u.issuer_name, u.is_service_invoice, u.source_key, u.source_data->'index_candidates' AS candidates,
             u.due_date,u.total_amount,u.total_with_vat,u.currency,u.vat_rate,u.vat_included
         FROM uploaded_invoices u LEFT JOIN suppliers s ON s.id=u.supplier_id
@@ -239,19 +239,6 @@ async def save_list(db, configs, payload, actor):
     return {"revision": revision}
 
 
-def _file_state(doc):
-    if not doc["original_filename"]:
-        return "header"
-    try:
-        path = stored_document_path(settings.INVENTORY_DATA_ROOT, doc["file_path"] or "")
-        size = path.stat().st_size
-        if not size or doc["file_size_bytes"] and size != doc["file_size_bytes"]:
-            return "unavailable"
-    except (HTTPException, OSError, ValueError):
-        return "unavailable"
-    return "available"
-
-
 def _evidence(code, rows):
     """Compare exact historical identifiers, across years. Never infer a date from a filename."""
     if not code:
@@ -291,7 +278,8 @@ def _summarize(year, owners, groups, checks, *, counts_only=False):
             number = row['invoice_number']
             suffix = re.fullmatch(r"(.+)_\d{14}", number or "")
             docs.append(dict(id=row["id"], number=number, date=issued, credit=row["document_type"] == "credit_note",
-                             archived=row['archived_at'] is not None, state=None if counts_only else _file_state(row),
+                             archived=row['archived_at'] is not None, state=row.get('state'),
+                             evidence_state=row.get('evidence_state'),
                              possible_copy=bool(suffix and suffix[1] in numbers)))
         if baseline:
             through = baseline["through"]
@@ -343,6 +331,15 @@ async def coverage(db, owners, year):
 async def report(db, configs, year):
     owners = await supplier_roster(db, configs)
     groups = await _documents(db)
+    rows = [r for group in groups.values() for r in group
+            if not r['invoice_date'] or r['invoice_date'].year == year]
+    files = await invoice_evidence.project(db, rows)
+    for group in groups.values():
+        for i, row in enumerate(group):
+            f = files.get(row['id'])
+            if f:
+                state = 'available' if f['invoice_pdf'] else 'unavailable' if f['pdf_missing'] else 'header'
+                group[i] = dict(row, state=state, evidence_state=f['evidence_state'])
     checks = await _latest(db, year)
     return await asyncio.to_thread(_summarize, year, owners, groups, checks)
 

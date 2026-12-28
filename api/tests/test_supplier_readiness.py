@@ -88,7 +88,7 @@ class SupplierReadinessTests(InvoiceDatabaseCase):
         self.assertEqual(current[None]["name"], "Pending goods")
         self.assertIsNone(current[None]["coverage"])
         row = current["archive-fixture"]
-        self.assertEqual(row["invoices"], {"total": 3, "headers": 1, "parsed": 1, "credits": 1})
+        self.assertEqual(row["invoices"], {"total": 3, "headers": 1, "parsed": 1, "credits": 1, "lines_only": 0})
         self.assertEqual(row["coverage"]["cards"], 1)
         self.assertEqual(row["coverage"]["biketrek"]["linked"], 1)
         self.assertIsNone(row["coverage"]["biketrek"]["missing"])

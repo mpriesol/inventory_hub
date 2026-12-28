@@ -34,7 +34,8 @@ export function B2BBalance({value, compact}: {value?: SupplierBalance; compact?:
     {compact ? 'B2B · ' + t('invoiceDocs.' + value.comparison) : summary}</span>;
 }
 
-export function InvoiceDocuments({supplier = '', suppliers = [], invoiceId, state}: {
+export function InvoiceDocuments({supplier = '', suppliers = [], invoiceId, state, onSaved}: {
+  onSaved?: () => void;
   supplier?: string; suppliers?: InvoiceSupplierOption[]; invoiceId?: number; state: ReturnType<typeof useDocuments>;
 }) {
   const {t} = useTranslation();
@@ -55,7 +56,7 @@ export function InvoiceDocuments({supplier = '', suppliers = [], invoiceId, stat
       const result = await work();
       if (started !== accessRevision() || !save) return;
       setMessage(t(result && result.replayed ? 'invoiceDocs.already' : 'invoiceDocs.saved'));
-      setAdding(false); setConfirm(undefined); state.reload();
+      setAdding(false); setConfirm(undefined); state.reload(); onSaved?.();
     } catch (reason) {
       if (started === accessRevision()) setMessage(t((reason as {code?: string})?.code === 'invoice_related_exists'
         ? 'invoiceDocs.already' : 'invoiceDocs.failed'));
@@ -104,7 +105,7 @@ export function InvoiceDocuments({supplier = '', suppliers = [], invoiceId, stat
   </div>;
 }
 
-export function DetailDocuments({id, refresh, access}: {id: number; refresh: number; access: number}) {
+export function DetailDocuments({id, refresh, access, onSaved}: {onSaved?: () => void; id: number; refresh: number; access: number}) {
   const state = useDocuments(true, '', refresh, access, '', id);
-  return <InvoiceDocuments state={state} invoiceId={id} />;
+  return <InvoiceDocuments state={state} invoiceId={id} onSaved={onSaved} />;
 }

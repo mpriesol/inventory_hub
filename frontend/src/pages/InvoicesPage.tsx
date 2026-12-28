@@ -8,7 +8,7 @@ import { accessRevision, hubUser, subscribeAccess } from '../api/access';
 import {
   ArchivedInvoice, InvoiceArchiveFilters, InvoiceArchivePage, InvoiceArchiveStats, ShopInvoiceSyncResult, InvoiceArchiveStatus,
   InvoiceSupplierOption, SupplierInvoiceDownloadResult,
-  downloadInvoiceArchive, downloadSupplierInvoices, getArchiveShops, getArchiveSuppliers, getInvoiceArchive, getInvoiceArchiveStats, getInvoiceSupplierOptions,
+  downloadSource, invoiceEvidence, downloadInvoiceArchive, downloadSupplierInvoices, getArchiveShops, getArchiveSuppliers, getInvoiceArchive, getInvoiceArchiveStats, getInvoiceSupplierOptions,
   invoiceArchiveDefaults, invoiceArchiveQuery, getInvoiceArchiveStatus, syncShopInvoiceArchive,
 } from '../api/invoiceArchive';
 import { invoiceDate, invoiceError, invoiceMoney, invoiceSourceDiagnostic, InvoicePaymentBadge } from './invoiceArchiveUi';
@@ -189,9 +189,9 @@ export function InvoicesPage() {
   };
   const status = applied.is_overdue === 'true' ? 'overdue' : applied.payment_status || 'all';
   const statusFilter = (value: string) => apply({ ...applied, payment_status: ['all', 'overdue'].includes(value) ? '' : value, is_overdue: value === 'overdue' ? 'true' : '' });
-  const download = async (ids: number | number[]) => {
+  const download = async (ids: ArchivedInvoice | number[]) => {
     if (working) return; setWorking(true); setError('');
-    try { await downloadInvoiceArchive(ids); } catch (reason) { setError(invoiceError(reason, t('invoiceArchive.downloadFailed'))); }
+    try { await (Array.isArray(ids) ? downloadInvoiceArchive(ids) : downloadSource(ids)); } catch (reason) { setError(invoiceError(reason, t('invoiceArchive.downloadFailed'))); }
     finally { setWorking(false); }
   };
   const syncBatch = async (continuation = false) => {
@@ -358,8 +358,8 @@ export function InvoicesPage() {
             ? <>{invoiceMoney(invoice.finance.planned_outstanding_amount, invoice.currency, i18n.language)}<span className="secondary">{t('invoiceArchive.estimatedBalance')}</span></>
             : invoiceMoney(invoice.finance?.outstanding_amount, invoice.currency, i18n.language)}</td>
           <td><button className="row-action" aria-haspopup="dialog" data-testid={`invoice-payment-action-${invoice.id}`} onClick={() => setQuick({id: invoice.id, mode: 'payment'})}><InvoicePaymentBadge invoice={invoice} /></button><B2BBalance compact value={documents.overview?.payments?.[invoice.id]} /></td>{applied.direction === 'purchase' && <td><button className="row-action receiving-action" aria-haspopup="dialog" data-testid={`invoice-receiving-action-${invoice.id}`} onClick={() => setQuick({id: invoice.id, mode: 'receiving'})}><span className="badge">{t(`invoiceArchive.receivingStatus.${invoice.processing_status === 'processed_without_stock' ? 'processed_without_stock' : invoice.receiving_status}`, { defaultValue: invoice.receiving_status })}</span></button></td>}
-          <td>{invoice.direction === 'purchase' && <span className={`badge ${!invoice.original_filename ? 'header-only' : ''}`}>{t(`invoiceArchive.completeness.${!invoice.original_filename ? 'headerOnly' : invoice.is_parsed && invoice.items_count > 0 ? 'withLines' : 'originalOnly'}`)}</span>}
-          <button className="quiet file-download" disabled={working || !invoice.original_filename} data-testid={`invoice-download-${invoice.id}`} aria-label={t('invoiceArchive.downloadInvoice', { number: invoiceTitle(invoice) })} onClick={() => download(invoice.id)}><Download size={15} /></button></td>
+          <td>{invoice.direction === 'purchase' && <span className={`badge ${invoiceEvidence(invoice) === 'headerOnly' ? 'header-only' : ''}`}>{t(`invoiceArchive.completeness.${invoiceEvidence(invoice)}`)}</span>}
+          <button className="quiet file-download" disabled={working || (!invoice.original_filename && !invoice.invoice_pdf)} data-testid={`invoice-download-${invoice.id}`} aria-label={t('invoiceArchive.downloadInvoice', { number: invoiceTitle(invoice) })} onClick={() => download(invoice)}><Download size={15} /></button></td>
         </tr>)}
       </tbody></table></div>
       <footer><span className="muted small">{t('invoiceArchive.pagination', { page, pages: Math.max(1, data?.total_pages || 1) })}</span><div className="actions"><button data-testid="invoice-prev" aria-label={t('invoiceArchive.previousPage')} disabled={loading || working || page <= 1} onClick={() => apply(applied, page - 1)}><ChevronLeft size={17} /></button><button data-testid="invoice-next" aria-label={t('invoiceArchive.nextPage')} disabled={loading || working || page >= (data?.total_pages || 1)} onClick={() => apply(applied, page + 1)}><ChevronRight size={17} /></button></div></footer>

@@ -439,7 +439,7 @@
     "pair": "Spolu / bez väzby",
     "invoicePair": "Bez / s položkami",
     "parsed": "Spracované faktúry",
-    "breakdown": "Faktúry {{year}} spolu {{total}} · Iba údaje {{headers}} · Originál bez položiek {{original}} · S položkami {{parsed}} · Dobropisy zvlášť {{credits}}",
+    "breakdown": "Faktúry {{year}} spolu {{total}} · Iba údaje {{headers}} · PDF bez položiek {{original}} · PDF s položkami {{parsed}} · Položky bez PDF {{linesOnly}} · Dobropisy zvlášť {{credits}}",
     "unknown": "Chýba podklad",
     "links": "Väzby {{n}}",
     "linked": "S kartou",
@@ -603,6 +603,14 @@
     "receiptFailed": "Príjem sa nepodarilo otvoriť. Skontrolujte podklad a existujúce príjemky."
   },
   "invoiceProgress": {
+    "fillPreview": "Skontrolovať doplnenie z B2B",
+    "fillHelp": "Doplnia sa len uvedené prázdne polia. Označené CSV faktúry sa obnovia na pôvodnom zázname. Úhrady, príjemky a zásoby sa nezmenia.",
+    "restore": "Obnoviť",
+    "fillApply": "Doplniť {{count}} faktúr, z toho obnoviť {{restore}}",
+    "fillSaved": "Počet doplnených faktúr je {{count}}.",
+    "nothing": "Nie sú ďalšie jednoznačné údaje na doplnenie.",
+    "fillSkipped": "Na kontrolu bez zápisu",
+    "fillError": "Obnovte prehľad a skontrolujte údaje pred ďalším pokusom.",
     "b2bDetail": "Overiť EAN z položiek B2B",
     "b2bHelp": "Použite TSV bez hlavičky. Stĺpce v poradí číslo faktúry, EAN, kód dodávateľa, názov, značka, počet kusov a suma riadka v EUR po zľave. Zahrňte len tovar z detailov faktúr Total Outdoor.",
     "b2bFile": "Položky B2B (TSV)",
@@ -6936,6 +6944,7 @@
   },
   "invoiceArchive": {
     "detailGross": "Celkom s DPH",
+    "conflictingTotals": "PDF uvádza súčet {{recap}} €, zaokrúhlenie {{rounding}} € a konečnú sumu {{final}} €. Pred úhradou overte rozdiel.",
     "estimatedBalance": "V pláne (odhad)",
     "estimatedBalanceHelp": "V pláne je suma po odpočítaní evidovaných úhrad. Pred platbou overte skutočný zostatok.",
     "noOriginal": "K dokladu zatiaľ chýba originál aj rozpis položiek.",
@@ -6991,6 +7000,7 @@
       "created": "Počet pridaných dokladov:",
       "headerOnly": "Iba základné údaje",
       "withLines": "Originál s položkami",
+      "linesOnly": "Spracované položky, bez originálu",
       "originalOnly": "Originál bez spracovaných položiek",
       "offset": "Započítať dobropis",
       "noCredit": "Bežná úhrada",
@@ -7106,7 +7116,7 @@
     "downloadFailed": "Súbory sa nepodarilo stiahnuť. Skontrolujte výber a dostupnosť originálov.",
     "selectedCount": "Vybrané: {{count}}",
     "accountantExport": "Stiahnuť pre účtovníka",
-    "exportHelp": "Vyberte doklady na tejto strane. ZIP obsahuje originálne súbory a zoznam dokladov v CSV.",
+    "exportHelp": "Vyberte doklady na tejto strane. ZIP obsahuje uložené súbory a zoznam dokladov v CSV.",
     "selectPage": "Vybrať všetky doklady na strane",
     "selectInvoice": "Vybrať doklad {{number}}",
     "downloadInvoice": "Stiahnuť doklad {{number}}",
@@ -7142,6 +7152,7 @@
     "detailTitle": "Detail faktúry",
     "notFound": "Faktúra nebola nájdená.",
     "downloadOriginal": "Stiahnuť originál",
+    "downloadSource": "Stiahnuť podklad",
     "invoiceInfo": "Údaje dokladu",
     "sourceAmount": "Suma zo zdroja",
     "netAmount": "Bez DPH",
@@ -8243,7 +8254,7 @@
     "similar": "Našli sme podobný doklad podľa vystaviteľa, dátumu a sumy.",
     "document": "Doklad",
     "gross": "Suma s DPH",
-    "original": "Originál",
+    "original": "Súbor",
     "existing": "V Hube",
     "incoming": "Nový súbor",
     "download": "Stiahnuť",
@@ -8274,7 +8285,7 @@
       "packing": "Baliaci list",
       "attachment": "Iná príloha",
       "pdf": "Originál PDF",
-      "isdoc": "Originál ISDOC"
+      "isdoc": "ISDOC"
     }
   },
   "invoiceUpload": {

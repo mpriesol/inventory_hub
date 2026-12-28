@@ -27,7 +27,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from inventory_hub.database import get_session
 from inventory_hub.services.invoice_issuers import related_purchase_invoices
-from inventory_hub.services import invoice_completeness, invoice_products, invoice_progress, total_outdoor_evidence
+from inventory_hub.services import invoice_completeness, invoice_evidence, invoice_products, invoice_progress, total_outdoor_evidence
+from inventory_hub.services import invoice_statement_fill
 from inventory_hub.services import invoice_batch_payments as batch_payments
 from inventory_hub.services import invoice_finance as finance
 from inventory_hub.services import invoice_processing as processing
@@ -156,6 +157,22 @@ async def compare_progress_list(payload: invoice_progress.Statement, db: AsyncSe
 async def save_progress_list(payload: invoice_progress.Statement, request: Request,
                              db: AsyncSession = Depends(get_session)):
     return await _progress_write(invoice_progress.save_list, payload, request, db)
+
+
+@router.post("/progress/fill/{mode}", dependencies=[Depends(admin_access)])
+async def fill_invoice_headers(mode: Literal["preview", "apply"], payload: invoice_statement_fill.FillRequest,
+                               request: Request, db: AsyncSession = Depends(get_session)):
+    from inventory_hub.services.invoice_archive import InvoiceArchiveError
+    if (mode == "apply") != payload.confirmed:
+        raise HTTPException(422, detail={"code": "invoice_invalid_request", "known_unapplied": True})
+    try:
+        result = await invoice_statement_fill.fill(db, payload, _actor(request))
+        if payload.confirmed:
+            await db.commit()
+        return result
+    except (InvoiceArchiveError, processing.InvoiceProcessingError) as error:
+        await db.rollback()
+        raise HTTPException(error.status, detail={"code": error.code, "known_unapplied": True}) from None
 
 
 @router.post("/progress/total-outdoor/{mode}", dependencies=[Depends(admin_access)])
@@ -575,9 +592,11 @@ async def list_invoices(
     result = await db.execute(data_sql, params)
     rows = result.fetchall()
     
+    evidence = await invoice_evidence.project(db, [row._mapping for row in rows if row.direction == 'purchase'])
     items = []
     for row in rows:
         items.append({
+            **evidence.get(row.id, {}),
             "id": row.id,
             "supplier_id": row.supplier_id,
             "supplier_code": row.supplier_code,
@@ -726,6 +745,7 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
             **card_links.get(line.id, {}),
         })
     
+    evidence = await invoice_evidence.project(db, [row._mapping]) if row.direction == 'purchase' else {}
     financial = await finance.detail(db, row._mapping)
     originals = (await db.execute(text("""SELECT id,filename,file_type,sha256,size_bytes,parsed_document,
         parsed_document->'comparison' AS comparison,file_path=:primary AS is_primary
@@ -743,6 +763,7 @@ async def get_invoice_detail(invoice_id: int, db: AsyncSession = Depends(get_ses
         "source_kind": row.source_kind,
         "is_service_invoice": row.is_service_invoice,
         "files": [{key: item[key] for key in ('id','filename','file_type')} for item in originals if not item['is_primary']],
+        **evidence.get(row.id, {}),
         "original_files": [dict(item) for item in originals],
         "document_facts": row.document_facts,
         "related_invoices": related,

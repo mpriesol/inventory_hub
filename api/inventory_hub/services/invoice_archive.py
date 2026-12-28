@@ -212,7 +212,7 @@ async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=
         if (row['archived_at'] or not any(f['role'] == 'original' for f in files)
                 or row['invoice_number'].casefold() != (header.invoice_number or '').casefold()
                 or row['document_type'] != header.document_type
-                or row['invoice_date'] != header.invoice_date
+                or (row['invoice_date'] is not None and row['invoice_date'] != header.invoice_date)
                 or (row['currency'] is not None and row['currency'] != header.currency)
                 or (row['total_with_vat'] is not None and row['total_with_vat'] != original_gross)
                 or (header.due_date and row['due_date'] and row['due_date'] != header.due_date)):

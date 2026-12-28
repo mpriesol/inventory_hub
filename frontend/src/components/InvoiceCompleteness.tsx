@@ -17,7 +17,7 @@ export function InvoiceCompleteness({ from, to, suppliers, initialSupplier, onSa
   const [pasted, setPasted] = useState('');
   const [created, setCreated] = useState<number | null>(null);
   const [manual, setManual] = useState<InvoiceChecklistRow>({
-    row: 1, issuer: '', number: '', invoice_date: todayDate(), due_date: '', document_type: 'invoice',
+    row: 1, issuer: '', number: '', invoice_date: '', due_date: '', document_type: 'invoice',
     amount: '', currency: null, paid: null, issue: null
   });
   const [file, setFile] = useState<File | null>(null);
@@ -70,10 +70,10 @@ export function InvoiceCompleteness({ from, to, suppliers, initialSupplier, onSa
     if (busy || !supplier) return;
     setBusy(true); setError(''); setCreated(null);
     try {
-      const submitted = manualEntry ? [{...manual, issuer:supplier, due_date:manual.due_date || null, currency:manual.currency || null,
+      const submitted = manualEntry ? [{...manual, issuer:supplier, invoice_date:manual.invoice_date || null, due_date:manual.due_date || null, currency:manual.currency || null,
         amount:manual.amount?.replace(',', '.') || null,
         paid:manual.paid?.replace(',', '.') || null}] : rows;
-      const start = manualEntry ? manual.invoice_date! : dateFrom;
+      const start = manualEntry && manual.invoice_date ? manual.invoice_date : dateFrom;
       const result = await registerChecklist(start, manualEntry ? start : dateTo, submitted, supplier);
       setReport(result); setCreated(result.created.length); onSaved();
     } catch (reason) { setError(invoiceError(reason, label('failed'))); }
@@ -102,7 +102,7 @@ export function InvoiceCompleteness({ from, to, suppliers, initialSupplier, onSa
     }}><option value="">{t('invoiceArchive.allSuppliers')}</option>{suppliers.map(s => <option key={s.code} value={s.code}>{s.name}</option>)}</select></label>
     <details><summary>{label('manual')}</summary><form onSubmit={event => {event.preventDefault(); void save(true);}}>
       <div className="fields">{(['number','invoice_date','due_date','amount','currency','paid'] as const).map(field =>
-        <label key={field}>{label(field)}<input type={field.endsWith('date') ? 'date' : 'text'} required={field === 'number' || field === 'invoice_date' || (field === 'currency' && !!manual.amount)}
+        <label key={field}>{label(field)}<input type={field.endsWith('date') ? 'date' : 'text'} required={field === 'number' || (field === 'currency' && !!manual.amount)}
           maxLength={field === 'currency' ? 3 : undefined} value={manual[field] || ''} onChange={e =>
             setManual({...manual, [field]:field === 'currency' ? e.target.value.toUpperCase() : e.target.value})}/></label>)}
       <label>{label('type')}<select value={manual.document_type} onChange={e => setManual({...manual, document_type:e.target.value as 'invoice' | 'credit_note'})}>

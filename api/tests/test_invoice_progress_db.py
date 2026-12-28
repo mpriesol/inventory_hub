@@ -60,9 +60,60 @@ class InvoiceProgressTests(InvoiceDatabaseCase):
         self.assertTrue(docs[-1]['possible_copy'])
         self.assertIsNone(docs[-1]['date'])
         self.assertEqual(docs[0]['state'], 'available')
+        self.assertEqual(docs[0]['evidence_state'], 'originalOnly')
         path = await self.scalar("SELECT file_path FROM uploaded_invoices WHERE invoice_number='001'")
         Path(path).unlink()
         self.assertEqual((await self.report())['goods:archive-fixture']['documents'][0]['state'], 'unavailable')
+        await self.assert_no_inventory_effects()
+
+    async def test_csv_restoration_fills_only_missing_facts_and_checks_revision(self):
+        from inventory_hub.services.invoice_statement_fill import FillRequest, fill
+        from inventory_hub.services.invoice_related import add
+        statement = self.statement(['CSV1', 'CONFLICT'], source='b2b')
+        for entry in statement.checklist.rows:
+            entry.amount, entry.currency = '15.40', 'EUR'
+        async with self.sessions.begin() as db:
+            saved = await archive.ingest_invoice(db, direction='purchase', supplier_id=self.supplier_id,
+                source_kind='supplier', source_key='CSV1', metadata=dict(invoice_number='CSV1'),
+                lines=[dict(line_number=1, product_name='Fixture', quantity='1')],
+                files=[dict(filename='CSV1.csv', content=b'fixture csv')])
+            await archive.ingest_invoice(db, direction='purchase', supplier_id=self.supplier_id,
+                source_kind='upload', source_key='CONFLICT', metadata=dict(invoice_number='CONFLICT', currency='USD'))
+            await db.execute(text("UPDATE uploaded_invoices SET archived_at=now() WHERE invoice_number='CSV1'"))
+            rev = await progress.save_list(db, self.configs, statement, 'fixture')
+        request = FillRequest(year=2024, supplier_code='archive-fixture', revision=rev['revision'])
+        async with self.sessions.begin() as db:
+            plan = await fill(db, request, 'fixture')
+            self.assertEqual(plan['skipped'], ['CONFLICT'])
+            self.assertEqual([(i['id'], i['restore']) for i in plan['items']], [(saved['id'], True)])
+            confirm = request.model_copy(update=dict(confirmed=True, preview_hash=plan['preview_hash']))
+            await fill(db, confirm, 'fixture')
+            with self.assertRaises(archive.InvoiceArchiveError):
+                await fill(db, confirm, 'fixture')
+            self.assertFalse((await fill(db, request, 'fixture'))['items'])
+        async def state():
+            docs = (await self.report())[statement.subject]['documents']
+            return next(d for d in docs if d['id'] == saved['id'])
+        self.assertEqual((await state())['evidence_state'], 'linesOnly')
+        self.assertFalse((await state())['archived'])
+        for kind, expected in [('delivery', 'linesOnly'), ('pdf', 'withLines')]:
+            async with self.sessions.begin() as db:
+                await add(db, filename=kind+'.pdf', content=b'%PDF-'+kind.encode(), kind=kind,
+                          code=None, invoice_id=saved['id'], reference=None, actor='fixture')
+            self.assertEqual((await state())['evidence_state'], expected)
+        await self.assert_no_inventory_effects()
+
+    async def test_partial_header_does_not_invent_issue_date(self):
+        check = self.statement(['PART']).checklist
+        entry = check.rows[0]
+        entry.due_date, entry.invoice_date = entry.invoice_date, None
+        async with self.sessions.begin() as db:
+            result = await register_missing(db, check, 'fixture')
+            self.assertEqual(len(result['created']), 1)
+            self.assertFalse((await register_missing(db, check, 'fixture'))['created'])
+        doc, = (await self.report())['goods:archive-fixture']['documents']
+        self.assertIsNone(doc['date'])
+        self.assertEqual(doc['evidence_state'], 'headerOnly')
         await self.assert_no_inventory_effects()
 
     async def test_readiness_distinguishes_unverified_incomplete_and_confirmed(self):

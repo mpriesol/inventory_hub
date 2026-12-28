@@ -35,6 +35,7 @@ class ActiventLine(InvoiceLine):
 @dataclass(frozen=True)
 class ActiventInvoice(Invoice):
     document_type: str = 'invoice'
+    source_facts: dict | None = None
 
     @property
     def receiving_lines(self):
@@ -86,8 +87,74 @@ def read_table(page, credit, start, previous_header):
     return lines, header
 
 
+_SHOP_HEADER = 'Kód Quantity Název produktu Cena/J bez DPH DPH% Celkem'
+_PRICE = r'-?\d+(?:\.\d{1,4})?'
+_SHOP_LINE = re.compile(rf'(\d{{6}}|dopr\.) (\d+) (.+?) ({_PRICE}) ({_PRICE}) 0 \(0%\) ({_PRICE})')
+
+
+def _shop_invoice(page):
+    # This Czech print uses a decimal point in the table and commas in the recap.
+    rows = [' '.join(row.split()) for row in page.splitlines() if row.strip()]
+    if (rows[0] != 'Faktura' or not re.fullmatch(r'\d{9}', rows[1])
+            or 'Dodavatel: Activent 365 s.r.o.' not in rows or not re.search(r'\bCZ03659496\b', page)
+            or re.findall(r'Variabilní symbol:\s*(\d+)\b', page) != [rows[1]]
+            or rows.count(_SHOP_HEADER) != 1):
+        raise InvoiceParseError(ERROR)
+    lines, title = [], ''
+    start = rows.index(_SHOP_HEADER) + 1
+    for pos in range(start, len(rows)):
+        row = rows[pos]
+        if row.startswith('Celkem '):
+            break
+        if re.fullmatch(rf'Původní cena bez DPH: {_PRICE}', row) and lines and not title:
+            continue
+        match = _SHOP_LINE.fullmatch(row)
+        if not match:
+            if title or re.match(r'\d+ |dopr\.', row) or '%' in row:
+                raise InvoiceParseError(ERROR)
+            title = row
+            continue
+        sku, qty, text, unit, net, gross = match.groups()
+        units, price, total = Decimal(qty), Decimal(unit), Decimal(net)
+        kind = 'goods' if sku != 'dopr.' else 'discount' if total < 0 else 'freight'
+        if (units <= 0 or price * units != total or total != Decimal(gross)
+                or kind == 'goods' and price < 0 or bool(title) != text.startswith('Varianta:')
+                or kind == 'discount' and not text.startswith('Sleva za platbu předem ')):
+            raise InvoiceParseError(ERROR)
+        lines.append(ActiventLine(len(lines) + 1, sku, title or text, units, price, Decimal(0),
+                                  total, total, line_type=kind))
+        title = ''
+    else:
+        raise InvoiceParseError(ERROR)
+    recap = '\n'.join(rows[pos:])
+    total = sum(line.net for line in lines)
+    if not any(line.line_type == 'goods' for line in lines) or title or total < 0:
+        raise InvoiceParseError(ERROR)
+    def values(pattern):
+        return [amount(v) for v in re.findall(pattern, recap, re.M)]
+    gross = values(rf'^Celkem s DPH: ({AMOUNT}) €$')
+    rounding = values(rf'^Zaokrouhlení: ({AMOUNT}) €$')
+    if (values(rf'^Celkem ({AMOUNT}) 0,00 {AMOUNT}$') != [total]
+            or values(rf'^Celkem {AMOUNT} 0,00 ({AMOUNT})$') != [total]
+            or values(rf'Celkem bez DPH: ({AMOUNT}) €$') != [total]
+            or values(rf'^0% ({AMOUNT}) € 0,00 € {AMOUNT} €$') != [total]
+            or values(rf'^0% {AMOUNT} € 0,00 € ({AMOUNT}) €$') != [total]
+            or values(rf'^DPH: ({AMOUNT}) €$') != [0] or len(gross) != 2 or gross[0] != total
+            or len(rounding) != 1 or abs(rounding[0]) > Decimal('0.50')):
+        raise InvoiceParseError(ERROR)
+    conflict = total + rounding[0] != gross[1]
+    if conflict and (rounding[0] or gross[1] != total.to_integral_value()):
+        raise InvoiceParseError(ERROR)
+    facts = dict(activent_totals=dict(recap=str(total), rounding=str(rounding[0]),
+                                      final=str(gross[1]), conflict=conflict))
+    return ActiventInvoice(rows[1], read_date('Datum vystavení', page), read_date('Datum splatnosti', page),
+                           total, Decimal(0), None if conflict else gross[1], tuple(lines), source_facts=facts)
+
+
 def parse_pages(pages):
     first = pages[0]
+    if len(pages) == 1 and _SHOP_HEADER in ' '.join(first.split()):
+        return _shop_invoice(first)
     identity = re.search(r'^\s*(Invoice|Faktura|Credit Memo) +(\d{9})\s*$', first, re.M)
     if (not identity or not re.search(r'^(?:Supplier:\s+Customer:|Dodavatel:\s+Odběratel:)\s*\nActivent 365 s\.r\.o\.', first, re.M)
             or not re.search(r'\bCZ03659496\b', first)

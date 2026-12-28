@@ -7,6 +7,7 @@ import { addProgressNames, invoiceProgress, InvoiceSupplierOption, ProgressDocum
 import { invoiceDate } from '../pages/invoiceArchiveUi';
 import { todayDate } from '../utils/format';
 import { InvoiceCompleteness } from './InvoiceCompleteness';
+import { InvoiceStatementFill } from './InvoiceStatementFill';
 import { InvoiceOutdoorEvidence } from './InvoiceOutdoorEvidence';
 import './invoiceProgress.css';
 
@@ -23,12 +24,19 @@ const summarize = (item: SupplierProgress) => {
 };
 type Summary = ReturnType<typeof summarize>;
 
+function Breakdown({docs}: {docs: ProgressDocument[]}) {
+  const {t} = useTranslation();
+  return <div className="actions">{['withLines', 'originalOnly', 'linesOnly', 'headerOnly'].map(state =>
+    <span key={state} className="small">{t('invoiceArchive.completeness.' + state)} <strong>{docs.filter(d => d.evidence_state === state).length}</strong></span>)}</div>;
+}
+
 function DocumentLinks({ docs, title }: { docs: ProgressDocument[]; title: string }) {
   const { t } = useTranslation();
   if (!docs.length) return null;
   return <div className="progress-docs"><strong>{title} ({docs.length})</strong>
     <div>{docs.map(doc => <Link key={doc.id} to={'/invoices/' + doc.id}>
       {doc.number || '#' + doc.id}
+      {doc.evidence_state && ' · ' + t('invoiceArchive.completeness.' + doc.evidence_state)}
       {doc.credit && ' · ' + t('invoiceArchive.documentType.credit_note')}
       {!doc.date && doc.archived && ' · ' + t('invoiceProgress.archived')}
       {doc.state === 'unavailable' && ' · ' + t('invoiceProgress.unavailable')}
@@ -57,6 +65,8 @@ function Detail({ row, year, onSaved }: {row: Summary; year: number; onSaved: ()
     {!!check?.missing.length && <div><strong>{t('invoiceProgress.missing')} </strong>{check.missing.join(', ')}</div>}
     {!!check?.review.length && <div><strong>{t('invoiceProgress.review')} </strong>{check.review.map(x =>
       x.number + ' (' + t('invoiceArchive.completeness.issues.' + x.reason, {defaultValue: x.reason}) + ')').join(', ')}</div>}
+    <Breakdown docs={active} />
+    <DocumentLinks docs={active.filter(d => d.evidence_state === 'originalOnly')} title={t('invoiceArchive.completeness.originalOnly')} />
     <DocumentLinks docs={gaps} title={t('invoiceProgress.gaps')} />
     <DocumentLinks docs={extra} title={t('invoiceProgress.extra')} />
     <DocumentLinks docs={archived} title={t('invoiceProgress.archiveYear')} />
@@ -71,6 +81,9 @@ function Detail({ row, year, onSaved }: {row: Summary; year: number; onSaved: ()
       <InvoiceCompleteness progress={item} from={year + '-01-01'} to={dateTo} suppliers={[]}
         initialSupplier={item.code || ''} onSaved={onSaved} />
     </details>
+    {check?.source === 'b2b' && item.code && item.code !== 'vavrys' && !item.service && (!hubUser() || hubUser()?.role === 'admin')
+      && <InvoiceStatementFill key={item.code + '/' + year + '/' + check.revision} year={year} code={item.code}
+        revision={check.revision} onSaved={onSaved} />}
     {item.code === 'total-outdoor' && !item.service && (!hubUser() || hubUser()?.role === 'admin')
       && <InvoiceOutdoorEvidence year={year} key={year}/>}
   </div>;
@@ -166,6 +179,7 @@ export function InvoiceProgress({year, changeYear, refresh, ...legacy}: {
       <p className="small muted">{t('invoiceProgress.summary', {shown: visible.length, total: rows.length,
         documents: visible.reduce((n,r) => n + r.active.length,0), files: visible.reduce((n,r) => n + r.gaps.length,0),
         checked: visible.filter(r => r.item.check).length})}</p>
+      <Breakdown docs={visible.flatMap(r => r.active)} />
       <div className="table-scroll progress-table">
         <table><thead><tr>{['supplier','card','documents','gaps','archiveYear','undated','missing','lastCheck'].map((col,i) =>
           <th key={col} scope="col" className={i >= 2 && i <= 5 ? 'amount' : ''}>{t('invoiceProgress.' + col)}</th>)}</tr></thead>
