@@ -22,7 +22,7 @@ def read_invoice(content):
     return root
 
 
-def extract_pdf(content, supplier):
+def extract_pdf(content, supplier, *, optional=False):
     if not content.startswith(b"%PDF-") or len(content) > 20 * 1024 * 1024:
         raise InvoiceParseError(f"Očakáva sa pôvodné PDF {supplier} s vloženým ISDOC do 20 MB.")
     try:
@@ -31,6 +31,8 @@ def extract_pdf(content, supplier):
             raise ValueError("Unsupported PDF")
         attachments = [data for name, values in reader.attachments.items()
                        if name.lower().endswith(".isdoc") for data in values]
+        if optional and not attachments:
+            return None
         if len(attachments) != 1 or len(attachments[0]) > MAX_ISDOC:
             raise ValueError("One ISDOC required")
     except Exception:

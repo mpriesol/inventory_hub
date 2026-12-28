@@ -67,6 +67,7 @@ The modal accepts several files and submits them in order through the same uploa
 
 | Supplier | Implemented invoice input |
 | --- | --- |
+| Adventure Menu | ABRA Flexi B2B EU text PDF (EUR, zero VAT, no advance or EUR rounding). Upload or reprocess an existing PDF. Validate page sequence, supplier, dates, pieces, printed unit prices, line totals, recap and amount due. Preserve supplier codes, carton counts and lot numbers separately. Optional embedded ISDOC must agree on identity and EUR figures before adding verified EANs. Local CZK unit prices never replace printed EUR prices. Freight, payment fees and free display stands remain outside receiving and product preparation. |
 | ARIGA | Validated text PDF via the existing supplier parser. |
 | Sloger | [Text PDF with VAT recap](#sloger-husky-sk-and-cyklo-žitný) and verified product codes. |
 | Husky SK | Helios text PDF with line discounts and EAN. |
