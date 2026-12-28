@@ -87,6 +87,16 @@ Pre každý Upgates obchod zobrazuje aj prvých 100 nájdených kariet bez
 potvrdenej natívnej väzby spolu s ID, SKU a cieľovými kódmi. Pred pripojením
 treba overiť aktuálny stav cez [prepojenie kariet](product-links.md).
 
+### Kontrola po práci s dodávateľom
+
+Po každej práci s dodávateľom skontrolujte a aktualizujte jeho **Pripravenosť** aj bez osobitnej požiadavky. Pri dávke stačí jedna kontrola za každého dotknutého dodávateľa a rok po dokončení práce, aj keď sa podarila len časť. Pri zadaní iba na čítanie oznámte nezrovnalosti bez zápisu.
+
+1. Po importe alebo nasadení otvorte prehľad pre príslušný rok. Na otvorenej stránke použite **Obnoviť**. Počkajte na dokončenie výpočtu a overte čas **Stav k**. Pri chybe označte výsledok ako neaktuálny.
+2. Porovnajte nastavenie B2B, produktový feed a zdroj dostupnosti so skutočne načítanými údajmi. Overte podporu parsera, počty faktúr s položkami aj bez nich, dobropisy a pokrytie podľa ročného zoznamu vrátane dátumu kontroly. Z nahratých dokladov samotných nemožno potvrdiť úplnosť roka.
+3. Porovnajte stĺpce **Karty** a **Prepojené** aj chýbajúce väzby v jednotlivých zdrojoch. Zhodu s e-shopom odlíšte od priamej väzby na ponuku dodávateľa.
+4. Ak sa na kontrolu B2B treba prihlásiť, hneď otvorte bezpečnú výzvu na prihlásenie. Po prihlásení preverte aj detaily objednávok. Prihlásenie v prehliadači nemení nastavenie prístupu v Hube. Výsledok kontroly **Faktúry z B2B** uložte cez **Upraviť sťahovanie z B2B** len pre overených dodávateľov. Ak prístup zostane nedostupný a spôsob sťahovania nepoznáte, vyberte **Treba prihlásenie**. Bez nového dôkazu zachovajte potvrdený spôsob sťahovania aj dátum.
+5. Zistené chyby opravte v zdrojových údajoch v rozsahu oprávnenia. Po zápise znova overte riadok a dátum. V odovzdaní uveďte výsledok kontroly a čo zostalo neoverené. Kontrola sama nepovoľuje zakladanie väzieb ani zmeny skladu či e-shopov.
+
 ### Overenie väzieb a nových kariet
 
 Pre všetky dostupné feedy a katalógy B2B sa v rámci položiek bez väzby
