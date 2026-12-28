@@ -751,12 +751,19 @@ global.fetch = async (path, init = {}) => {
   await click('invoice-reparse-pdf');
   assert(document.body.textContent.includes(i18n.t('invoiceArchive.reparseReady')));
   assert(!element('invoice-reparse-pdf'));
-  for (const [id, code] of [[96, 'total-outdoor'], [92, 'husky'], [93, 'cyklo-zitny'], [94, 'sloger'], [91, 'sk-profi-bike'], [89, 'gramino']]) {
+  for (const [id, code] of [[96, 'total-outdoor'], [92, 'husky'], [93, 'cyklo-zitny'], [94, 'sloger'], [91, 'sk-profi-bike'], [89, 'gramino'], [88, 'adventure-menu']]) {
     invoices.set(id, makeInvoice(id, { supplier_code: code, source_kind: 'upload', is_parsed: false, receiving_status: 'not_started',
       receiving_session_id: null, receiving_invoice_number: null, lines: [] }));
     await render('/invoices/' + id);
     assert(required('invoice-reparse-pdf'));
   }
+  invoices.set(87, makeInvoice(87, { supplier_code: 'adventure-menu', is_parsed: true, receiving_session_id: null,
+    lines: [{ id: 1, line_number: 1, supplier_sku: '999/CZ', product_name: 'Sample', ean: null,
+      source_facts: { isdoc_catalogue_id: '4000000000006' } }] }));
+  await render('/invoices/87');
+  const catalogueCell = [...document.querySelectorAll('td')].find(cell => cell.textContent.includes('ISDOC 4000000000006'));
+  assert(catalogueCell?.textContent.includes('999/CZ'));
+  assert.equal(catalogueCell.previousElementSibling.textContent, '—');
   invoices.set(95, makeInvoice(95, { supplier_code: 'vertone', file_type: 'pdf', is_parsed: true, receiving_session_id: null,
     receiving_invoice_number: null, lines: [{ id: 1, line_number: 1, product_name: 'Test' }] }));
   await render('/invoices/95');

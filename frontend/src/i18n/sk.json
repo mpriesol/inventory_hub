@@ -7211,6 +7211,8 @@
     "atomerUncertain": "Uloženie sa nepodarilo potvrdiť. Pred ďalším pokusom obnovte detail faktúry a skontrolujte väzby.",
     "reparseVerifyCodes": "Položky sú uložené. Kód alebo EAN nesúhlasí s kartou či katalógom. Pred príjmom skontrolujte označené riadky. Súbor na príjem sa nevytvoril.",
     "reparseNoCodes": "Položky sú uložené. Doklad Vertone neobsahuje kódy ani EAN. Pred príjmom treba overiť varianty.",
+    "isdocCatalogueId": "ISDOC {{code}}",
+    "isdocCatalogueHelp": "Katalógový kód dodávateľa sa môže líšiť od EAN predajného kusu. Hub ho nepoužíva na párovanie.",
     "reparseReady": "Položky z originálu sú uložené a pripravené na príjem.",
     "reparsePartial": "Faktúra je spracovaná, príprava na príjem sa nedokončila. Overte dokument a stav spracovania.",
     "reparseFailed": "Uložené PDF sa nepodarilo spracovať. Obnovte detail a skontrolujte stav faktúry.",

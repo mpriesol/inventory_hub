@@ -6,7 +6,7 @@ from unittest.mock import patch
 from sqlalchemy import text
 
 from invoice_db_fixture import DATABASE_REQUIRED, TEST_URL, InvoiceDatabaseCase
-from inventory_hub.adapters import cyklo_zitny_invoice, gramino_invoice, husky_invoice, invoice_pdf, sloger_invoice
+from inventory_hub.adapters import adventure_menu_invoice, cyklo_zitny_invoice, gramino_invoice, husky_invoice, invoice_pdf, sloger_invoice
 from inventory_hub.services import invoice_upload
 
 SLOGER = """DODÁVATEĽ: Faktúra 1900000001
@@ -97,6 +97,97 @@ Razítko a podpis
 Vytištěno systémem ABRA Flexi. Stránka 2"""
 
 
+ADVENTURE = """Faktura B2B EU FE990001
+Adventure Menu s.r.o.
+DIČ: CZ01632523
+Vystaveno: 05.01.2026
+Datum splatnosti: 19.01.2026
+Označení dodávky Množství MJ Cena za MJ Sazba DPH Základ [€] DPH [€] Celkem [€]
+Označení Počet balení Balení Expirace Šarže
+Jedlo - 10ks (BOX)
+10,00 ks/pcs 1,23 0,00 12,30 0,00 12,30
+999/CZ 1,00 CT 00042
+Vytiskl: API
+Vytištěno systémem ABRA Flexi. Stránka 1"""
+ADVENTURE_END = """Faktura B2B EU FE990001
+Označení dodávky Množství MJ Cena za MJ Sazba DPH Základ [€] DPH [€] Celkem [€]
+Označení Počet balení Balení
+Dřevěný stojan CZ 1,00 ks/pcs 0,00 0,00 0,00 0,00 0,00
+M016
+GLS - Balíky 1,00 0,00 0,00 0,00 0,00 0,00
+DOPRAVA
+Faktura 1,00 0,00 0,00 0,00 0,00 0,00
+PLATBA
+Tyčinka 40g 40,00 KS 1,00 0,00 40,00 0,00 40,00
+1234 1,00 box 12345
+Zaokrouhleno 0,00 0,00 0,00 0,00
+Celkem: 52,30 0,00 52,30
+Kurz 25,0000 CZK za 1 € Celkem k úhradě 52,30
+Zálohy 0,00
+Registrace: Zbývá uhradit [€] 52,30
+Vytištěno systémem ABRA Flexi. Stránka 2"""
+
+
+class AdventureMenuTests(unittest.TestCase):
+    def test_pieces_not_packages_and_services_in_middle(self):
+        parse = adventure_menu_invoice.parse_pages
+        invoice = parse([ADVENTURE, ADVENTURE_END])
+        self.assertEqual(invoice.gross, Decimal('52.30'))
+        self.assertEqual([r.line_type for r in invoice.lines], ['goods', 'sample', 'freight', 'fee', 'goods'])
+        self.assertEqual([(r.sku, r.qty, r.ean) for r in invoice.receiving_lines],
+                         [('999/CZ', 10, ''), ('1234', 40, '')])
+        self.assertEqual(invoice.lines[0].source_facts['lot'], '00042')
+        for old, new in [('CZ01632523', 'CZ00000000'), ('Stránka 2', 'Stránka 3'), ('FE990001', 'FE990002'),
+                         ('10,00 ks', '1,00 ks'), ('PLATBA', '9999'), ('Zálohy 0,00', 'Zálohy 1,00'),
+                         ('úhradě 52,30', 'úhradě 52,31'), ('[€] 52,30', '[€] 52,31'),
+                         ('Celkem: 52,30', 'Celkem: 52,29'), ('Zaokrouhleno 0,00', 'Zaokrouhleno 0,01')]:
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                parse([ADVENTURE, ADVENTURE_END.replace(old, new)] if old in ADVENTURE_END
+                      else [ADVENTURE.replace(old, new), ADVENTURE_END])
+
+    def test_optional_isdoc_must_match_print_and_catalogue_id_is_not_a_piece_ean(self):
+        adapter = adventure_menu_invoice
+        page = ADVENTURE.split('Vytiskl:')[0] + ADVENTURE_END[ADVENTURE_END.index('Zaokrouhleno'):]
+        page = page.replace('52,30', '12,30').replace('Stránka 2', 'Stránka 1')
+        xml = """<Invoice xmlns="http://isdoc.cz/namespace/2013">
+<DocumentType>1</DocumentType><ID>FE990001</ID><IssueDate>2026-01-05</IssueDate>
+<AccountingSupplierParty><Party><PartyIdentification><ID>01632523</ID></PartyIdentification></Party></AccountingSupplierParty>
+<PaymentMeans><Payment><Details><PaymentDueDate>2026-01-19</PaymentDueDate></Details></Payment></PaymentMeans>
+<LocalCurrencyCode>CZK</LocalCurrencyCode><ForeignCurrencyCode>EUR</ForeignCurrencyCode>
+<LegalMonetaryTotal><TaxExclusiveAmountCurr>12.30</TaxExclusiveAmountCurr>
+<TaxInclusiveAmountCurr>12.30</TaxInclusiveAmountCurr><PayableAmountCurr>12.30</PayableAmountCurr></LegalMonetaryTotal>
+<InvoiceLines><InvoiceLine><InvoicedQuantity>10</InvoicedQuantity><UnitPrice>30.75</UnitPrice>
+<LineExtensionAmountCurr>12.30</LineExtensionAmountCurr><LineExtensionAmountTaxInclusiveCurr>12.30</LineExtensionAmountTaxInclusiveCurr>
+<LineExtensionTaxAmount>0</LineExtensionTaxAmount><Item><Description>Jedlo - 10ks (BOX)</Description>
+<SellersItemIdentification><ID>999/CZ</ID></SellersItemIdentification>
+<CatalogueItemIdentification><ID>4000000000006</ID></CatalogueItemIdentification></Item></InvoiceLine>
+<InvoiceLine><LineExtensionAmountCurr>0</LineExtensionAmountCurr>
+<LineExtensionAmountTaxInclusiveCurr>0</LineExtensionAmountTaxInclusiveCurr><LineExtensionTaxAmount>0</LineExtensionTaxAmount>
+<Item><Description>Zaokrouhleno</Description><SellersItemIdentification><ID/></SellersItemIdentification></Item>
+</InvoiceLine></InvoiceLines></Invoice>"""
+        with patch('inventory_hub.adapters.purchase_pdf.PdfReader') as pdf, \
+                patch('inventory_hub.adapters.invoice_isdoc.PdfReader') as embedded:
+            pdf.return_value.is_encrypted = embedded.return_value.is_encrypted = False
+            pdf.return_value.pages = embedded.return_value.pages = [pdf.return_value]
+            pdf.return_value.extract_text.return_value = page
+            embedded.return_value.attachments = {}
+            self.assertEqual(adapter.parse_invoice_pdf(b'%PDF-fixture').lines[0].ean, '')
+            embedded.return_value.attachments = {'invoice.isdoc': [xml.encode()]}
+            result = adapter.parse_invoice_pdf(b'%PDF-fixture')
+            row = result.lines[0]
+            self.assertEqual((row.price, row.ean), (Decimal('1.23'), ''))
+            self.assertEqual(row.source_facts['isdoc_catalogue_id'], '4000000000006')
+            self.assertNotIn(b'4000000000006', result.csv_bytes())
+            for old, new in [('999/CZ', '999'), ('2026-01-19', '2026-01-20'), ('EUR', 'CZK'),
+                             ('>10<', '>1<'), ('4000000000006', '4000000000005'), ('>12.30<', '>12.29<')]:
+                embedded.return_value.attachments = {'invoice.isdoc': [xml.replace(old, new).encode()]}
+                with self.subTest(field=old), self.assertRaises(ValueError):
+                    adapter.parse_invoice_pdf(b'%PDF-fixture')
+            embedded.return_value.attachments = {'invoice.isdoc': [xml.encode(), xml.encode()]}
+            with self.assertRaises(ValueError):
+                adapter.parse_invoice_pdf(b'%PDF-fixture')
+
+
 class PurchaseLayoutTests(unittest.TestCase):
     def reject_changes(self, parser, pages, changes):
         for old, new in changes:
@@ -179,7 +270,8 @@ class PurchaseLayoutTests(unittest.TestCase):
 class PurchaseCompletionTests(InvoiceDatabaseCase):
     async def test_process_original_twice_preserves_history_payments_and_stock(self):
         async with self.sessions() as db:
-            for code, pages in [('sloger', [SLOGER]), ('husky', [HUSKY, HUSKY_END]),
+            for code, pages in [('adventure-menu', [ADVENTURE, ADVENTURE_END]),
+                                ('sloger', [SLOGER]), ('husky', [HUSKY, HUSKY_END]),
                                 ('cyklo-zitny', [ZITNY]), ('gramino', [GRAMINO, GRAMINO_END])]:
                 adapter = invoice_pdf.PARSERS[code]
                 invoice = adapter.parse_pages(pages)
@@ -200,6 +292,6 @@ class PurchaseCompletionTests(InvoiceDatabaseCase):
                         self.assertTrue(result['processing']['receiving_ready'])
                 self.assertEqual(await db.scalar(text('SELECT count(*) FROM invoice_files WHERE invoice_id=:id'),
                                                  {'id': identifier}), 1)
-            self.assertEqual(await db.scalar(text('SELECT sum(amount) FROM invoice_payments')), Decimal('2.00'))
+            self.assertEqual(await db.scalar(text('SELECT sum(amount) FROM invoice_payments')), Decimal('2.50'))
             self.assertEqual(await db.scalar(text('SELECT count(*) FROM uploaded_invoices WHERE payment_assumed_unpaid')), 0)
         await self.assert_no_inventory_effects()

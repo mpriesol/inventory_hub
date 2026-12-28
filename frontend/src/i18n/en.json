@@ -7210,6 +7210,8 @@
     "atomerUncertain": "Save unconfirmed. Reload the invoice detail and check the links before retrying.",
     "reparseVerifyCodes": "Lines saved. A code or barcode conflicts with a product or catalogue entry. Review the flagged lines. No receiving file was created.",
     "reparseNoCodes": "Lines saved. The Vertone invoice has no item codes or barcodes. Verify the variants before receiving.",
+    "isdocCatalogueId": "ISDOC {{code}}",
+    "isdocCatalogueHelp": "The supplier catalogue code may differ from the retail unit EAN. Hub excludes it from matching.",
     "reparseReady": "The original document's lines are saved and ready for receiving.",
     "reparsePartial": "The invoice was processed, but receiving preparation did not finish. Check the document and processing status.",
     "reparseFailed": "The saved PDF could not be processed. Refresh the detail to check the invoice status.",
