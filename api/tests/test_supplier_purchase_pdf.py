@@ -145,7 +145,7 @@ class AdventureMenuTests(unittest.TestCase):
                 parse([ADVENTURE, ADVENTURE_END.replace(old, new)] if old in ADVENTURE_END
                       else [ADVENTURE.replace(old, new), ADVENTURE_END])
 
-    def test_optional_embedded_isdoc_must_match_print_before_adding_ean(self):
+    def test_optional_isdoc_must_match_print_and_catalogue_id_is_not_a_piece_ean(self):
         adapter = adventure_menu_invoice
         page = ADVENTURE.split('Vytiskl:')[0] + ADVENTURE_END[ADVENTURE_END.index('Zaokrouhleno'):]
         page = page.replace('52,30', '12,30').replace('Stránka 2', 'Stránka 1')
@@ -173,8 +173,11 @@ class AdventureMenuTests(unittest.TestCase):
             embedded.return_value.attachments = {}
             self.assertEqual(adapter.parse_invoice_pdf(b'%PDF-fixture').lines[0].ean, '')
             embedded.return_value.attachments = {'invoice.isdoc': [xml.encode()]}
-            row = adapter.parse_invoice_pdf(b'%PDF-fixture').lines[0]
-            self.assertEqual((row.price, row.ean), (Decimal('1.23'), '4000000000006'))
+            result = adapter.parse_invoice_pdf(b'%PDF-fixture')
+            row = result.lines[0]
+            self.assertEqual((row.price, row.ean), (Decimal('1.23'), ''))
+            self.assertEqual(row.source_facts['isdoc_catalogue_id'], '4000000000006')
+            self.assertNotIn(b'4000000000006', result.csv_bytes())
             for old, new in [('999/CZ', '999'), ('2026-01-19', '2026-01-20'), ('EUR', 'CZK'),
                              ('>10<', '>1<'), ('4000000000006', '4000000000005'), ('>12.30<', '>12.29<')]:
                 embedded.return_value.attachments = {'invoice.isdoc': [xml.replace(old, new).encode()]}

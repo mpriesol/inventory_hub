@@ -73,7 +73,13 @@ export function InvoiceProductLines({ invoice, disabled, onPrepare, onAtomerCard
       <td className="amount">{line.quantity ?? '—'} {line.unit || '—'}</td>
       <td className="amount">{money(invoice.vat_included ? line.unit_price_with_vat ?? line.unit_price : line.unit_price)}</td>
       <td className="amount">{money(invoice.vat_included ? line.total_price_with_vat ?? line.total_price : line.total_price)}</td>
-      <td>{line.b2b_ean ? <>{line.b2b_ean} <small>B2B</small></> : line.display_ean || line.ean || '—'}</td><td>{line.supplier_sku || '—'}</td>
+      <td>{line.b2b_ean ? <>{line.b2b_ean} <small>B2B</small></> : line.display_ean || line.ean || '—'}</td>
+      <td>{line.supplier_sku || '—'}
+        {typeof line.source_facts?.isdoc_catalogue_id === 'string' &&
+          <small className="secondary" title={t('invoiceArchive.isdocCatalogueHelp')}>
+            {t('invoiceArchive.isdocCatalogueId', { code: line.source_facts.isdoc_catalogue_id })}
+          </small>}
+      </td>
       <td>{line.matched_product_id
         ? <StockCardLink productId={line.matched_product_id} sku={line.product_sku}>{line.product_sku || line.product_name}</StockCardLink>
         : line.card_status ? <span title={line.card_status === 'ambiguous' ? t('receiving.products.ambiguousHelp') : undefined}>

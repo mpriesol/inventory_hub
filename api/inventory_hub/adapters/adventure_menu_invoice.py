@@ -85,7 +85,7 @@ def parse_pages(pages):
     return validated(number, first, total, rows, issued_label='Vystaveno')
 
 
-def _with_identifiers(invoice, xml):
+def _with_catalogue_facts(invoice, xml):
     root = read_invoice(xml)
     require(field(root, 'DocumentType') == '1' and field(root, 'ID') == invoice.number)
     require(field(root, 'AccountingSupplierParty/Party/PartyIdentification/ID') == '01632523')
@@ -113,7 +113,10 @@ def _with_identifiers(invoice, xml):
         ean = field(item, 'Item/CatalogueItemIdentification/ID', optional=True, allow_empty=True)
         if ean:
             require(re.fullmatch(r'[0-9]{13}', ean) and barcode_keys([ean]))
-        rows.append(replace(row, ean=ean))
+            # The catalogue ID can denote a different pack from the consumer GTIN.
+            # Keep it out of identity resolution and the piece-level receiving CSV.
+            row = replace(row, source_facts={**row.source_facts, 'isdoc_catalogue_id': ean})
+        rows.append(row)
     return replace(invoice, lines=tuple(rows))
 
 
@@ -121,6 +124,6 @@ def parse_invoice_pdf(content):
     invoice = read_pdf(content, parse_pages, ERROR)
     try:
         xml = extract_pdf(content, 'Adventure Menu', optional=True)
-        return invoice if xml is None else _with_identifiers(invoice, xml)
+        return invoice if xml is None else _with_catalogue_facts(invoice, xml)
     except Exception as exc:
         raise InvoiceParseError(ERROR) from exc
