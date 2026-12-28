@@ -206,15 +206,21 @@ async def _legacy_candidate(db, supplier_id, header, files, source_kind, issuer=
         return None
     if len(rows) == 1 and (rows[0]['source_data'] or {}).get('register_only'):
         row = rows[0]
+        # A supplier CSV can supply only positions. COALESCE below retains
+        # the verified register fields when the source has no header.
+        positions_only = source_kind == 'supplier' and len(files) == 1 and files[0]['file_type'] in ('csv', 'tsv')
         original_gross = header.total_with_vat
         if original_gross is not None and header.document_type == 'credit_note':
             original_gross = -abs(original_gross)
         if (row['archived_at'] or not any(f['role'] == 'original' for f in files)
                 or row['invoice_number'].casefold() != (header.invoice_number or '').casefold()
                 or row['document_type'] != header.document_type
-                or (row['invoice_date'] is not None and row['invoice_date'] != header.invoice_date)
-                or (row['currency'] is not None and row['currency'] != header.currency)
-                or (row['total_with_vat'] is not None and row['total_with_vat'] != original_gross)
+                or (row['invoice_date'] is not None and row['invoice_date'] != header.invoice_date
+                    and (not positions_only or header.invoice_date is not None))
+                or (row['currency'] is not None and row['currency'] != header.currency
+                    and (not positions_only or header.currency is not None))
+                or (row['total_with_vat'] is not None and row['total_with_vat'] != original_gross
+                    and (not positions_only or original_gross is not None or header.total_amount is not None))
                 or (header.due_date and row['due_date'] and row['due_date'] != header.due_date)):
             raise InvoiceArchiveError('invoice_source_changed')
         return row
@@ -808,7 +814,7 @@ def _indexed_document(root, supplier, key, entry):
     if metadata['currency'] is None:
         metadata['currency'] = (cfg.get('invoices') or {}).get('currency') or None
     lines = _csv_lines(paths['csv_path'], mapping) if 'csv_path' in paths else []
-    # If CSV is the supplied original, retain it as such for accountant export.
+    # A lone CSV is the primary stored source for export, never proof of a PDF.
     if len(files) == 1:
         files[0]['role'] = 'original'
     return metadata, lines, files

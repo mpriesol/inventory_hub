@@ -45,8 +45,12 @@ Celkem s DPH: 14,00 €"""
         self.assertEqual(len(parsed.receiving_lines), 1)
         self.assertEqual(parsed.lines[0].price, Decimal('6.395'))
         conflict = parse_pages([page.replace('0,21', '0,00')])
-        self.assertIsNone(conflict.gross)
+        self.assertEqual(conflict.gross, Decimal('14.00'))
         self.assertTrue(conflict.source_facts['activent_totals']['conflict'])
+        payable = page.replace('0,21', '0,00') + '\nK zaplacení 13,79 €'
+        self.assertEqual(parse_pages([payable]).gross, Decimal('13.79'))
+        with self.assertRaises(InvoiceParseError):
+            parse_pages([payable.replace('K zaplacení 13,79', 'K zaplacení 13,80')])
         for bad in ['6.395', '13,79', 'CZ03659496', '14,00']:
             with self.assertRaises(InvoiceParseError):
                 parse_pages([page.replace(bad, '0', 1)])

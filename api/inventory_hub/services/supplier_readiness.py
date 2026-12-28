@@ -91,8 +91,7 @@ def _empty_counts():
 
 async def _invoices(db, year):
     rows = (await db.execute(text("""
-        SELECT s.code, u.id, u.document_type, u.original_filename, u.file_path, u.file_size_bytes,
-               u.is_parsed, u.items_count
+        SELECT s.code, u.id, u.document_type, u.original_filename, u.file_path, u.file_size_bytes
         FROM uploaded_invoices u JOIN suppliers s ON s.id=u.supplier_id
         WHERE u.direction='purchase' AND NOT u.is_service_invoice AND u.archived_at IS NULL
             AND u.invoice_date >= :start AND u.invoice_date < :end

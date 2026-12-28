@@ -187,7 +187,7 @@ def _statement(owner, request, *, saving, b2b=False):
 async def _documents(db, subject=None):
     rows = (await db.execute(text("""
         SELECT s.code AS supplier_code, s.name AS supplier_name, u.id, u.invoice_number, u.invoice_date,
-            u.document_type, u.is_parsed, u.items_count, u.original_filename, u.file_path, u.file_size_bytes, u.archived_at,
+            u.document_type, u.original_filename, u.file_path, u.file_size_bytes, u.archived_at,
             u.issuer_key, u.issuer_name, u.is_service_invoice, u.source_key, u.source_data->'index_candidates' AS candidates,
             u.due_date,u.total_amount,u.total_with_vat,u.currency,u.vat_rate,u.vat_included
         FROM uploaded_invoices u LEFT JOIN suppliers s ON s.id=u.supplier_id

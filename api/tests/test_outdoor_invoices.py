@@ -63,6 +63,16 @@ class OutdoorInvoiceTests(unittest.TestCase):
             self.assertIn(b'4000000000006', inv.csv_bytes())
             self.assertNotIn(b'GLS', inv.csv_bytes())
 
+    def test_warmpeace_without_discount_column(self):
+        page = WARMPEACE.replace('Sleva ', '').replace('2,00  20,19', '20,60').replace(
+            '2,00  10,09', '10,30').replace('0,00  4,00', '4,00').replace('34,28', '34,90')
+        parsed = warmpeace.parse_pages([page])
+        self.assertEqual(parsed.gross, Decimal('34.90'))
+        self.assertEqual(parsed.lines[0].discount_percent, 0)
+        self.assertEqual(len(parsed.receiving_lines), 2)
+        with self.assertRaises(InvoiceParseError):
+            warmpeace.parse_pages([page.replace('Cena/ks Cena', 'Cena/ks Sleva Cena')])
+
     def test_incomplete_or_conflicting_data(self):
         for parser, source, changes in (
             (vertone, VERTONE, [('0%', '2%'), ('EUR', 'CZK'), ('CZ09568719', 'CZ00000000'),

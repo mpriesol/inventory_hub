@@ -28,7 +28,7 @@ def _readable(filename, path, expected_size):
         return False
 
 
-def _project(rows, alternatives):
+def _project(rows, alternatives, with_lines):
     result = {}
     for row in rows:
         number = row['id']
@@ -45,7 +45,7 @@ def _project(rows, alternatives):
                 if _readable(file['filename'], file['file_path'], file['size_bytes']):
                     pdf = {k: file[k] for k in ('kind', 'id', 'filename')}
                     break
-        parsed = bool(row['is_parsed'] and (row['items_count'] or 0) > 0)
+        parsed = number in with_lines
         result[number] = dict(evidence_state=classify(bool(pdf), parsed), invoice_pdf=pdf,
                               pdf_missing=missing and not pdf)
     return result
@@ -59,6 +59,12 @@ async def project(db, rows):
     """
     if not rows:
         return {}
+    ids = [r['id'] for r in rows]
+    # The editable header count alone is not proof of parsed positions.
+    with_lines = set(await db.scalars(text("""
+        SELECT DISTINCT invoice_id FROM uploaded_invoice_lines
+        WHERE invoice_id=ANY(CAST(:ids AS bigint[]))
+    """), {'ids': ids}))
     files = (await db.execute(text("""
         SELECT invoice_id, id, 'print' AS kind, filename, file_path, size_bytes
         FROM invoice_files WHERE invoice_id=ANY(CAST(:ids AS bigint[]))
@@ -67,8 +73,8 @@ async def project(db, rows):
         SELECT invoice_id, id, 'related' AS kind, filename, file_path, NULL AS size_bytes
         FROM invoice_related_files WHERE invoice_id=ANY(CAST(:ids AS bigint[])) AND kind='pdf'
         ORDER BY invoice_id, kind, id
-    """), {'ids': [r['id'] for r in rows]})).mappings()
+    """), {'ids': ids})).mappings()
     alternatives = defaultdict(list)
     for file in files:
         alternatives[file['invoice_id']].append(file)
-    return await asyncio.to_thread(_project, rows, alternatives)
+    return await asyncio.to_thread(_project, rows, alternatives, with_lines)

@@ -103,6 +103,26 @@ class InvoiceProgressTests(InvoiceDatabaseCase):
             self.assertEqual((await state())['evidence_state'], expected)
         await self.assert_no_inventory_effects()
 
+    async def test_supplier_csv_keeps_existing_b2b_header(self):
+        check = self.statement(['A01']).checklist
+        check.rows[0].currency, check.rows[0].amount = 'EUR', '12.30'
+        async with self.sessions.begin() as db:
+            registered = (await register_missing(db, check, 'fixture'))['created'][0]
+            args = dict(direction='purchase', supplier_id=self.supplier_id, source_kind='supplier',
+                        source_key='A01', files=[dict(filename='A01.csv', content=b'source')],
+                        lines=[dict(line_number=1, product_name='Item', quantity='2')])
+            with self.assertRaises(archive.InvoiceArchiveError):
+                await archive.ingest_invoice(db, metadata=dict(invoice_number='A01', currency='USD'), **args)
+            for _ in range(2):
+                result = await archive.ingest_invoice(db, metadata=dict(invoice_number='A01'), **args)
+                self.assertEqual(result['id'], registered['invoice_id'])
+            row = (await db.execute(text('SELECT * FROM uploaded_invoices WHERE id=:id'),
+                                    {'id': result['id']})).mappings().one()
+            self.assertEqual((row['invoice_date'], row['currency'], row['items_count']),
+                             (check.rows[0].invoice_date, 'EUR', 1))
+            self.assertEqual(str(round(row['total_with_vat'], 2)), '12.30')
+        await self.assert_no_inventory_effects()
+
     async def test_partial_header_does_not_invent_issue_date(self):
         check = self.statement(['PART']).checklist
         entry = check.rows[0]

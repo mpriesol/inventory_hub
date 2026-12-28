@@ -105,9 +105,16 @@ def with_isdoc(pdf, content):
         title = ' '.join(field(line, 'Item/Description').split())
         code = field(line, 'Item/SellersItemIdentification/ID', optional=True, allow_empty=True)
         gtin = field(line, 'Item/CatalogueItemIdentification/ID', optional=True, allow_empty=True)
-        if (net == 0 and title.casefold().startswith('samolepka ') and not gtin
+        # Only known zero-value extras absent from the printed table are
+        # retained as ISDOC evidence. They never add a receivable line.
+        sticker = title.casefold().startswith('samolepka ') and not gtin
+        chalk = title == '.Maglajz' and not code and gtin and barcode_keys([gtin])
+        if (net == 0 and (sticker or chalk)
                 and (len(rows) >= len(pdf.lines) or pdf.lines[len(rows)].title != title)):
-            extras.append(dict(description=title, quantity=str(qty), code=code))
+            extra = dict(description=title, quantity=str(qty), code=code)
+            if gtin:
+                extra['ean'] = gtin
+            extras.append(extra)
             continue
         _require(len(rows) < len(pdf.lines))
         row = pdf.lines[len(rows)]

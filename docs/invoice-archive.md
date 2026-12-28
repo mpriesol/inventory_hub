@@ -293,7 +293,9 @@ Only the actual invoice PDF counts as an original. Attach it as **Originál PDF*
 
 In the annual report an administrator can preview and confirm missing values from the latest B2B list for the exact goods supplier. The service skips multi-issuer Vavrys, conflicting fields and non-unique numbers. The review identifies each archived, undated CSV invoice with parsed items that would also be restored. Confirmation rechecks the list revision, record versions, proposed changes and receipt snapshots under locks. It uses the existing restoration audit and appends the changed fields to source_data.b2b_fills. A stale confirmation fails without writes. No change to receipts, stock, payments or shops. No schema migration.
 
-The Activent adapter also accepts the Czech single-page format with decimal-point line prices. It verifies the tax recap and printed rounding. Freight and a prepayment discount stay outside the goods lines. Conflicting final and tax totals are both retained for review, leaving the payable amount unconfirmed.
+Warmpeace documents without a discount column require quantity times price to match each row. Vertone can retain a validated zero-value ISDOC chalk extra as supporting data only, outside the printed lines and receiving.
+
+The Activent adapter also accepts the Czech single-page format with decimal-point line prices. It verifies the tax recap and printed rounding. Freight and a prepayment discount stay outside the goods lines. Conflicting final and tax totals are both retained for review, using a separately printed amount due when it agrees with the item and tax recap, otherwise the final boxed amount if no separate amount due is printed. An unexplained difference must be a whole-euro print of the verified subtotal and remains visible.
 
 The existing shop archive sync can also select an exact invoice number within the chosen period. Only its original is downloaded and archived.
 

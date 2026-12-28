@@ -145,10 +145,16 @@ def _shop_invoice(page):
     conflict = total + rounding[0] != gross[1]
     if conflict and (rounding[0] or gross[1] != total.to_integral_value()):
         raise InvoiceParseError(ERROR)
+    payable = values(rf'^K zaplacení ({AMOUNT}) €$')
+    if 'K zaplacení' in recap and payable != [total if conflict else gross[1]]:
+        raise InvoiceParseError(ERROR)
     facts = dict(activent_totals=dict(recap=str(total), rounding=str(rounding[0]),
                                       final=str(gross[1]), conflict=conflict))
+    if payable:
+        facts['payment'] = dict(amount_due=str(payable[0]))
+    verified = payable[0] if payable else gross[1]
     return ActiventInvoice(rows[1], read_date('Datum vystavení', page), read_date('Datum splatnosti', page),
-                           total, Decimal(0), None if conflict else gross[1], tuple(lines), source_facts=facts)
+                           total, Decimal(0), verified, tuple(lines), source_facts=facts)
 
 
 def parse_pages(pages):

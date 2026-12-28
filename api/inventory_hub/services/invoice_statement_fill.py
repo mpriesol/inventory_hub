@@ -25,7 +25,7 @@ def _changes(doc, entry):
     if (doc['document_type'] != entry.document_type or entry.issue or not entry.invoice_date
             or lists.header_issue(entry) or entry.due_date and entry.due_date < entry.invoice_date):
         return None
-    if doc['archived_at'] and not (doc['is_parsed'] and doc['items_count'] and not doc['invoice_date']
+    if doc['archived_at'] and not (doc['has_lines'] and not doc['invoice_date']
                                    and (doc['original_filename'] or '').lower().endswith('.csv')):
         return None
     known = invoice_finance.gross_amount(doc)
@@ -67,7 +67,8 @@ async def fill(db, request, actor):
         await archive.lock_archive_owner(db, 'purchase', supplier_id)
     docs = (await db.execute(text("""SELECT id, invoice_number, invoice_date, due_date, currency,
             total_amount, total_with_vat, vat_rate, vat_included, paid_amount, source_paid_amount,
-            document_type, is_parsed, items_count, original_filename, archived_at, processing_revision,
+            document_type, original_filename, archived_at, processing_revision,
+            EXISTS(SELECT 1 FROM uploaded_invoice_lines WHERE invoice_id=uploaded_invoices.id) AS has_lines,
             payment_revision, source_hash
         FROM uploaded_invoices WHERE supplier_id=:supplier AND direction='purchase'
             AND NOT is_service_invoice ORDER BY id""" + (' FOR UPDATE' if request.confirmed else '')),
