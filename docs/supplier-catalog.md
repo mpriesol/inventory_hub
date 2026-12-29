@@ -126,6 +126,8 @@ Chránené operácie `POST /api/suppliers/readiness/cards/preview` a `/apply` po
 
 ### Spoločné párovanie kariet
 
+Ak karta existuje, no faktúra, ponuka alebo e-shop ju nenájde, použite [postup kontroly identity a balenia](identity-matching.md). Obsahuje aj výklad počítadiel posledného behu.
+
 Pri [Lastingu](lasting.md#feed-a-b2b) sa aj pre ponuky bez nájdenej karty kontroluje pôvodný XML záznam s potvrdeným `VARIANT_CODE`. Návrh číta záznamy po dávkach. Zápis overí zdroj znova, zachová pôvodné SKU pri zhode a preskočí konflikty. Opätovný beh nevytvára druhú kartu.
 
 Počet preskočených operácií v stave úlohy vychádza z uloženého počítadla dávok aj pri starších záznamoch s rovnakým údajom v metadátach. Obnovenie stavu neopakuje zápis. Pri príprave plánu sa na konfiguráciu čaká mimo hlavnej slučky API.
