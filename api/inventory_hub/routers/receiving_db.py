@@ -47,7 +47,8 @@ from inventory_hub.services.stock_publication_gate import StockPublicationHoldEr
 from inventory_hub.config_io import load_supplier as load_supplier_config
 from inventory_hub.supplier_prefix import SupplierPrefixError, canonical_supplier_sku, get_supplier_prefix
 from inventory_hub.routers.receiving import _update_invoice_status
-from inventory_hub.access import operator_access
+from inventory_hub.access import admin_access, operator_access
+from inventory_hub.services import supplier_packs as packs
 from inventory_hub.routers.product_editor import NoStoreRoute
 from inventory_hub.file_access import document_path, filename_component, code_component
 
@@ -263,7 +264,17 @@ def _lines_sorted(session: ReceivingSession) -> List[ReceivingLine]:
 
 async def _line_dicts(db: AsyncSession, supplier_id: int, lines: List[ReceivingLine], prefix: str) -> List[Dict[str, Any]]:
     display = await line_barcode_display(db, supplier_id, lines, prefix)
-    return [{**_line_dict(line, prefix), **display[line.id]} for line in lines]
+    rules = await packs.active(db, supplier_id)
+    results = []
+    for line in lines:
+        item = {**_line_dict(line, prefix), **display[line.id]}
+        matched = packs.for_line(rules, line)
+        if len(matched) == 1 and line.product_id == matched[0].product_id:
+            item["pack_pieces"] = matched[0].pieces
+            if line.conversion_stock_unit is None:
+                item["unit_conversion_error"] = "pack_unit_required"
+        results.append(item)
+    return results
 
 
 def _summary_counts(session: ReceivingSession, unexpected: int = 0) -> Dict[str, int]:
@@ -379,9 +390,14 @@ def _identity_error(line: ReceivingLine, resolution) -> HTTPException:
 
 
 async def _resolve_line(
-    db: AsyncSession, supplier: Supplier, line: ReceivingLine, prefix: str,
+    db: AsyncSession, supplier: Supplier, line: ReceivingLine, prefix: str, *, pack_rows=None,
 ) -> tuple[Optional[Product], Optional[str]]:
     identity = _receiving_identity(supplier, line, prefix)
+    if pack_rows is None:
+        pack_rows = await packs.active(db, supplier.id)
+    piece = await packs.resolve(db, supplier.id, identity, line, pack_rows)
+    if piece is not None:
+        return piece, "supplier_pack"
     index = await load_identity_index(db, 0, [identity], local=True)
     resolution = index.resolve(identity)
     if resolution.status == "conflict":
@@ -404,7 +420,14 @@ async def _ensure_product_for_line(
     """
     ean = (line.ean or "").strip()
     sku_raw = (line.supplier_sku or "").strip()
-    product, matched_by = await _resolve_line(db, supplier, line, prefix)
+    pack_rows = await packs.active(db, supplier.id)
+    product, matched_by = await _resolve_line(db, supplier, line, prefix, pack_rows=pack_rows)
+    if matched_by == "supplier_pack":
+        pack = packs.for_line(pack_rows, line)[0]
+        packs.check_unit(line, pack)
+        # Neither the carton GTIN nor its B2B reference is a piece alias or a unit price.
+        line.match_method = matched_by
+        return product, False, None
     created = False
     if product is None:
         raise HTTPException(409, detail={
@@ -569,6 +592,28 @@ async def _product_operation(operation):
         raise HTTPException(error.status, detail={"code": error.code, "message": str(error)}) from None
 
 
+@product_router.get("/suppliers/{supplier_code}/purchase-packs")
+async def list_packs(supplier_code: str, db: AsyncSession = Depends(get_session)):
+    supplier = await _get_supplier(db, supplier_code)
+    return [dict(row) for row in await packs.active(db, supplier.id)]
+
+
+@product_router.post("/suppliers/{supplier_code}/purchase-packs", dependencies=[Depends(admin_access)])
+async def register_pack(supplier_code: str, payload: packs.PackInput, request: Request,
+                        db: AsyncSession = Depends(get_session)):
+    supplier = await _get_supplier(db, supplier_code)
+    return await packs.register(db, supplier.id, payload, _request_actor(request, "admin"))
+
+
+@product_router.post("/suppliers/{supplier_code}/purchase-packs/{pack_id}/disable",
+                     dependencies=[Depends(admin_access)])
+async def disable_pack(supplier_code: str, pack_id: int, request: Request,
+                       db: AsyncSession = Depends(get_session)):
+    supplier = await _get_supplier(db, supplier_code)
+    rows = await packs.disable(db, supplier.id, pack_id, _request_actor(request, "admin"))
+    return [dict(row) for row in rows]
+
+
 @product_router.get("/suppliers/{supplier_code}/receiving/sessions/{session_id}/products")
 async def get_receiving_products(supplier_code: str, session_id: int, db: AsyncSession = Depends(get_session)):
     from inventory_hub.services.receiving_products import inspect_products
@@ -697,6 +742,7 @@ async def create_session(
         await db.execute(text("UPDATE uploaded_invoices SET receiving_session_id=:session WHERE id=:id"),
                          {"id": request.archive_invoice_id, "session": session.id})
 
+    pack_rows = await packs.active(db, supplier.id)
     created_lines: List[ReceivingLine] = []
     for line_number, row in enumerate(rows, start=1):
         line = ReceivingLine(
@@ -705,7 +751,7 @@ async def create_session(
             ordered_qty=row["ordered_qty"], received_qty=Decimal("0"),
             unit_price=row["unit_price"], status="pending",
         )
-        product, match_method = await _resolve_line(db, supplier, line, prefix)
+        product, match_method = await _resolve_line(db, supplier, line, prefix, pack_rows=pack_rows)
         line.product_id = product.id if product else None
         line.product = product
         line.match_method = match_method
@@ -757,8 +803,10 @@ async def scan_code(
     prefix = _product_code_prefix(supplier_code)
     identifier_service = ProductIdentifierService(db)
     from inventory_hub.services.receiving_scan_identity import match_scan
-    matched_line, product = await match_scan(db, session, code, prefix,
-        line_id=request.line_id, resolve_line=_resolve_line)
+    pack = await packs.lookup_scan(db, session.supplier_id, code)
+    matched_line, product = await match_scan(db, session, pack.piece_gtin if pack else code, prefix,
+        line_id=request.line_id, resolve_line=_resolve_line, box=pack is not None)
+    qty = packs.increment(pack, matched_line, product, qty)
     if matched_line is not None:
         if matched_line.received_qty + qty > fifo.MAX_QUANTITY:
             raise HTTPException(409, detail={"code": "scan_quantity_out_of_range", "message": "Prijaté množstvo je príliš veľké."})
@@ -773,7 +821,7 @@ async def scan_code(
         receiving_line_id=matched_line.id if matched_line else None, scanned_code=code,
         scanned_code_type=identifier_service.classify_barcode(code),
         product_id=product.id if product else None,
-        match_method=(matched_line.match_method or "invoice_code") if matched_line else None,
+        match_method="box_scan" if pack else (matched_line.match_method or "invoice_code") if matched_line else None,
         quantity=qty, status=ScanStatus.active,
         scanned_by=_request_actor(http_request, request.scanned_by),
     )
@@ -786,6 +834,9 @@ async def scan_code(
         "request_id": str(request.request_id) if request.request_id is not None else None,
         "replayed": False,
     }
+    if pack:
+        result["pack"] = {"id": pack.id, "boxes": int(request.qty), "pieces": pack.pieces,
+                          "stock_qty": int(request.qty) * pack.pieces, "piece_gtin": pack.piece_gtin}
     if request.request_id is not None:
         db.add(ReceivingScanRequest(request_id=request.request_id, session_id=session.id,
             scan_event_id=scan_event.id, request_hash=fingerprint, response=result))
@@ -898,8 +949,13 @@ async def set_line_unit(supplier_code: str, session_id: int, line_index: int, re
             validate_stock_quantity(amount, product.stock_unit)
     except ItemUnitError as error:
         raise HTTPException(422, detail={"code": error.code}) from None
+    if line.received_qty and factor != line.purchase_to_stock_factor and await db.scalar(text(
+            "SELECT 1 FROM scan_events WHERE receiving_line_id=:line AND match_method='box_scan' LIMIT 1"),
+            {"line": line.id}):
+        packs.reject("pack_reset_before_unit_change")
     line.purchase_unit, line.purchase_to_stock_factor = request.purchase_unit, factor
     line.conversion_stock_unit = product.stock_unit
+    await packs.validate_line_unit(db, session.supplier_id, line, product.id)
     await db.flush()
     prefix = _product_code_prefix(supplier_code)
     return {"success": True, "line": (await _line_dicts(db, session.supplier_id, [line], prefix))[0],

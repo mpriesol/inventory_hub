@@ -30,6 +30,7 @@ class MigrationRunnerTests(unittest.TestCase):
             "order_collection_window_evidence", "atomer_order_exports", "atomer_inventory", "atomer_warehouse", "sales_billing",
             "sales_credit", "xtrek_delivery", "sales_replacement",
             "stocktake", "invoice_progress", "preparation", "stocktake_evidence", "invoice_related_files",
+            "supplier_packs",
         )
         calls = []
 

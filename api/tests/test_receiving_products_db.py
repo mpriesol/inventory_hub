@@ -38,7 +38,10 @@ class InvoiceSourceTests(unittest.TestCase):
             with TestClient(app) as client:
                 base = '/suppliers/test/receiving/sessions/1/products'
                 for method, path, body in [('GET', base, None), ('POST', base + '/reconcile', {}),
-                                          ('POST', base + '/prepare', {'line_ids': [1]})]:
+                                          ('POST', base + '/prepare', {'line_ids': [1]}),
+                                          ('GET', '/suppliers/test/purchase-packs', None),
+                                          ('POST', '/suppliers/test/purchase-packs', {}),
+                                          ('POST', '/suppliers/test/purchase-packs/1/disable', {})]:
                     response = client.request(method, path, json=body)
                     self.assertEqual(response.status_code, 401)
                     self.assertEqual(response.headers['Cache-Control'], 'no-store')
@@ -144,6 +147,22 @@ class ReceivingProductsDatabaseTests(unittest.IsolatedAsyncioTestCase):
             result = await product_import.save(db, draft, DraftRevision(expected_revision=draft.revision))
             await db.commit()
             return result
+
+    async def test_box_reference_without_gtin_maps_only_confirmed_pieces(self):
+        from inventory_hub.services import supplier_packs as packs
+        async with self.sessions() as db:
+            await ProductIdentifierService(db).add_identifier(self.product_id, '4006381333931')
+            await db.flush()
+            await packs.register(db, self.supplier_id, packs.PackInput(
+                box_code="BOX/42", piece_gtin="4006381333931", pieces=10, confirmed_product_id=self.product_id), "test")
+            await db.commit()
+        sid = await self.make_session([{"supplier_sku": "BOX/42", "unit_price": D("20")}])
+        item = (await self.inspect(sid))['items'][0]
+        self.assertEqual(item['product_id'], self.product_id)
+        self.assertFalse(item['can_prepare'])
+        self.assertEqual(await self.counts(sid), (fixture.ReceivingStatus.in_progress, 0))
+        other = await self.make_session([{"supplier_sku": "BOX/42", "ean": "5901234123457"}])
+        self.assertEqual((await self.inspect(other))['items'][0]['status'], 'ambiguous')
 
     async def test_archive_uses_current_card_identity_and_prepares_without_receiving(self):
         from inventory_hub.db_models_ext import ProductSupplySource

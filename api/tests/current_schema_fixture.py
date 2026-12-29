@@ -20,6 +20,7 @@ CORE_MIGRATIONS = (
     "047_product_consolidation.sql",
     "014_supplier_availability.sql",
     "058_supplier_availability_policy.sql",
+    "085_supplier_packs.sql",
 )
 
 

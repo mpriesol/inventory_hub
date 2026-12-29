@@ -8,6 +8,7 @@ export interface ReceivingSession {
 }
 
 export interface ReceivingLine {
+  pack_pieces?: number;
   item_type?: 'stock' | 'service'; stock_managed?: boolean;
   purchase_unit?: 'pcs' | 'pair' | 'pack' | 'm' | null;
   purchase_to_stock_factor?: string;
@@ -30,7 +31,27 @@ export interface ReceivingLine {
   status: 'pending' | 'partial' | 'matched' | 'overage';
 }
 
+export interface PackInput {
+  box_gtin: string | null;
+  box_code: string | null;
+  piece_gtin: string;
+  pieces: number;
+}
+export interface SupplierPack extends PackInput {
+  id: number | null;
+  product_id: number;
+  name: string;
+  sku: string;
+}
+const packsPath = (supplier: string) => `${API_BASE}/suppliers/${encodeURIComponent(supplier)}/purchase-packs`;
+export const getPacks = (supplier: string) => hubRequest<SupplierPack[]>(packsPath(supplier));
+export const checkPack = (supplier: string, input: PackInput, confirmed_product_id?: number) =>
+  hubRequest<SupplierPack>(packsPath(supplier), { ...input, confirmed_product_id });
+export const disablePack = (supplier: string, id: number) =>
+  hubRequest<SupplierPack[]>(`${packsPath(supplier)}/${id}/disable`, {});
+
 export interface ScanResult {
+  pack?: { id: number; boxes: number; pieces: number; stock_qty: number; piece_gtin: string };
   request_id?: string | null;
   replayed?: boolean;
   status: 'matched' | 'partial' | 'pending' | 'overage' | 'unexpected' | 'unknown';

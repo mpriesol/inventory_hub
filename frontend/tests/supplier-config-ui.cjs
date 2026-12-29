@@ -43,12 +43,21 @@ const writes = [];
 const matchingCommands = [], assignmentCommands = [], portalCommands = [];
 let matching = {id:0,state:'off',enabled:false,minutes:5,hours:24};
 const offerReview = [];
+const packRequests = [];
 let finishReadiness, finishNextPage, failReport = false;
 global.fetch = async (path, init = {}) => {
   const url = new URL(path, 'https://hub.example.test');
   let data;
   let status = 200;
   if (url.pathname === '/api/suppliers') data = [];
+  else if (url.pathname === '/api/suppliers/fixture/purchase-packs') {
+    if (!init.body) data = [];
+    else {
+      const arg = JSON.parse(init.body);
+      packRequests.push(arg);
+      data = { ...arg, id: arg.confirmed_product_id === 91 ? 7 : null, product_id: 91, sku: 'FI-1', name: 'Test' };
+    }
+  }
   else if (url.pathname === '/api/supplier-card-links/stock-review') {
     const arg = JSON.parse(init.body);
     offerReview.push(arg);
@@ -199,6 +208,25 @@ async function input(element, value) {
 }
 
 (async () => {
+  await mount('packs');
+  await click(button('Balenia'));
+  const packFields = () => document.querySelectorAll('section[aria-label="Balenia"] input');
+  await input(packFields()[0], '5901234123457');
+  await input(packFields()[2], '4006381333931');
+  await input(packFields()[3], '10');
+  await click(button('Overiť kartu'));
+  assert.equal(packRequests[0].confirmed_product_id, undefined);
+  assert(document.body.textContent.includes('FI-1'));
+  await input(packFields()[3], '12');
+  assert(!button('Potvrdiť a uložiť väzbu'), 'Editing the count invalidates the first preview');
+  await click(button('Overiť kartu'));
+  await click(button('Potvrdiť a uložiť väzbu'));
+  assert.equal(packRequests[2].confirmed_product_id, 91);
+  assert.equal(packRequests[2].pieces, 12);
+  await input(packFields()[5], '3');
+  assert(document.body.textContent.includes('3 × 12 ks = 36 ks'));
+  assert.equal(writes.length, 0, 'Pack changes are separate from supplier configuration');
+
   await mount('legacy');
   assert.equal(field('orderable').value, 'do 5 dní', 'A legacy supplier without availability uses the default lead time');
   assert.equal(field('unknown').value, 'overíme');

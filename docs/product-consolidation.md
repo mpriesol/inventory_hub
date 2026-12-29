@@ -98,6 +98,9 @@ non-null values still block the batch; the operation never edits those jobs.
 Apply takes the identity and warehouse/product locks, then fences the complete
 installed product-FK tables and relevant writers. A fixed census checks the
 enabled 047 audit, mapping, alias, retired-reference and shared-sale guards.
+Migration 085 installs the same retired-reference guard for supplier packs.
+Active and disabled pack records keep their original card and block consolidation
+of referenced cards. The empty registry allows unrelated consolidations.
 Full original row hashes cover every typed product reference; protected product
 fields and original mapping price/quantity observations are also compared
 before and after. No identifier, supplier relation, balance, movement, invoice
