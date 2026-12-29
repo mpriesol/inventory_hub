@@ -48,7 +48,7 @@ súčet riadka, zaokrúhlil kladný náklad na nulu alebo zaokrúhlil množstvo.
 Neznáma cena zostáva neznáma; fyzický faktúrový príjem naďalej vyžaduje
 známu cenu. Riadok služby môže byť uzavretý bez skladového nákladu.
 
-Prijaté množstvo aj prírastok skenera zostávajú v nákupnej jednotke príjemky.
+Prijaté množstvo a bežný prírastok skenera zostávajú v nákupnej jednotke príjemky. Pri potvrdenom GTIN krabice platia pravidlá nižšie.
 Pri faktore 10 znamená jeden prírastok jedno nákupné balenie, teda desať
 skladových kusov. Pri počítaní jednotlivých kusov treba zadať zodpovedajúce
 nákupné množstvo; samotný EAN nepreukazuje, či bol skenovaný kus alebo balík.
@@ -59,6 +59,18 @@ názvu produktu ani PDF jednotky. Predvolený faktor 1 znamená rovnakú
 nákupnú a skladovú jednotku. Parsery zachovávajú pôvodné fakturované údaje;
 obsluha nastaví rozdielnu nákupnú jednotku pred zaúčtovaním. Opakované
 dokončenie vracia pôvodný výsledok a nevytvorí druhý prepočítaný príjem.
+
+## Dodávateľské balenia
+
+V detaile dodávateľa na záložke **Balenia** zadajte GTIN krabice alebo presný katalógový kód balenia z B2B, overený EAN kusu a počet kusov. Skontrolujte zobrazené SKU a variant, potom samostatne potvrďte uloženie. Zoznam prepočíta zadaný počet krabíc na kusy. Nesprávnu väzbu vypnite a overte novú. Vypnutie zachová históriu.
+
+- Jeden dodávateľ môže mať viac balení tej istej karty. Aktívny GTIN alebo kód označuje u daného dodávateľa práve jedno balenie. Karta musí byť aktívny tovar meraný v kusoch. Čiarový kód kusu používa existujúce overenie EAN/UPC, krabica podporuje aj GTIN-14. Kolízie a nezhody zostávajú na kontrolu.
+- Kód B2B umožňuje vyhľadať balenie aj bez čiarového kódu. Sám nespúšťa násobenie. GTIN krabice ani dodávateľský kód balenia sa pri príjme nepridajú medzi identifikátory kusu. Suma a riadky pôvodného dokladu sa nemenia.
+- Na príjemke jednej faktúry upravte riadok s kódom balenia a potvrďte fakturovanú jednotku podľa dokladu. Pri 20 ks po 5 EUR zvoľte ks × 1. Pri 2 krabiciach po 50 EUR zvoľte balenie × 10. Dva skeny GTIN krabice po 10 kusov dajú v oboch prípadoch 20 ks po 5 EUR. Ak má doklad bežný kusový EAN, krabicu možno skenovať priamo na riadok vedený v kusoch.
+- Zopakovaný sken s rovnakým UUID vráti pôvodný výsledok. Na riadku účtovanom po baleniach kusový sken nenahrádza krabicu. Pri viacerých cenách rovnakého produktu vyberte riadok. Zmiešaný príjem nemá pred výberom dokladu jednoznačného dodávateľa. Registrované krabice skenujte cez príjem konkrétnej faktúry.
+- Uloženie balenia neprepočítava staré doklady, nákupné ceny v katalógu, dostupnosť vo feede ani údaje e-shopov. Zásoba a FIFO vznikajú až pri potvrdení príjmu. Kým GTIN fyzicky neoveríte, nezamieňajte zaň pomocný kód z ISDOC.
+
+Rozhranie pod `/suppliers/{supplier_code}/purchase-packs` podporuje GET zoznamu a POST náhľadu s poľami `box_gtin`, `box_code`, `piece_gtin`, `pieces`. Po kontrole pošlite rovnaké údaje s `confirmed_product_id` z náhľadu. POST na `/{id}/disable` vypne konkrétnu väzbu. Správa vyžaduje administrátora, čítanie operátora. Tabuľka `supplier_packs` v migrácii 085 zaznamenáva autora a čas uloženia aj vypnutia. JSON nastavenia dodávateľa sa nemenia.
 
 ## Podporované skladové operácie
 

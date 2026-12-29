@@ -21,6 +21,7 @@ from inventory_hub.product_editor_models import ProductEditorOverride
 from inventory_hub.product_import_models import ProductImportDraft
 from inventory_hub.product_import_types import DraftCreate
 from inventory_hub.services.catalog import CatalogError, _source_configured, public_product, supplier_config
+from inventory_hub.services import supplier_packs as packs
 from inventory_hub.services.identifiers import ProductIdentifierService
 from inventory_hub.services.product_identity import IDENTITY_WRITE_LOCK, RemoteIdentity, load_identity_index, verified_barcodes
 from inventory_hub.stock_tracking_models import StockTracking
@@ -185,10 +186,15 @@ async def inspect_products(db, session, prefix, *, supplier_cfg=None):
     by_id, by_sku, by_ean, malformed = await _catalog_candidates(db, session)
     verified = verified and not malformed
     prepared_ids = await _prepared_product_ids(db, session)
+    pack_rows = await packs.active(db, session.supplier_id)
+    line_packs = {line.id: packs.for_line(pack_rows, line) for line in session.lines}
+
     def line_identity(line, source=None):
         saved = prepared_ids.get(line.id, set())
         expected = line.product_id or (next(iter(saved)) if len(saved) == 1 else None)
-        return _identity(session, line, prefix, source, expected=expected)
+        raw = _identity(session, line, prefix, source, expected=expected)
+        matched = line_packs[line.id]
+        return packs.adapt(raw, matched[0]) if len(matched) == 1 else raw
     owner_by_code, owner_by_source = await _source_owners(db, session)
     candidates = {}
     identities = [RemoteIdentity(0, expected_product_id=pid) for pid in set(owner_by_source.values())]
@@ -206,7 +212,16 @@ async def inspect_products(db, session, prefix, *, supplier_cfg=None):
         for ean in verified_barcodes((line.ean,)):
             found.update((p.id, p) for p in by_ean[ProductIdentifierService.gtin_key(ean)])
         candidates[line.id] = list(found.values())
+        if pack_rows and len(found) == 1:
+            source = next(iter(found.values()))
+            # The invoice may name the piece while the catalog names the carton.
+            source_keys = set().union(*(packs.keys(value) for value in source.eans))
+            line_packs[line.id] = [p for p in pack_rows if p in line_packs[line.id]
+                                   or p.box_key in source_keys or (p.box_code and p.box_code == source.code)]
         identities.append(line_identity(line))
+        for pack in line_packs[line.id]:
+            if pack.box_gtin:
+                identities.append(packs.carton_identity(session.supplier_id, pack.box_gtin))
         if len(found) == 1:
             source = next(iter(found.values()))
             identities.append(line_identity(line, source))
@@ -240,6 +255,15 @@ async def inspect_products(db, session, prefix, *, supplier_cfg=None):
         invoice_eans = set(verified_barcodes((line.ean,)))
         feed_eans = set(verified_barcodes(source.eans)) if source else set()
         conflict = len(sources) > 1 or resolution.status == 'conflict'
+        matched = line_packs[line.id]
+        if matched:
+            raw = _identity(session, line, prefix, source)
+            if (len(matched) > 1 or not packs.consistent(index, matched[0], raw)
+                    or resolution.product_id != matched[0].product_id):
+                conflict = True
+                reasons.append('pack_conflict')
+            else:
+                warnings.append(f"Balenie dodávateľa obsahuje {matched[0].pieces} ks. Overte fakturovanú jednotku.")
         saved_ids = prepared_ids.get(line.id, set())
         if len(saved_ids) > 1 or line.product_id and saved_ids and saved_ids != {line.product_id}:
             conflict = True
@@ -252,7 +276,7 @@ async def inspect_products(db, session, prefix, *, supplier_cfg=None):
         if len(sources) > 1:
             reasons.append('catalog_candidates_ambiguous')
             warnings.append('Viac produktov vo feede zodpovedá kódu alebo EAN. Skontrolujte zhodu.')
-        if (invoice_eans and feed_eans and not _barcode_keys(invoice_eans).intersection(_barcode_keys(feed_eans))
+        if (not matched and invoice_eans and feed_eans and not _barcode_keys(invoice_eans).intersection(_barcode_keys(feed_eans))
                 and _barcode_owner(index, invoice_eans | feed_eans) is None):
             conflict = True
             reasons.append('invoice_catalog_ean_conflict')
@@ -261,7 +285,8 @@ async def inspect_products(db, session, prefix, *, supplier_cfg=None):
             if source.hub_identity_status == 'conflict' or 'duplicate_supplier_code' in source.import_blockers:
                 conflict = True
                 reasons.extend(source.hub_identity_reasons or ['catalog_candidates_ambiguous'])
-            feed_resolution = index.resolve(source_identity(source, resolution.product_id))
+            feed_identity = source_identity(source, resolution.product_id)
+            feed_resolution = index.resolve(packs.adapt(feed_identity, matched[0]) if len(matched) == 1 else feed_identity)
             if feed_resolution.status == 'conflict':
                 conflict = True
                 reasons.extend(feed_resolution.reasons)
@@ -282,6 +307,8 @@ async def inspect_products(db, session, prefix, *, supplier_cfg=None):
                 resolution = owned
         if conflict and not warnings:
             warnings.append('Kód, EAN alebo uložené priradenie označujú odlišné produkty.')
+        if matched and not conflict and packs.for_line(pack_rows, line):
+            resolution.matched_by = 'supplier_pack'
         product = index.products.get(resolution.product_id) if not conflict else None
         if conflict:
             status = 'ambiguous'
@@ -292,7 +319,7 @@ async def inspect_products(db, session, prefix, *, supplier_cfg=None):
             status = 'feed_only'
         else:
             status = 'not_found' if verified else 'feed_unverified'
-        can_prepare = status in ('basic_card', 'feed_only', 'not_found', 'feed_unverified')
+        can_prepare = not matched and status in ('basic_card', 'feed_only', 'not_found', 'feed_unverified')
         if not (line.supplier_sku or '').strip() and not source and status != 'matched':
             warnings.append('Chýba dodávateľský kód. V príprave overte značku a kód konkrétneho výrobku; kód sa nebude odhadovať.')
         if not verified:

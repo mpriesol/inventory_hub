@@ -35,6 +35,7 @@ import {
 import { Button } from '../components/ui/Button.new';
 import { Modal } from '../components/ui/Modal';
 import { HuskyConnectorSettings } from '../features/suppliers/HuskyConnectorSettings';
+import { SupplierPacks } from '../features/suppliers/SupplierPacks';
 import { SlogerCredentials } from '../features/suppliers/SlogerCredentials';
 import {
   listSuppliers,
@@ -297,7 +298,7 @@ interface SupplierEditorProps {
   onSaved: () => void;
 }
 
-type EditorTab = 'general' | 'prices' | 'feeds' | 'invoices' | 'mapping' | 'json' | 'history';
+type EditorTab = 'general' | 'prices' | 'feeds' | 'invoices' | 'packs' | 'mapping' | 'json' | 'history';
 
 function validPriceCoefficient(value: unknown): boolean {
   return (typeof value === 'number' || (typeof value === 'string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())))
@@ -453,6 +454,7 @@ function SupplierEditor({ code, onClose, onSaved }: SupplierEditorProps) {
     { id: 'prices', label: t('suppliers.tabs.prices'), icon: <FileText size={16} /> },
     { id: 'feeds', label: 'Feedy', icon: <Globe size={16} /> },
     { id: 'invoices', label: 'Faktúry', icon: <FileText size={16} /> },
+    { id: 'packs', label: t('supplierPacks.title'), icon: <Package size={16} /> },
     { id: 'mapping', label: t('feedMapping.invoiceMapping'), icon: <Truck size={16} /> },
     { id: 'json', label: 'JSON', icon: <Code size={16} /> },
     { id: 'history', label: 'História', icon: <History size={16} /> },
@@ -681,6 +683,7 @@ function SupplierEditor({ code, onClose, onSaved }: SupplierEditorProps) {
               uploading={false}
             />
           )}
+          {activeTab === 'packs' && <SupplierPacks key={code} supplier={code} />}
           {activeTab === 'mapping' && (
             <MappingTab config={config} updateConfig={updateConfig} />
           )}

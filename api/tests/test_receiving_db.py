@@ -35,6 +35,16 @@ D = Decimal
 
 
 class ReceivingInputTests(unittest.TestCase):
+    def test_box_inputs_require_distinct_valid_gtins_and_whole_units(self):
+        from inventory_hub.services.supplier_packs import PackInput
+        values = dict(box_gtin="10012345678902", piece_gtin="4006381333931", pieces=10)
+        self.assertEqual(PackInput(**values).pieces, 10)
+        for change in ({"pieces": 0}, {"pieces": 1.5}, {"pieces": True}, {"box_gtin": None},
+                       {"box_gtin": "04006381333931"}, {"box_gtin": "10012345678903"},
+                       {"piece_gtin": "0000000000000"}, {"piece_gtin": "BAD"}):
+            with self.assertRaises(ValidationError):
+                PackInput(**{**values, **change})
+
     def test_scan_operation_id_code_and_line_selection_validation(self):
         for data in ({"code": ""}, {"code": "   "}, {"code": "A" * 101},
                      {"code": "EAN", "request_id": "not-a-uuid"},
@@ -623,6 +633,91 @@ class ReceivingDatabaseTests(unittest.IsolatedAsyncioTestCase):
             except Exception:
                 await db.rollback()
                 raise
+
+    async def register_box(self):
+        from inventory_hub.services import supplier_packs as packs
+        async with self.sessions() as db:
+            await ProductIdentifierService(db).add_identifier(self.product_id, "4006381333931")
+            await db.flush()
+            data = packs.PackInput(box_gtin="5901234123457", box_code="BOX/10",
+                                   piece_gtin="4006381333931", pieces=10)
+            preview = await packs.register(db, self.supplier_id, data, "test")
+            self.assertEqual(preview["product_id"], self.product_id)
+            self.assertEqual(await packs.active(db, self.supplier_id), [])
+            request = data.model_copy(update={"confirmed_product_id": self.product_id})
+            row = await packs.register(db, self.supplier_id, request, "test")
+            self.assertEqual((await packs.register(db, self.supplier_id, request, "test"))["id"], row["id"])
+            self.assertIsNone(await packs.lookup_scan(db, self.supplier_id + 1, data.box_gtin))
+            await db.commit()
+            return row
+
+    async def test_box_scan_on_piece_invoice_is_exact_and_idempotent(self):
+        from inventory_hub.services import supplier_packs as packs
+        box = await self.register_box()
+        sid = await self.make_session([{"product_id": self.product_id, "ean": box["piece_gtin"],
+            "ordered_qty": D("20"), "unit_price": D("5")}])
+        request = receiving.ScanRequest(code="0" + box["box_gtin"], qty="2", request_id=uuid4())
+        first = await self.scan(sid, request)
+        self.assertEqual(first["line"]["received_qty"], 20)
+        self.assertEqual(first["pack"]["stock_qty"], 20)
+        async with self.sessions() as db:
+            self.assertEqual(await db.scalar(select(func.count()).select_from(StockMovement)), 0)
+            await packs.disable(db, self.supplier_id, box["id"], "test")
+            await db.commit()
+        self.assertTrue((await self.scan(sid, request))["replayed"])
+        self.assertEqual(await self.finalize(sid), await self.finalize(sid))
+        async with self.sessions() as db:
+            move = (await db.scalars(select(StockMovement))).one()
+            self.assertEqual((move.quantity, move.unit_cost), (D(20), D(5)))
+            event = (await db.scalars(select(ScanEvent))).one()
+            self.assertEqual((event.scanned_code, event.quantity), (request.code, D(20)))
+
+    async def test_box_invoice_needs_explicit_factor_and_never_adds_piece_alias(self):
+        box = await self.register_box()
+        sid = await self.make_session([{"product_id": self.product_id, "ean": box["box_gtin"],
+            "supplier_sku": "BOX/10", "unit_price": D("50")}])
+        request = receiving.ScanRequest(code=box["box_gtin"], qty="2", request_id=uuid4())
+        with self.assertRaises(HTTPException):
+            await self.scan(sid, request)
+        async with self.sessions() as db:
+            await receiving.set_line_unit("receipt-test", sid, 0,
+                receiving.SetUnitRequest(purchase_unit="pack", purchase_to_stock_factor="10"), db)
+            await db.commit()
+        with self.assertRaises(HTTPException):
+            await self.scan(sid, receiving.ScanRequest(code=box["piece_gtin"], request_id=uuid4()))
+        result = await self.scan(sid, request)
+        self.assertEqual(result["line"]["received_qty"], 2)
+        self.assertEqual(D(result["line"]["stock_quantity"]), D(20))
+        self.assertEqual(D(result["line"]["stock_unit_cost"]), D(5))
+        self.assertEqual(await self.finalize(sid), await self.finalize(sid))
+        async with self.sessions() as db:
+            move = (await db.scalars(select(StockMovement))).one()
+            self.assertEqual((move.quantity, move.unit_cost), (D(20), D(5)))
+            self.assertIsNone(await db.scalar(select(ProductIdentifier.id).where(
+                ProductIdentifier.value.in_([box["box_gtin"], "BOX/10"]))))
+            self.assertIsNone(await db.scalar(select(StockMovement.id).where(StockMovement.quantity == D(200))))
+
+    async def test_box_identity_conflicts_and_multiple_receipt_lines(self):
+        from inventory_hub.services import supplier_packs as packs
+        box = await self.register_box()
+        sid = await self.make_session([{"product_id": self.product_id, "ean": box["piece_gtin"],
+            "ordered_qty": D(10), "unit_price": price} for price in (D(1), D(2))])
+        request = receiving.ScanRequest(code=box["box_gtin"], request_id=uuid4())
+        with self.assertRaises(HTTPException) as error:
+            await self.scan(sid, request)
+        self.assertEqual(error.exception.detail["code"], "scan_line_ambiguous")
+        selected = request.model_copy(update={"line_id": error.exception.detail["line_ids"][1]})
+        self.assertEqual((await self.scan(sid, selected))["line"]["received_qty"], 10)
+        async with self.sessions() as db:
+            for change in ({"pieces": 12}, {"confirmed_product_id": self.product_id + 5}):
+                with self.assertRaises(HTTPException):
+                    await packs.register(db, self.supplier_id, packs.PackInput(
+                        box_gtin=box["box_gtin"], piece_gtin=box["piece_gtin"],
+                        **{"pieces": 10, "confirmed_product_id": self.product_id, **change}), "test")
+            await ProductIdentifierService(db).add_identifier(self.product_id, box["box_gtin"])
+            await db.commit()
+        with self.assertRaises(HTTPException):
+            await self.scan(sid, selected.model_copy(update={"request_id": uuid4()}))
 
     async def test_ten_physical_scans_and_retries_add_exactly_ten_then_finalize_once(self):
         ean = "4006381333931"

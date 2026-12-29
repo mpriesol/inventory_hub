@@ -115,6 +115,11 @@ Zložené EAN z faktúry sa zachovajú v `receiving_lines.ean` a pri zápise sa 
 
 Príjem výslovne dopĺňa jednoznačnú väzbu na dodávateľskú ponuku, aby ďalší skladový feed našiel ten istý produkt. Pravidlá konfliktov a dodávateľských väzieb sú v [supplier-identity.md](supplier-identity.md).
 
+## Krabice pri príjme jednej faktúry
+
+Dodávateľský GTIN krabice má osobitný [register balení](stock-units.md#dodávateľské-balenia).
+Pri jeho skene je vstupné množstvo počet celých krabíc. V udalosti zostáva pôvodný kód a prírastok v nákupnej jednotke, odpoveď obsahuje aj `pack` s ID, počtom krabíc, kusmi v krabici, celkovým počtom a EAN kusu. Bežný sken používa doterajšiu jednotku. Skontrolujte riadky označené `pack_unit_required` pred príjmom.
+
 ## API skenera
 
 `POST /suppliers/{supplier_code}/receiving/sessions/{session_id}/scan`

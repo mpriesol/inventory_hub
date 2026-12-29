@@ -68,7 +68,7 @@ export function ReceivingSessionPage() {
 
   const [scannedCode,    setScannedCode]    = useState('');
   const [quantity,       setQuantity]       = useState(1);
-  const [lastScan,       setLastScan]       = useState<{ code: string; product: string; sku: string; received: number; expected: number; status: string } | null>(null);
+  const [lastScan,       setLastScan]       = useState<{ pack?: string; code: string; product: string; sku: string; received: number; expected: number; status: string } | null>(null);
   const [stats,          setStats]          = useState<ReceivingSummary>({ matched: 0, partial: 0, pending: state?.lines?.length || 0, overage: 0, unexpected: 0 });
   const [lines,          setLines]          = useState<ReceivingLine[]>(state?.lines || []);
   const [finalizing,     setFinalizing]     = useState(false);
@@ -206,7 +206,7 @@ export function ReceivingSessionPage() {
     const context = receiptContext.current;
     context.revision += 1;
     setLastScan(result.line
-      ? { code, product: result.line.title || 'Neznámy produkt', sku: result.line.product_code || result.line.scm || '', received: result.line.received_qty, expected: result.line.ordered_qty, status: result.status }
+      ? { code, pack: result.pack ? t('supplierPacks.scanned', { ...result.pack }) : undefined, product: result.line.title || 'Neznámy produkt', sku: result.line.product_code || result.line.scm || '', received: result.line.received_qty, expected: result.line.ordered_qty, status: result.status }
       : { code, product: 'Nenájdené na faktúre', sku: '', received: 0, expected: 0, status: result.status });
     if (result.replayed) {
       // The replay response is its original snapshot. Keep this queue item
@@ -222,7 +222,10 @@ export function ReceivingSessionPage() {
         return matched ? { ...line, ...result.line } : line;
       }));
     }
-  }, kind => setError(t(`actions.receiving.${kind}`)));
+  }, (kind, error) => {
+    const code = error instanceof ApiResponseError ? (error.detail as {code?: string} | null)?.code : '';
+    setError(t(kind === 'failed' && code?.startsWith('pack_') ? 'supplierPacks.scanError' : `actions.receiving.${kind}`));
+  });
   const loading = scanner.busy || scanner.pending > 0;
   const handleScan = () => {
     const code = scanInput.current.trim();
@@ -597,6 +600,7 @@ export function ReceivingSessionPage() {
                 {lastScan.sku && <> → <span style={{ fontFamily: 'var(--font-mono)' }}>{lastScan.sku}</span></>}
                 <span className="ml-2" style={{ color: 'var(--color-text-secondary)' }}>"{lastScan.product}"</span>
               </div>
+              {lastScan.pack && <div role="status" className="text-sm font-bold">{lastScan.pack}</div>}
               {lastScan.expected > 0 && <div className="text-xs mt-1" style={{ color: 'var(--color-text-tertiary)' }}>Prijaté: {lastScan.received}/{lastScan.expected}</div>}
             </div>
           </div>
@@ -778,8 +782,12 @@ export function ReceivingSessionPage() {
                 <button onClick={() => setEditQty(editingLine.line.ordered_qty.toString())} className="px-3 py-2 rounded-lg text-sm font-medium" style={{ backgroundColor: 'var(--color-accent-subtle)', color: 'var(--color-accent)' }}>= {editingLine.line.ordered_qty}</button>
               </div>
             </div>
-            {editingLine.line.stock_unit && editingLine.line.item_type !== 'service' && <details className="mt-4" data-testid="receiving-unit-conversion"><summary>{t('receiving.units.title')}</summary><p className="text-xs my-2">{t('receiving.units.help', { unit: t(`productEditor.units.${editingLine.line.stock_unit}`) })}</p>
+            {editingLine.line.stock_unit && editingLine.line.item_type !== 'service' && <details className="mt-4" data-testid="receiving-unit-conversion" open={editingLine.line.pack_pieces ? true : undefined}><summary>{t('receiving.units.title')}</summary><p className="text-xs my-2">{t('receiving.units.help', { unit: t(`productEditor.units.${editingLine.line.stock_unit}`) })}</p>
               <label className="block text-sm">{t('receiving.units.purchaseUnit')}<select data-testid="receiving-purchase-unit" className="w-full my-2 p-2" value={editUnit} disabled={savingEdit} onChange={event => setEditUnit(event.target.value as typeof editUnit)}>{(['pcs', 'pair', 'pack', 'm'] as const).map(unit => <option key={unit} value={unit}>{t(`productEditor.units.${unit}`)}</option>)}</select></label>
+              {editingLine.line.pack_pieces && <div className="flex flex-wrap gap-2 my-2">
+                <Button variant="secondary" disabled={savingEdit} onClick={() => { setEditUnit('pcs'); setEditFactor('1'); }}>{t('supplierPacks.billedPieces')}</Button>
+                <Button variant="secondary" disabled={savingEdit} onClick={() => { setEditUnit('pack'); setEditFactor(String(editingLine.line.pack_pieces)); }}>{t('supplierPacks.billedBoxes', { pieces: editingLine.line.pack_pieces })}</Button>
+              </div>}
               <label className="block text-sm">{t('receiving.units.factor', { unit: t(`productEditor.units.${editingLine.line.stock_unit}`) })}<input data-testid="receiving-unit-factor" inputMode="decimal" className="w-full my-2 p-2" value={editFactor} disabled={savingEdit} onChange={event => setEditFactor(event.target.value)} /></label>
               <p className="text-xs">{t('receiving.units.costHelp')}</p><Button type="button" data-testid="receiving-unit-save" variant="secondary" disabled={savingEdit || pausing || loading || bulkLoading} onClick={saveUnitConversion}>{t('receiving.units.save')}</Button>
             </details>}

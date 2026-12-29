@@ -1,11 +1,12 @@
 """Shared scanner identity checks; quantity and operation recording stay with callers."""
 from fastapi import HTTPException
+from inventory_hub.services import supplier_packs
 from inventory_hub.services.identifiers import ProductIdentifierService
 from inventory_hub.services.product_identity import RemoteIdentity, load_identity_index, verified_barcodes
 from inventory_hub.services.receiving_barcodes import line_barcode_display
 
 
-async def match_scan(db, session, code, prefix, *, line_id=None, resolve_line):
+async def match_scan(db, session, code, prefix, *, line_id=None, resolve_line, box=False):
     identifier_service = ProductIdentifierService(db)
     # A scan can name a listed invoice barcode, a supplier code or a canonical
     # prefixed SKU. Multiple invoice lines need an explicit selection because
@@ -51,6 +52,7 @@ async def match_scan(db, session, code, prefix, *, line_id=None, resolve_line):
             raise HTTPException(409, detail={"code": "receiving_identity_conflict",
                 "message": "Naskenovaný kód a faktúrový riadok označujú odlišné produkty."})
         product = line_product or product
+        await supplier_packs.guard_scan(db, session.supplier_id, code, matched_line, product, box=box)
         if product is not None:
             matched_line.product_id = product.id
             matched_line.product = product
