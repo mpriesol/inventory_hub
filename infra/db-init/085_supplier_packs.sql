@@ -23,3 +23,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_supplier_packs_box ON supplier_packs(suppli
 CREATE UNIQUE INDEX IF NOT EXISTS uq_supplier_packs_code ON supplier_packs(supplier_id,box_code)
     WHERE disabled_at IS NULL;
 CREATE INDEX IF NOT EXISTS ix_supplier_packs_card ON supplier_packs(product_id);
+
+-- Added after 047's initial sweep of product foreign keys.
+CREATE OR REPLACE TRIGGER trg_retired_reference_product_id
+    BEFORE INSERT OR UPDATE OR DELETE ON supplier_packs
+    FOR EACH ROW EXECUTE FUNCTION hub_retired_reference_guard('product_id');

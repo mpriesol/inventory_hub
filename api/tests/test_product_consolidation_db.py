@@ -659,6 +659,32 @@ class ProductConsolidationDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(done['result']['current_mappings']), 1)
         self.assertFalse(done['result']['current_mappings'][0]['shared_stock'])
 
+    async def add_box_reference(self):
+        async with self.transaction() as db:
+            sid = await db.scalar(text("INSERT INTO suppliers(code,name) VALUES ('box-test','Fixture') RETURNING id"))
+            await db.execute(text("""INSERT INTO supplier_packs
+                (supplier_id,product_id,box_code,piece_gtin,pieces,created_by)
+                VALUES(:sid,:pid,'BOX/10',:gtin,10,'test')"""),
+                {"sid": sid, "pid": self.retired, "gtin": UPC})
+
+    async def test_box_reference_preserves_card_ownership_and_history(self):
+        await self.add_box_reference()
+        for disabled in (False, True):
+            if disabled:
+                async with self.transaction() as db:
+                    await db.execute(text("UPDATE supplier_packs SET disabled_at=now(), disabled_by='test'"))
+            preview = await self.preview()
+            self.assertFalse(preview['eligible'])
+            self.assertTrue(any(row['code'] == 'consolidation_dependency_in_use'
+                and row.get('table') == 'supplier_packs' for row in preview['dependencies']['blockers']))
+
+    async def test_box_reference_cannot_target_retired_card(self):
+        preview = await self.preview()
+        self.assertTrue(preview['eligible'], preview['dependencies']['blockers'])
+        await self.apply(preview)
+        with self.assertRaisesRegex(IntegrityError, 'product_retired'):
+            await self.add_box_reference()
+
     async def test_migration_replay_keeps_aliases_history_and_retirement_indexes(self):
         await self.apply(await self.preview())
         before = await self.stock()
