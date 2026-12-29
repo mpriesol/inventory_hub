@@ -1,0 +1,15 @@
+.variant-pairs { margin: auto; padding: 18px; width: min(940px, 94vw); max-height: 92dvh; overflow: auto;
+  border: 1px solid var(--color-border-subtle); border-radius: 12px; color: var(--color-text-primary);
+  background: var(--color-bg-primary, white); white-space: normal; font-size: 14px; }
+.variant-pairs::backdrop { background: rgb(10 20 30 / .46); }
+.variant-pairs-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.variant-pairs h2 { font-size: 18px; font-weight: 650; }
+.variant-pairs > p, .variant-pairs > label { display: block; margin: 12px 0; }
+.variant-pairs [role=alert] { color: var(--color-error, #a53023); }
+.variant-pairs textarea { width: 100%; margin-top: 6px; border: 1px solid var(--color-border-subtle);
+  white-space: pre; font: 13px monospace; padding: 8px; border-radius: 6px; }
+.variant-pairs .variant-pairs-confirm { display: flex; align-items: baseline; gap: 8px; }
+.variant-pairs-list { max-height: 47dvh; overflow: auto; overflow-wrap: anywhere; }
+.variant-pairs-list article { border-top: 1px solid var(--color-border-subtle); padding: 8px; font-size: 13px; }
+.variant-pairs summary { color: var(--color-accent); cursor: pointer; }
+.variant-pairs > button { margin: 5px 10px 5px 0; }

@@ -8,6 +8,7 @@ import { ProductThumb } from '../components/product/ProductDisplay';
 import { StockCard } from '../components/product/StockCard';
 import { ProductPublicationPanel } from '../components/product/ProductPublicationPanel';
 import { ProductShopLinksPanel } from '../components/product/ProductShopLinksPanel';
+import { PairedVariants } from '../components/product/PairedVariants';
 import { ProductConsolidationPanel } from '../components/product/ProductConsolidationPanel';
 import { ProductSupplierLinksPanel } from '../components/product/ProductSupplierLinksPanel';
 import { ProductCardCreateForm } from '../components/product/ProductCardCreateForm';
@@ -458,6 +459,8 @@ export function ProductEditorPage() {
     {!hubUnlocked() ? <form className="product-editor-unlock" onSubmit={event => { event.preventDefault(); if (token.trim()) unlockHub(token.trim()); }}><label>{t('productEditor.token')}<input data-testid="unlock-token" type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} /></label><p>{t('productEditor.tokenHelp')}</p><Button data-testid="unlock" type="submit" disabled={!token.trim()}>{t('productEditor.unlock')}</Button></form> : <>
       <div className="product-editor-toolbar">
         <Button data-testid="new-card" variant="secondary" size="sm" disabled={locked || !!busy || !!dirtyCount || !!editing || showCreate} onClick={() => setShowCreate(true)}>{t('productEditor.newCard')}</Button>
+        <PairedVariants key={revision} disabled={locked || !!busy || !!dirtyCount || !!editing || showCreate}
+          onChanged={() => void load(loaded?.filters || filters)} />
         <div className="product-editor-views" role="group" aria-label={t('productEditor.viewPreset')}>{Object.keys(COLUMN_PRESETS).map(name => <button key={name} type="button" data-testid={`view-${name}`} aria-pressed={JSON.stringify(preferences.visible) === JSON.stringify(COLUMN_PRESETS[name])} disabled={locked || !!busy} onClick={() => applyPreset(name)}>{t(`productEditor.presets.${name}`)}</button>)}</div>
         <Button data-testid="columns" variant="ghost" size="sm" icon={<Columns size={15} />} disabled={locked || !!busy} aria-expanded={showColumns} aria-controls="product-editor-options" onClick={() => { finishEdit(); setShowColumns(value => !value); }}>{t('productEditor.tableOptions')}</Button>
       </div>

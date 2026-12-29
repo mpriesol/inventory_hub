@@ -277,6 +277,69 @@ function clearPending() { dom.window.sessionStorage.removeItem(PRODUCT_LINK_PEND
 
   await mount(Array.from({ length: 101 }, (_, index) => ({ id: index + 1, sku: 'LIMIT-' + index, common: { name: 'Limit' } })));
   assert(disabled('product-links-preview')); assert(document.body.textContent.includes(i18n.t('productLinks.limit'))); await unmount();
+
+  // Linking a second variant is distinct from redirecting the first.
+  const { PairedVariants } = require('../src/components/product/PairedVariants.tsx');
+  const { parsePairs, ready, settled } = require('../src/api/pairedVariants.ts');
+  const line = ['42','5901234123457','POS-1','POS','81','121','WEB-1','WEB','91','141','Same black single item in size XL'].join('\t');
+  const [pair] = parsePairs(line);
+  assert.throws(() => parsePairs(line + '\n' + line));
+  assert.throws(() => parsePairs(line.replace('141','121')));
+  assert.throws(() => parsePairs(line.replace('121','0')));
+  assert.throws(() => parsePairs(line + '\t2'));
+  const mapping = target => ({ external_code:target.code, parent_code:target.parent_code, is_variant:true,
+    external_product_id:String(target.native_product_id),external_variant_id:String(target.native_variant_id),
+    is_listed:true,shared_stock:true,sale_to_stock_factor:'1' });
+  let check, saved, mode = 'wrong', confirmations = 0;
+  global.fetch = async (path, init) => {
+    assert.equal(init.headers['X-Hub-Request'],'1');
+    if (path === '/api/product-editor/products/42') return response({ id:42,sku:'POS-1',item_type:'stock',
+      stock_unit:'pcs',is_active:true,eans:[pair.ean] });
+    if (path === '/api/shared-stock-sales/batch/preview') {
+      const {items} = JSON.parse(init.body);
+      assert.equal(items.length,1); assert.equal(items[0].shop_code,'biketrek');
+      assert.deepEqual(items[0].sales,pair.sales);
+      check = { id:items[0].request_id,preview_hash:'a'.repeat(64),expires_at:new Date(Date.now()+360000).toISOString(),
+        product:{id:42,sku:'POS-1'},shop_code:'biketrek',status:'prepared', identity_evidence:pair.evidence,
+        existing_mappings:[{...mapping(pair.sales[0]),shared_stock:false}],
+        sales:pair.sales.map((sale,i) => ({sale,remote:{code:sale.code,parent_code:sale.parent_code,
+          parent_id:String(sale.native_product_id),external_id:String(sale.native_variant_id),is_variant:true,
+          name:'Coat',attributes:[{name:'Size',value:'XL'}],eans:[mode==='wrong' && i ? '040818116340' : pair.ean]}})).reverse() };
+      return response({status:'completed',items:[{id:check.id,outcome:'prepared',data:check}]});
+    }
+    if (path === '/api/shared-stock-sales/batch/apply') {
+      confirmations++;
+      assert.deepEqual(JSON.parse(init.body),{shop_code:'biketrek', items:[{id:check.id,preview_hash:check.preview_hash,confirmed:true}]});
+      saved = {...check,status:'completed',result:{product_id:42,stock_changed:false,remote_writes:0,mappings:pair.sales.map(mapping)}};
+      throw Error('simulated lost response');
+    }
+    assert.equal(path,'/api/shared-stock-sales/'+check.id); assert.equal(init.method,'GET'); return response(saved);
+  };
+  dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  const open = async () => {
+    root = createRoot(document.getElementById('root'));
+    await act(async () => {root.render(React.createElement(PairedVariants,{disabled:false,onChanged:()=>{}})); await tick();});
+    await click('pairs-open');
+  };
+  await open();
+  await act(async () => {
+    const input=required('pairs-text');
+    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype,'value').set.call(input,line);
+    input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));await tick();
+  });
+  assert(disabled('pairs-submit'));
+  await click('pairs-confirm');await click('pairs-submit');
+  assert(!ready(pair,check));assert(disabled('pairs-submit'),'mismatched EAN cannot be applied');
+  mode='ok';await click('pairs-reset');await click('pairs-confirm');await click('pairs-submit');
+  assert(ready(pair,check));assert(disabled('pairs-submit'),'requires separate review');
+  const changedParent=clone(check);changedParent.sales[0].remote.parent_id='901';
+  assert(!ready(pair,changedParent));
+  await click('pairs-confirm');await click('pairs-submit');assert.equal(confirmations,1);
+  assert(settled(saved));assert(!settled({...saved,result:{...saved.result,stock_changed:true}}));
+  await unmount();await open();assert(disabled('pairs-submit'));
+  await click('pairs-read');assert.equal(confirmations,1);
+  assert(required('pairs-count').textContent.includes('1 z 1'));
+  await unmount();
   unlockHub('');
   console.log('Product linking UI behavior checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
