@@ -4,6 +4,34 @@ Dávka zdieľa čerstvé čítanie natívnych produktov medzi viacerými kartami
 Každá karta má vlastné UUID, náhľad, hash, potvrdenie a uložený výsledok.
 Potvrdenie mení iba lokálne predajné väzby; nemení vzdialené produkty ani sklad.
 
+## Sklad → Dva kódy
+
+V Hube možno doplniť druhý variant BIKETREKu na kartu s jednou doterajšou
+väzbou. Obe ponuky musia označovať rovnaký celý výrobok v tej istej farbe,
+veľkosti a balení. Pôvodný kód variantu musí byť SKU karty. Oba prepočty sú 1.
+Predajné balenia s inými násobkami majú [samostatný postup](shared-stock-sales.md).
+
+Vložte 1 až 50 riadkov bez hlavičky zo stĺpcov oddelených tabulátorom.
+
+| Stĺpce | Údaje v poradí |
+| --- | --- |
+| 1 až 2 | ID skladovej karty a presný EAN alebo UPC vrátane úvodných núl |
+| 3 až 6 | Pôvodný kód variantu, kód rodiča, ID produktu a ID variantu |
+| 7 až 10 | Nový kód variantu, kód rodiča, ID produktu a ID variantu |
+| 11 | Dôkaz zhody modelu, variantu a predajnej jednotky |
+
+Po potvrdení totožnosti kliknite na **Overiť dvojice**. Hub najprv skontroluje
+aktuálne karty, potom pripraví náhľady. Nesúlad pôvodnej väzby, EAN, natívneho
+ID alebo chýbajúce parametre blokujú potvrdenie celej dávky v tomto formulári.
+Skontrolujte oba varianty v každom riadku. Až druhé potvrdenie a **Uložiť
+overené väzby** pošle pôvodné odtlačky na zápis. Skontrolujte aj jednotlivé
+výsledky, pretože spracovanie sa môže zastaviť po časti dávky.
+
+Pri neistej odpovedi sa v karte prehliadača uchovajú ID pokusov. Po obnovení
+otvorte **Dva kódy** a načítajte uložené výsledky. Táto akcia len číta.
+Nevytvárajte ďalšiu dávku pre položky s nejasným výsledkom. Na ich preverenie
+použite pôvodné ID podľa postupu nižšie.
+
 | Cesta | Účinok |
 | --- | --- |
 | `POST /api/shared-stock-sales/batch/preview` | Pripraví individuálne náhľady zo spoločného čerstvého čítania. |
